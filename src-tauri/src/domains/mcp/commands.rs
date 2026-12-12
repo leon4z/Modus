@@ -51,7 +51,8 @@ pub fn save_mcp_server_config_fragment(
     source_id: String,
     server_name: String,
     content: String,
+    expected_revision: Option<String>,
 ) -> Result<McpServerConfigSaveResult, String> {
     let registry = registry.lock().unwrap();
-    save_mcp_server_config_fragment_domain(&registry, tool_id, source_id, server_name, content)
+    save_mcp_server_config_fragment_domain(&registry, tool_id, source_id, server_name, content, expected_revision)
 }

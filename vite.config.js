@@ -1,11 +1,16 @@
 import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
 
+import { macosEdition } from "./scripts/macos-edition.js";
+
 const host = process.env.TAURI_DEV_HOST;
+const macOS = ["darwin", "macos"].includes(process.env.TAURI_ENV_PLATFORM || process.platform);
+const displayName = macOS ? macosEdition(process.env.MODUS_RUNTIME ?? "release").name : "Modus";
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [sveltekit()],
+  define: process.env.VITEST ? {} : { "import.meta.env.MODUS_APP_NAME": JSON.stringify(displayName) },
   resolve: {
     conditions: ["browser"],
   },

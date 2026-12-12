@@ -60,10 +60,12 @@ Modus 提供一个本地工作台，让这些本机资产变得可见、可复�
 
 当前已完成验证并接入的内置工具包括：
 
+- Antigravity
 - Claude Code
 - Codex
 - CodeBuddy
 - Cursor
+- DeepSeek Harness (dsh)
 - GitHub Copilot
 - Hermes Agent
 - Kiro
@@ -75,8 +77,9 @@ Modus 提供一个本地工作台，让这些本机资产变得可见、可复�
 - Trae CN
 - Trae Solo
 - Trae Solo CN
-- Windsurf
 - WorkBuddy
+
+Antigravity 可以编辑已有的 MCP 条目，DeepSeek Harness 的 MCP 条目仅供查看。1.0.11 暂停 Windsurf 的检测与管理，保留用户选择、文件、Skill 链接和备份。暂未接入 Devin Desktop。
 
 设置页也可以按本机路径登记自定义工具。自定义工具属于用户配置项，不等同于上面的内置支持清单。
 
@@ -87,6 +90,8 @@ Modus 不是模型代理、API 路由器、账号管理器、订阅管理器、�
 ## 安装
 
 从 [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) 下载最新构建。如果暂时没有可用的 release 资产，请先从源码运行。
+
+[Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) 可与 Modus 同时安装。两者分别保存设置、备份并独立更新，但都会访问本机真实工具文件，请避免同时编辑同一文件。首次切换时先退出旧的预发布副本，单独安装 `Modus Preview.app`，保留正式版 `Modus.app`。如果旧包也叫 `Modus.app` 且无法确定其身份，请先核实再操作。Modus Dev 使用沙盒工具，关闭应用内更新。
 
 当前 macOS release 资产暂未使用 Apple Developer ID 签名，也暂未经过 Apple 公证。首次启动时，macOS 可能会要求你在“隐私与安全性”中手动允许打开。
 

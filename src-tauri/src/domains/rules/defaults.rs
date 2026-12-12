@@ -1,6 +1,7 @@
 // Purpose: Own default rule and injection baseline persistence for the Rules domain.
 
 use super::*;
+use crate::platform::tool_catalog::availability;
 
 pub(crate) fn list_default_rules_domain() -> Vec<app_config::DefaultRule> {
     let config = app_config::load_config();
@@ -18,9 +19,16 @@ pub(crate) fn get_default_rule_injection_baselines_domain(
 }
 
 pub(crate) fn set_default_rule_injection_baselines_domain(
-    baselines: app_config::DefaultRuleInjectionBaselines,
+    mut baselines: app_config::DefaultRuleInjectionBaselines,
 ) -> Result<(), String> {
     app_config::update_config(|config| {
+        for (rule, targets) in &config.default_rule_injection_baselines.custom_rule_pending_targets {
+            let next = baselines.custom_rule_pending_targets.remove(rule).unwrap_or_default();
+            let retained = availability::retain_selections(targets, next);
+            if !retained.is_empty() {
+                baselines.custom_rule_pending_targets.insert(rule.clone(), retained);
+            }
+        }
         config.default_rule_injection_baselines = baselines;
         Ok(())
     })
@@ -34,9 +42,16 @@ pub(crate) fn save_default_rule_domain(rule: app_config::DefaultRule) -> Result<
     app_config::update_config(|config| {
         if let Some(existing) = config.default_rules.iter_mut().find(|r| r.id == rule.id) {
             let mut next = rule;
-            if next.managed_targets.is_none() {
-                next.managed_targets = existing.managed_targets.clone();
+            if next.inject_to.is_empty()
+                && existing.inject_to.iter().any(|id| !availability::is_available(id))
+            {
+                next.inject_to = existing.inject_to.clone();
+            } else {
+                next.inject_to = availability::retain_selections(&existing.inject_to, next.inject_to);
             }
+            next.managed_targets = next.managed_targets.map(|targets| availability::retain_selections(
+                existing.managed_targets.as_deref().unwrap_or_default(), targets
+            )).or_else(|| existing.managed_targets.clone());
             *existing = next;
         } else {
             config.default_rules.push(rule);

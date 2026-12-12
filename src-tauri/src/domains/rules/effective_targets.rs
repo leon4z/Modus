@@ -4,6 +4,7 @@ use super::*;
 use crate::adapters::{
     capability_declared_source_path, capability_projections, ToolCapability, ToolRegistry,
 };
+use crate::platform::tool_catalog::availability::{self, ProtectedSources};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -107,14 +108,23 @@ pub(crate) fn resolve_effective_global_rule_target(
     tool_id: &str,
 ) -> Option<EffectiveGlobalRuleTarget> {
     let canonical = canonical_tool_id(tool_id, &[]);
-    if let Some(raw_path) = normalized_override_target(config, &canonical) {
+    if !availability::is_available(&canonical) {
+        return None;
+    }
+    let sources = ProtectedSources::new(config);
+    let allowed = |path: &String| !sources.blocks(&PathBuf::from(expanded_target_key(path)), false);
+    let default = certified_default_global_rule_target(registry, &canonical).filter(allowed);
+    if crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical) && default.is_none() {
+        return None;
+    }
+    if let Some(raw_path) = normalized_override_target(config, &canonical).filter(allowed) {
         return Some(EffectiveGlobalRuleTarget {
             tool_id: canonical,
             raw_path,
             source: EffectiveGlobalRuleTargetSource::UserOverride,
         });
     }
-    certified_default_global_rule_target(registry, &canonical).map(|raw_path| {
+    default.map(|raw_path| {
         EffectiveGlobalRuleTarget {
             tool_id: canonical,
             raw_path,

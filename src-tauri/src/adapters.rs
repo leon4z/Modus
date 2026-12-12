@@ -1,5 +1,9 @@
 // Purpose: Tool adapter registry root and compatibility export surface.
 
+#[path = "adapters/antigravity_2.rs"]
+pub mod antigravity_2;
+#[path = "adapters/deepseek_harness.rs"]
+pub mod deepseek_harness;
 #[path = "adapters/claude_code.rs"]
 pub mod claude_code;
 #[path = "adapters/codex.rs"]
@@ -70,8 +74,9 @@ pub use crate::platform::tool_capabilities::{
 #[cfg(test)]
 pub use crate::scenario::dev_tool;
 
+use crate::platform::tool_adapters::MacAppInventory;
 use crate::platform::tool_capabilities::capability_source_is_directory;
-use crate::platform::tool_catalog::registry as tool_catalog_registry;
+use crate::platform::tool_catalog::{availability, registry as tool_catalog_registry};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -138,6 +143,7 @@ fn default_primary_config_health() -> PrimaryConfigHealth {
 
 pub struct ToolRegistry {
     adapters: Vec<Box<dyn ToolAdapter>>,
+    mac_app_directories: Vec<PathBuf>,
 }
 
 /// Lightweight (tool_id, skills_dir) pair used by the scenario-runner
@@ -206,8 +212,9 @@ fn detected_rule_sources(
     adapter: &dyn ToolAdapter,
     base_capabilities: &[ToolCapability],
     effective_capabilities: &[ToolCapability],
+    protected: &availability::ProtectedSources,
 ) -> Vec<RuleSource> {
-    if has_user_configured_rule_source(adapter.id(), effective_capabilities) {
+    if !protected.is_empty() || has_user_configured_rule_source(adapter.id(), effective_capabilities) {
         return rule_sources::discover_rule_sources_for_adapter(
             adapter.id(),
             effective_capabilities,
@@ -265,6 +272,8 @@ fn declared_market_adapters(home: &std::path::Path) -> Vec<Box<dyn ToolAdapter>>
         pi_agent::create(home),
         github_copilot::create(home),
         windsurf::create(home),
+        antigravity_2::create(home),
+        deepseek_harness::create(home),
         trae::create(home),
         trae_cn::create(home),
         trae_solo::create(home),
@@ -369,13 +378,17 @@ fn configured_source_path_health(
     source_path: Option<String>,
     detected: bool,
     kind: SourcePathKind,
+    protected: &availability::ProtectedSources,
 ) -> Option<PrimaryConfigHealth> {
-    source_path.map(|path| source_path_health_for_path(&PathBuf::from(path), detected, kind))
+    source_path.map(PathBuf::from)
+        .filter(|path| !protected.blocks(path, matches!(kind, SourcePathKind::Directory)))
+        .map(|path| source_path_health_for_path(&path, detected, kind))
 }
 
 fn configured_rule_directory_health(
     overrides: Option<&crate::platform::config::ToolCapabilityOverrides>,
     detected: bool,
+    protected: &availability::ProtectedSources,
 ) -> Option<PrimaryConfigHealth> {
     let overrides = overrides?;
     if overrides
@@ -389,6 +402,7 @@ fn configured_rule_directory_health(
         overrides.normalized_rule_source_path(),
         detected,
         SourcePathKind::Directory,
+        protected,
     )
 }
 
@@ -459,6 +473,7 @@ fn detected_custom_tool(
     }
 
     let scoped_config = custom_tool_scoped_config(config, &canonical_tool_id, tool);
+    let protected = availability::ProtectedSources::new(config);
     let detected = true;
     let capabilities = effective_capabilities::resolve_effective_capabilities(
         &canonical_tool_id,
@@ -501,7 +516,7 @@ fn detected_custom_tool(
             == capability_projections::ToolCapabilitySourceRole::SkillSharedSource
             && projection.allows(&capability_projections::ToolCapabilityAction::View)
     });
-    let config_dir = tool.config_dir.trim().to_string();
+    let config_dir = available_path(tool.config_dir.trim().to_string(), &protected);
     let capability_overrides = scoped_config
         .tool_capability_overrides
         .get(&canonical_tool_id);
@@ -530,24 +545,27 @@ fn detected_custom_tool(
             &PathBuf::from(&skills_dir),
             detected,
         ),
-        rule_directory_health: configured_rule_directory_health(capability_overrides, detected)
+        rule_directory_health: configured_rule_directory_health(capability_overrides, detected, &protected)
             .unwrap_or(PrimaryConfigHealth::Unknown),
         global_rule_file_health: configured_source_path_health(
             capability_overrides.and_then(|overrides| overrides.normalized_global_rule_target()),
             detected,
             SourcePathKind::File,
+            &protected,
         )
         .unwrap_or(PrimaryConfigHealth::Unknown),
         mcp_config_health: configured_source_path_health(
             capability_overrides.and_then(|overrides| overrides.normalized_mcp_config_path()),
             detected,
             SourcePathKind::File,
+            &protected,
         )
         .unwrap_or(PrimaryConfigHealth::Unknown),
         tool_config_health: configured_source_path_health(
             capability_overrides.and_then(|overrides| overrides.normalized_tool_config_path()),
             detected,
             SourcePathKind::File,
+            &protected,
         )
         .unwrap_or(PrimaryConfigHealth::Unknown),
         skills_dir,
@@ -565,6 +583,14 @@ fn detected_custom_tool(
         allow_external_generic_symlink: true,
         capabilities,
     })
+}
+
+fn available_path(path: String, protected: &availability::ProtectedSources) -> String {
+    if protected.blocks(Path::new(&path), true) {
+        String::new()
+    } else {
+        path
+    }
 }
 
 fn builtin_tool_adapters(home: &std::path::Path) -> Vec<Box<dyn ToolAdapter>> {
@@ -615,15 +641,37 @@ fn tool_adapters_for_runtime(
 }
 
 impl ToolRegistry {
+    pub(crate) fn register_native_sources(&self) {
+        availability::register_native_sources(|| {
+            self.adapters.iter()
+                .map(|adapter| (adapter.id().to_string(), adapter.private_source_paths()))
+                .collect()
+        });
+    }
+
     #[cfg(test)]
     pub(crate) fn from_adapters_for_tests(adapters: Vec<Box<dyn ToolAdapter>>) -> Self {
-        Self { adapters }
+        Self {
+            adapters,
+            mac_app_directories: Vec::new(),
+        }
     }
 
     pub fn new() -> Self {
         let home = crate::platform::env::home_dir();
-        let adapters = tool_adapters_for_runtime(&home, crate::platform::env::runtime_shape());
-        Self { adapters }
+        Self::for_runtime(&home, crate::platform::env::runtime_shape())
+    }
+
+    fn for_runtime(home: &Path, runtime_shape: crate::platform::env::RuntimeShape) -> Self {
+        let mac_app_directories = if runtime_shape.uses_sandbox_tools() {
+            Vec::new()
+        } else {
+            MacAppInventory::standard_directories(home).into()
+        };
+        Self {
+            adapters: tool_adapters_for_runtime(home, runtime_shape),
+            mac_app_directories,
+        }
     }
 
     pub fn detect_all(&self) -> Vec<DetectedTool> {
@@ -635,11 +683,14 @@ impl ToolRegistry {
         &self,
         config: &crate::platform::config::AppConfig,
     ) -> Vec<DetectedTool> {
+        let protected = availability::ProtectedSources::new(config);
+        let apps = MacAppInventory::scan(&self.mac_app_directories);
         let mut tools: Vec<DetectedTool> = self
             .adapters
             .iter()
+            .filter(|adapter| availability::is_available(adapter.id()))
             .map(|adapter| {
-                let presence = adapter.presence();
+                let presence = adapter.presence_with_apps(&apps);
                 let detected = presence.detected;
                 let base_capabilities = adapter.capabilities();
                 let base_skill_projections =
@@ -659,7 +710,7 @@ impl ToolRegistry {
                     config,
                 );
                 let rule_sources = if detected {
-                    detected_rule_sources(adapter.as_ref(), &base_capabilities, &capabilities)
+                    detected_rule_sources(adapter.as_ref(), &base_capabilities, &capabilities, &protected)
                 } else {
                     vec![]
                 };
@@ -717,11 +768,12 @@ impl ToolRegistry {
                     adapter.id(),
                     &adapter_config_dir,
                 );
-                let primary_config_dir = crate::platform::config::resolved_config_dir_with_config(
+                let primary_config_dir = available_path(crate::platform::config::resolved_config_dir_with_config(
                     config,
                     adapter.id(),
                     &adapter_primary_config_dir,
-                );
+                ), &protected);
+                let config_dir = available_path(config_dir, &protected);
                 let capability_overrides =
                     tool_capability_overrides_for_adapter(config, adapter.id());
                 DetectedTool {
@@ -743,6 +795,7 @@ impl ToolRegistry {
                     rule_directory_health: configured_rule_directory_health(
                         capability_overrides,
                         detected,
+                        &protected,
                     )
                     .unwrap_or_else(|| {
                         first_projection_source_health(
@@ -761,6 +814,7 @@ impl ToolRegistry {
                             .and_then(|overrides| overrides.normalized_global_rule_target()),
                         detected,
                         SourcePathKind::File,
+                        &protected,
                     )
                     .unwrap_or_else(|| {
                         first_projection_source_health(
@@ -774,9 +828,11 @@ impl ToolRegistry {
                     }),
                     mcp_config_health: configured_source_path_health(
                         capability_overrides
+                            .filter(|_| !tool_catalog_registry::uses_bounded_user_sources(adapter.id()))
                             .and_then(|overrides| overrides.normalized_mcp_config_path()),
                         detected,
                         SourcePathKind::File,
+                        &protected,
                     )
                     .unwrap_or_else(|| {
                         first_projection_source_health(
@@ -793,6 +849,7 @@ impl ToolRegistry {
                             .and_then(|overrides| overrides.normalized_tool_config_path()),
                         detected,
                         SourcePathKind::File,
+                        &protected,
                     )
                     .unwrap_or_else(|| {
                         first_projection_source_health(
@@ -823,7 +880,9 @@ impl ToolRegistry {
                 }
             })
             .collect();
-        let builtin_ids: HashSet<String> = tools.iter().map(|tool| tool.id.clone()).collect();
+        let builtin_ids: HashSet<String> = self.adapters.iter().map(|adapter| adapter.id().to_string())
+            .chain(tool_catalog_registry::known_ids())
+            .collect();
         tools.extend(
             config
                 .custom_tools
@@ -835,6 +894,9 @@ impl ToolRegistry {
 
     pub fn get_adapter(&self, id: &str) -> Option<&dyn ToolAdapter> {
         let canonical = tool_catalog_registry::canonical_id(id);
+        if !availability::is_available(&canonical) {
+            return None;
+        }
         self.adapters
             .iter()
             .find(|a| a.id() == canonical)
@@ -842,12 +904,14 @@ impl ToolRegistry {
     }
 
     pub fn tool_ids(&self) -> Vec<String> {
-        self.adapters.iter().map(|a| a.id().to_string()).collect()
+        self.adapters.iter().filter(|a| availability::is_available(a.id()))
+            .map(|a| a.id().to_string()).collect()
     }
 
     pub fn iter_tool_skills_dirs(&self) -> Vec<ToolSkillsLocation> {
         self.adapters
             .iter()
+            .filter(|adapter| availability::is_available(adapter.id()))
             .filter_map(|a| {
                 a.skills_dir().map(|dir| ToolSkillsLocation {
                     tool_id: a.id().to_string(),
@@ -882,10 +946,7 @@ mod tests {
     }
 
     fn tool_ids_for_runtime(runtime_shape: crate::platform::env::RuntimeShape) -> Vec<String> {
-        let registry = ToolRegistry {
-            adapters: tool_adapters_for_runtime(Path::new("/tmp/modus-home"), runtime_shape),
-        };
-        registry.tool_ids()
+        ToolRegistry::for_runtime(Path::new("/tmp/modus-home"), runtime_shape).tool_ids()
     }
 
     fn deferred_research_tool_ids() -> std::collections::BTreeSet<String> {
@@ -897,8 +958,12 @@ mod tests {
 
     #[test]
     fn development_sandbox_uses_only_dev_tool_adapters() {
-        let ids = tool_ids_for_runtime(crate::platform::env::RuntimeShape::DevelopmentSandbox);
-        assert_eq!(ids, vec!["dev-tool1", "dev-tool2", "dev-tool3"]);
+        let registry = ToolRegistry::for_runtime(
+            Path::new("/tmp/modus-home"),
+            crate::platform::env::RuntimeShape::DevelopmentSandbox,
+        );
+        assert!(registry.mac_app_directories.is_empty());
+        assert_eq!(registry.tool_ids(), vec!["dev-tool1", "dev-tool2", "dev-tool3"]);
     }
 
     #[test]
@@ -1234,6 +1299,265 @@ mod tests {
         assert!(tool.presence_app_detected);
         assert!(tool.presence_cli_detected);
         assert_eq!(tool.presence_label, "APP+CLI");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn write_desktop_fixture(bundle: &Path, id: &str, version: Option<plist::Value>) {
+        let contents = bundle.join("Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        let mut info = plist::Dictionary::from_iter([(
+            "CFBundleIdentifier".to_string(),
+            plist::Value::String(id.to_string()),
+        )]);
+        if let Some(version) = version {
+            info.insert("CFBundleShortVersionString".to_string(), version);
+        }
+        plist::to_file_xml(contents.join("Info.plist"), &info).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn desktop_inventory_detects_supported_bundles_by_id_on_each_refresh() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let system_apps = temp.path().join("system/Applications");
+        let user_apps = home.join("Applications");
+        let mut registry = ToolRegistry::for_runtime(
+            &home,
+            crate::platform::env::RuntimeShape::PreRelease,
+        );
+        assert_eq!(
+            registry.mac_app_directories,
+            MacAppInventory::standard_directories(&home),
+        );
+        registry.mac_app_directories = vec![system_apps.clone(), user_apps.clone()];
+        registry.adapters.push(Box::new(
+            crate::platform::tool_adapters::declared::DeclaredToolAdapter::new(
+                "test-desktop-cli",
+                "Desktop CLI Fixture",
+                "",
+                home.clone(),
+                vec![],
+            )
+            .with_mac_app(&home, "com.example.desktop-cli", None)
+            .with_detection_commands(&["sh"]),
+        ));
+
+        // Same names, installer IDs, nested .app folders and malformed metadata
+        // must not establish presence, including after a supported app is removed.
+        for (name, id) in [
+            ("Cursor.app", "com.example.lookalike"),
+            ("Qoder.app", "com.qoder.installer"),
+            ("Qoder CN IDE.app", "com.aliyun.lingma.ide"),
+            ("CodeBuddy CN.app", "com.tencent.codebuddycn"),
+            ("WorkBuddy AI.app", "com.workbuddy.workbuddy-ai"),
+            ("OpenCode.app", "ai.opencode.desktop.beta"),
+            ("OpenCode Dev.app", "ai.opencode.desktop.dev"),
+            ("OpenClaw.app", "ai.openclaw.mac.debug"),
+            ("Downloads/ChatGPT.app", "com.openai.codex"),
+            ("Unpacked Kiro", "dev.kiro.desktop"),
+        ] {
+            write_desktop_fixture(&user_apps.join(name), id, None);
+        }
+        let broken = system_apps.join("Kiro.app/Contents");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("Info.plist"), "not a plist").unwrap();
+
+        let fixtures = [
+            (
+                "cursor",
+                system_apps.join("Grok Build.app"),
+                "com.todesktop.230313mzl4w4u92",
+                "3.33.23",
+            ),
+            (
+                "cursor",
+                system_apps.join("Cursor.app"),
+                "com.todesktop.230313mzl4w4u92",
+                "3.33.23",
+            ),
+            (
+                "codebuddy",
+                user_apps.join("CodeBuddy.app"),
+                "com.tencent.codebuddy",
+                "4.12.2",
+            ),
+            (
+                "workbuddy",
+                system_apps.join("WorkBuddy.app"),
+                "com.tencent.workbuddy.mac",
+                "5.12.3",
+            ),
+            ("qoder", user_apps.join("Qoder IDE.app"), "com.qoder.ide", "1.43.0"),
+            ("kiro", user_apps.join("Kiro Renamed.APP"), "dev.kiro.desktop", "0.12.263"),
+            (
+                "antigravity-2",
+                system_apps.join("Antigravity Renamed.app"),
+                "com.google.antigravity",
+                "2.38.0",
+            ),
+            (
+                "antigravity-2",
+                user_apps.join("Renamed IDE.app"),
+                "com.google.antigravity-ide",
+                "2.9.0",
+            ),
+            (
+                "deepseek-harness",
+                user_apps.join("DSH Renamed.app"),
+                "com.deepseek.dsh",
+                "0.2.2-rc.5",
+            ),
+            (
+                "codex",
+                system_apps.join("ChatGPT.app"),
+                "com.openai.codex",
+                "26.1201.41126",
+            ),
+            (
+                "opencode",
+                system_apps.join("OpenCode Renamed.app"),
+                "ai.opencode.desktop",
+                "2.4.6",
+            ),
+            (
+                "openclaw",
+                user_apps.join("OpenClaw Renamed.app"),
+                "ai.openclaw.mac",
+                "2026.12.5",
+            ),
+            (
+                "test-desktop-cli",
+                user_apps.join("Test Desktop.app"),
+                "com.example.desktop-cli",
+                "1.0.0",
+            ),
+        ];
+        let config = crate::platform::config::default_config();
+        let before = registry.detect_all_for_config(&config);
+        for (tool_id, bundle, id, version) in &fixtures {
+            let tool = before.iter().find(|tool| tool.id == *tool_id).unwrap();
+            assert!(!tool.presence_app_detected, "{tool_id}");
+            write_desktop_fixture(bundle, id, Some(plist::Value::String((*version).to_string())));
+        }
+
+        let installed = registry.detect_all_for_config(&config);
+        for (tool_id, bundle, _, _) in &fixtures {
+            let rows: Vec<_> = installed.iter().filter(|tool| tool.id == *tool_id).collect();
+            assert_eq!(rows.len(), 1, "{tool_id}");
+            assert!(rows[0].presence_app_detected, "{tool_id}");
+            let previous = before.iter().find(|tool| tool.id == *tool_id).unwrap();
+            assert_eq!(
+                previous.presence_cli_detected,
+                rows[0].presence_cli_detected,
+                "{tool_id}",
+            );
+            let expected_label = if previous.presence_cli_detected {
+                "APP+CLI"
+            } else {
+                "APP"
+            };
+            assert_eq!(rows[0].presence_label, expected_label, "{tool_id}");
+            std::fs::remove_dir_all(bundle).unwrap();
+        }
+
+        let removed = registry.detect_all_for_config(&config);
+        for (tool_id, _, _, _) in &fixtures {
+            let before = before.iter().find(|tool| tool.id == *tool_id).unwrap();
+            let now = removed.iter().find(|tool| tool.id == *tool_id).unwrap();
+            assert!(!now.presence_app_detected, "{tool_id}");
+            assert_eq!(
+                before.presence_cli_detected, now.presence_cli_detected,
+                "{tool_id}",
+            );
+        }
+        for (inventory, label) in [(&before, "CLI"), (&installed, "APP+CLI"), (&removed, "CLI")] {
+            let fixture = inventory
+                .iter()
+                .find(|tool| tool.id == "test-desktop-cli")
+                .unwrap();
+            assert_eq!(fixture.presence_label, label);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn removing_a_migrated_bundle_keeps_saved_management_and_configuration() {
+        use crate::domains::tools::active_managed_tool_ids_for_config;
+        use crate::platform::config::{default_config, ToolPaths};
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let user_apps = home.join("Applications");
+        let bundle = user_apps.join("WorkBuddy Renamed.app");
+        let config_dir = home.join("my-workbuddy-config");
+        let mcp = config_dir.join("mcp.json");
+        let user_content = r#"{"mcpServers":{}}"#;
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(&mcp, user_content).unwrap();
+        let mut config = default_config();
+        config.initialized = true;
+        config.managed_tools = vec!["workbuddy".to_string()];
+        config.tool_paths.insert(
+            "workbuddy".to_string(),
+            ToolPaths {
+                config_dir: config_dir.to_string_lossy().into_owned(),
+                skills_dir: String::new(),
+            },
+        );
+        let config_before = serde_json::to_value(&config).unwrap();
+        let registry = ToolRegistry {
+            adapters: vec![workbuddy::create(home)],
+            mac_app_directories: vec![user_apps],
+        };
+        let install_fixture = || write_desktop_fixture(&bundle, "com.tencent.workbuddy.mac", None);
+
+        install_fixture();
+        assert_eq!(
+            active_managed_tool_ids_for_config(&registry, &config),
+            ["workbuddy"],
+        );
+        std::fs::remove_dir_all(&bundle).unwrap();
+        assert!(active_managed_tool_ids_for_config(&registry, &config).is_empty());
+        install_fixture();
+        assert_eq!(
+            active_managed_tool_ids_for_config(&registry, &config),
+            ["workbuddy"],
+        );
+        assert_eq!(serde_json::to_value(&config).unwrap(), config_before);
+        assert_eq!(std::fs::read_to_string(&mcp).unwrap(), user_content);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn antigravity_requires_a_complete_2x_version_on_both_desktop_bundles() {
+        let temp = tempfile::tempdir().unwrap();
+        let apps = temp.path().join("Applications");
+        let registry = ToolRegistry {
+            adapters: vec![antigravity_2::create(temp.path())],
+            mac_app_directories: vec![apps.clone()],
+        };
+        let config = crate::platform::config::default_config();
+        let bundle = apps.join("Renamed.app");
+        for id in ["com.google.antigravity", "com.google.antigravity-ide"] {
+            for (version, expected) in [
+                (None, false),
+                (Some(plist::Value::Integer(2.into())), false),
+                (Some(plist::Value::String("2".into())), false),
+                (Some(plist::Value::String("2.invalid".into())), false),
+                (Some(plist::Value::String("2.4.5.beta".into())), false),
+                (Some(plist::Value::String("1.9.0".into())), false),
+                (Some(plist::Value::String("2.4.5".into())), true),
+                (Some(plist::Value::String("3.0.0".into())), false),
+            ] {
+                write_desktop_fixture(&bundle, id, version.clone());
+                assert_eq!(
+                    registry.detect_all_for_config(&config)[0].presence_app_detected,
+                    expected,
+                    "{id} {version:?}",
+                );
+            }
+        }
     }
 
     #[test]

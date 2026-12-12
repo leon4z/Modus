@@ -1004,6 +1004,7 @@ pub(crate) fn list_skills_overview_domain(
 
 pub(crate) fn read_skill_content_domain(skill_path: String) -> Option<SkillInfo> {
     let p = std::path::PathBuf::from(&skill_path);
+    crate::platform::tool_catalog::availability::require_path(&p, true).ok()?;
     if !p.exists() || !p.is_dir() {
         return None;
     }
@@ -1026,6 +1027,9 @@ pub(crate) fn read_skill_content_domain(skill_path: String) -> Option<SkillInfo>
 
 pub(crate) fn list_skill_files_domain(skill_path: String) -> Vec<SkillFileEntry> {
     let root = std::path::PathBuf::from(&skill_path);
+    if crate::platform::tool_catalog::availability::require_path(&root, true).is_err() {
+        return vec![];
+    }
     if !root.exists() || !root.is_dir() {
         return vec![];
     }
@@ -1050,6 +1054,7 @@ pub(crate) fn read_skill_file_domain(
     relative_path: String,
 ) -> Result<String, String> {
     let full_path = std::path::PathBuf::from(&skill_path).join(&relative_path);
+    crate::platform::tool_catalog::availability::require_path(&full_path, false)?;
     if !full_path.exists() || full_path.is_dir() {
         return Err("File not found".to_string());
     }
@@ -1347,7 +1352,9 @@ mod tests {
             std::fs::write(skill.join("SKILL.md"), "# demo").unwrap();
         }
         std::fs::create_dir_all(&windsurf_root).unwrap();
-        let adapter = crate::adapters::windsurf::create(&home);
+        let application = tmp.path().join("Windsurf.app");
+        std::fs::create_dir(&application).unwrap();
+        let adapter = crate::adapters::windsurf::create_with_detection_path(&home, application);
         assert!(adapter_can_read_shared_skills(&*adapter));
         let config = crate::platform::config::default_config();
         assert_eq!(

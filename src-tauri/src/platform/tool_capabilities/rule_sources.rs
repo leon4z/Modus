@@ -71,6 +71,7 @@ pub fn discover_rule_sources_with_diagnostics_for_adapter(
 ) -> Result<RuleSourceDiscovery, String> {
     let mut discovery = RuleSourceDiscovery::default();
     let mut seen = HashSet::new();
+    let protected = crate::platform::tool_catalog::availability::ProtectedSources::current();
 
     for policy in rule_discovery_policies_for_adapter(adapter_id, capabilities) {
         match policy.source_kind {
@@ -81,6 +82,7 @@ pub fn discover_rule_sources_with_diagnostics_for_adapter(
                     &policy.source,
                     &mut seen,
                     &mut discovery,
+                    &protected,
                 )?;
             }
             RuleDiscoverySourceKind::FixedFile => {
@@ -91,6 +93,7 @@ pub fn discover_rule_sources_with_diagnostics_for_adapter(
                     false,
                     &mut seen,
                     &mut discovery,
+                    &protected,
                 );
             }
         }
@@ -193,10 +196,10 @@ fn rule_policies_for_adapter(
                 };
             RuleDiscoveryPolicy {
                 eligible_extensions: eligible_extensions(&capability),
+                recursive: !(adapter_id == "antigravity-2" && capability.id == "direct-rule-files"),
                 capability,
                 source,
                 source_kind,
-                recursive: true,
                 exclude_roots,
                 root_group,
             }
@@ -341,6 +344,7 @@ fn policy_matches_path(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
         RuleDiscoverySourceKind::FixedFile => normalized_path(path) == policy.source,
         RuleDiscoverySourceKind::Directory => {
             path.starts_with(&policy.source)
+                && (policy.recursive || path.parent() == Some(policy.source.as_path()))
                 && is_eligible_policy_file(policy, path)
                 && !is_excluded(policy, path)
         }
@@ -366,12 +370,13 @@ fn discover_directory(
     dir: &Path,
     seen: &mut HashSet<PathBuf>,
     discovery: &mut RuleSourceDiscovery,
+    protected: &crate::platform::tool_catalog::availability::ProtectedSources,
 ) -> Result<(), String> {
-    if !dir.exists() {
+    if protected.blocks(dir, false) || !dir.exists() {
         return Ok(());
     }
     if !dir.is_dir() {
-        discover_file(policy, dir, &policy.root_group, true, seen, discovery);
+        discover_file(policy, dir, &policy.root_group, true, seen, discovery, protected);
         return Ok(());
     }
     if is_excluded(policy, &normalized_path(dir)) {
@@ -390,10 +395,13 @@ fn discover_directory(
     paths.sort();
 
     for path in paths {
+        if protected.blocks(&path, false) {
+            continue;
+        }
         if path.is_dir() {
             if policy.recursive {
                 push_directory_source(policy, root, &path, seen, discovery);
-                discover_directory(policy, root, &path, seen, discovery)?;
+                discover_directory(policy, root, &path, seen, discovery, protected)?;
             }
         } else if is_eligible_policy_file(policy, &path) {
             let relative_group = path
@@ -406,7 +414,7 @@ fn discover_directory(
                 (false, true) => policy.root_group.to_string(),
                 (false, false) => format!("{}/{}", policy.root_group, relative_group),
             };
-            discover_file(policy, &path, &group, true, seen, discovery);
+            discover_file(policy, &path, &group, true, seen, discovery, protected);
         }
     }
     Ok(())
@@ -458,8 +466,9 @@ fn discover_file(
     from_directory: bool,
     seen: &mut HashSet<PathBuf>,
     discovery: &mut RuleSourceDiscovery,
+    protected: &crate::platform::tool_catalog::availability::ProtectedSources,
 ) {
-    if !path.exists() || !path.is_file() {
+    if protected.blocks(path, false) || !path.exists() || !path.is_file() {
         return;
     }
     if !is_eligible_policy_file(policy, path) {

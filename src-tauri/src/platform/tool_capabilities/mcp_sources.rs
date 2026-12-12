@@ -9,6 +9,15 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod antigravity_json;
+mod cordis;
+
+#[derive(Default)]
+pub(crate) struct ParsedMcpSource {
+    pub servers: Vec<McpServerInfo>,
+    pub has_warnings: bool,
+}
+
 const DEFAULT_MCP_LOCATORS: &[&[&str]] = &[
     &["mcpServers"],
     &["mcp_servers"],
@@ -193,6 +202,12 @@ fn parse_servers_from_json_value(value: &JsonValue, raw_source_path: &str) -> Ve
 pub fn parse_mcp_servers_for_capability(
     capability: &ToolCapability,
 ) -> Result<Vec<McpServerInfo>, String> {
+    Ok(parse_mcp_source_for_capability(capability)?.servers)
+}
+
+pub(crate) fn parse_mcp_source_for_capability(
+    capability: &ToolCapability,
+) -> Result<ParsedMcpSource, String> {
     if capability.kind != ToolCapabilityKind::Mcp
         || capability.scope == ToolCapabilityScope::Project
         || !matches!(
@@ -202,32 +217,126 @@ pub fn parse_mcp_servers_for_capability(
                 | ToolCapabilityAccess::Readable
         )
     {
-        return Ok(vec![]);
+        return Ok(ParsedMcpSource::default());
     }
     let Some(path) = concrete_source_path(&capability.source_path) else {
-        return Ok(vec![]);
+        return Ok(ParsedMcpSource::default());
     };
     if !path.exists() {
-        return Ok(vec![]);
+        return Ok(ParsedMcpSource::default());
     }
-    parse_mcp_servers_file(&path, &capability.format, &capability.source_path)
+    let content = fs::read_to_string(&path).map_err(|_| "unreadable: MCP source".to_string())?;
+    parse_mcp_source_content(capability, &content)
 }
 
-fn parse_mcp_servers_file(
-    path: &Path,
+pub(crate) fn parse_mcp_source_content(capability: &ToolCapability, content: &str) -> Result<ParsedMcpSource, String> {
+    if let Some(source) = cordis::Source::for_capability(capability) {
+        let entries = source.entries(content)?;
+        return Ok(ParsedMcpSource {
+            servers: entries.values.iter().map(|(name, value)| {
+                let mut summary = safe_literal_summary(name, value);
+                summary.server_type = value.get("transport").and_then(JsonValue::as_str)
+                    .unwrap_or("stdio").to_string();
+                summary
+            }).collect(),
+            has_warnings: entries.has_warnings,
+        });
+    }
+    if capability.id == "antigravity-mcp" {
+        let entries = antigravity_json::servers(content)?;
+        let mut result = ParsedMcpSource::default();
+        for (name, value) in entries {
+            let Ok(value) = serde_json::from_str::<JsonValue>(value.get()) else {
+                result.has_warnings = true;
+                continue;
+            };
+            if !value.is_object() {
+                result.has_warnings = true;
+                continue;
+            }
+            let mut summary = safe_literal_summary(&name, &value);
+            let has_address = value.get("url").is_some() || value.get("serverUrl").is_some();
+            if has_address {
+                summary.server_type = "streamable-http".to_string();
+            } else {
+                summary.server_type = "stdio".to_string();
+            }
+            match antigravity_address(&value) {
+                Ok(address) => summary.url = address.and_then(safe_http_origin),
+                Err(_) => {
+                    result.has_warnings = true;
+                    summary.url = None;
+                }
+            }
+            result.servers.push(summary);
+        }
+        return Ok(result);
+    }
+    Ok(ParsedMcpSource {
+        servers: parse_generic_mcp_content(&capability.format, &capability.source_path, content)?,
+        has_warnings: false,
+    })
+}
+
+fn safe_http_origin(value: &str) -> Option<String> {
+    if value.contains("${") {
+        return None;
+    }
+    let url = reqwest::Url::parse(value).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
+fn safe_literal_summary(name: &str, value: &JsonValue) -> McpServerInfo {
+    let mut summary = parse_mcp_server(name, value);
+    summary.command = summary.command.and_then(|command| {
+        if command.contains("${") || command.chars().any(char::is_whitespace) {
+            return None;
+        }
+        Path::new(&command).file_name()?.to_str().map(str::to_owned)
+    });
+    summary.args.clear();
+    summary.description = None;
+    summary.enabled = false;
+    summary.activation_state = McpServerActivationState::Unknown;
+    summary.url = summary.url.as_deref().and_then(safe_http_origin);
+    summary
+}
+
+fn antigravity_address(value: &JsonValue) -> Result<Option<&str>, String> {
+    let read = |key| value.get(key).map(|url| {
+        url.as_str().filter(|url| !url.trim().is_empty())
+            .ok_or_else(|| "Antigravity MCP address must be a non-empty string".to_string())
+    }).transpose();
+    let url = read("url")?;
+    let server_url = read("serverUrl")?;
+    if matches!((url, server_url), (Some(url), Some(server_url)) if url != server_url) {
+        return Err("Antigravity MCP entry has conflicting HTTP addresses".to_string());
+    }
+    Ok(url.or(server_url))
+}
+
+pub(crate) fn validate_antigravity_fragment(content: &str) -> Result<(), String> {
+    let value: JsonValue = serde_json::from_str(content).map_err(|_| "Antigravity MCP entry must be valid JSON")?;
+    if !value.is_object() {
+        return Err("Antigravity MCP entry must be a JSON object".to_string());
+    }
+    antigravity_address(&value).map(|_| ())
+}
+
+fn parse_generic_mcp_content(
     format: &ToolCapabilityFormat,
     raw_source_path: &str,
+    content: &str,
 ) -> Result<Vec<McpServerInfo>, String> {
-    let content = fs::read_to_string(path).map_err(|error| format!("unreadable: {}", error))?;
     match format {
         ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => {
-            let value = parse_json_value_for_format(format, &content)
+            let value = parse_json_value_for_format(format, content)
                 .map_err(|error| format!("malformed: {}", error))?;
             Ok(parse_servers_from_json_value(&value, raw_source_path))
         }
         ToolCapabilityFormat::Unknown => {
             let value: JsonValue =
-                serde_json::from_str(&content).map_err(|error| format!("malformed: {}", error))?;
+                serde_json::from_str(content).map_err(|error| format!("malformed: {}", error))?;
             Ok(parse_servers_from_json_value(&value, raw_source_path))
         }
         ToolCapabilityFormat::Toml => {
@@ -240,7 +349,7 @@ fn parse_mcp_servers_file(
         }
         ToolCapabilityFormat::Yaml => {
             let value: serde_yaml::Value =
-                serde_yaml::from_str(&content).map_err(|error| format!("malformed: {}", error))?;
+                serde_yaml::from_str(content).map_err(|error| format!("malformed: {}", error))?;
             let json =
                 serde_json::to_value(value).map_err(|error| format!("malformed: {}", error))?;
             Ok(parse_servers_from_json_value(&json, raw_source_path))
@@ -374,6 +483,22 @@ pub fn extract_server_fragment(
         }
         _ => Err("Unsupported MCP configuration format".to_string()),
     }
+}
+
+pub(crate) fn extract_capability_fragment(
+    capability: &ToolCapability,
+    content: &str,
+    name: &str,
+) -> Result<String, String> {
+    if capability.id == "antigravity-mcp" {
+        return Ok(antigravity_json::original(content, name)?.get().to_string());
+    }
+    if let Some(source) = cordis::Source::for_capability(capability) {
+        let entries = source.entries(content)?;
+        let value = entries.values.get(name).ok_or("MCP server configuration was not found")?;
+        return serde_yaml::to_string(value).map_err(|_| "MCP fragment could not be formatted".to_string());
+    }
+    extract_server_fragment(&capability.format, &capability.source_path, content, name)
 }
 
 pub fn replace_server_fragment(

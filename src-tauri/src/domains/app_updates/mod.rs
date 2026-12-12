@@ -1,5 +1,6 @@
 // Purpose: Own Modus application update channel, state, and installer workflows.
 
+mod candidate;
 pub mod commands;
 
 use crate::platform::config::{self, AppAvailableUpdate, AppUpdateState};
@@ -8,7 +9,8 @@ use crate::platform::logging::{self, LogCategory, LogEvent, LogLevel};
 use chrono::{DateTime, Duration, Utc};
 use semver::Version;
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -18,7 +20,28 @@ const TEST_UPDATE_ENDPOINT: &str =
     "https://github.com/leon4z/Modus/releases/download/modus-test/latest.json";
 const STARTUP_CHECK_INTERVAL_HOURS: i64 = 24;
 
-pub struct PendingAppUpdate(pub Mutex<Option<Update>>);
+#[derive(Default)]
+pub struct PendingAppUpdate {
+    offer: Mutex<Option<Update>>,
+    busy: AtomicBool,
+    installed_version: OnceLock<String>,
+}
+
+// Never hold a synchronous lock across network I/O.
+struct Operation<'a>(&'a AtomicBool);
+impl Drop for Operation<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+impl PendingAppUpdate {
+    fn start(&self) -> Result<Operation<'_>, String> {
+        if self.busy.swap(true, Ordering::Acquire) {
+            return Err("An update operation is already running".into());
+        }
+        Ok(Operation(&self.busy))
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -36,12 +59,19 @@ pub struct AppUpdateViewState {
 }
 
 pub fn pending_app_update_state() -> PendingAppUpdate {
-    PendingAppUpdate(Mutex::new(None))
+    PendingAppUpdate::default()
 }
 
-pub fn get_app_update_state_domain(app_version: String) -> AppUpdateViewState {
+pub fn get_app_update_state_domain(
+    app_version: String,
+    pending: &PendingAppUpdate,
+) -> AppUpdateViewState {
     view_state_from_persisted(
-        "idle",
+        if pending.installed_version.get().is_some() {
+            "restart_needed"
+        } else {
+            "idle"
+        },
         &load_current_app_update_state(&app_version),
         app_version,
     )
@@ -52,55 +82,58 @@ pub async fn check_app_update_domain(
     pending_update: State<'_, PendingAppUpdate>,
     reason: String,
 ) -> Result<AppUpdateViewState, String> {
+    let _guard = pending_update.start()?;
+    if pending_update.installed_version.get().is_some() {
+        return Ok(get_app_update_state_with_status(
+            "restart_needed",
+            app.package_info().version.to_string(),
+        ));
+    }
     run_update_check(app, &pending_update, normalize_check_reason(&reason)).await
 }
 
 pub async fn install_app_update_domain(
     app: AppHandle,
     pending_update: State<'_, PendingAppUpdate>,
+    candidate_id: String,
 ) -> Result<AppUpdateViewState, String> {
+    let _guard = pending_update.start()?;
     let app_version = app.package_info().version.to_string();
     if !current_channel().can_check {
         return Ok(get_app_update_state_with_status("disabled", app_version));
     }
-
-    let update = {
-        let guard = pending_update
-            .0
-            .lock()
-            .map_err(|_| "pending update lock poisoned".to_string())?;
-        guard.clone()
-    };
-
-    let update = if let Some(update) = update {
-        update
-    } else {
-        let checked = run_update_check(app, &pending_update, CheckReason::Manual).await?;
-        if checked.available_update.is_none() {
-            return Ok(checked);
-        }
-        let guard = pending_update
-            .0
-            .lock()
-            .map_err(|_| "pending update lock poisoned".to_string())?;
-        guard
-            .clone()
-            .ok_or_else(|| "no pending update is available".to_string())?
-    };
-
+    if pending_update.installed_version.get().is_some() {
+        return Ok(get_app_update_state_with_status(
+            "restart_needed",
+            app_version,
+        ));
+    }
+    // A cached offer may have changed since it was rendered. A new candidate needs a new click.
+    let checked = run_update_check(app.clone(), &pending_update, CheckReason::Manual).await?;
+    if checked.status != "available"
+        || !checked
+            .available_update
+            .as_ref()
+            .is_some_and(|offer| !candidate_id.is_empty() && offer.candidate_id == candidate_id)
+    {
+        return Ok(checked);
+    }
+    let update = pending_update
+        .offer
+        .lock()
+        .map_err(|_| "pending update lock poisoned")?
+        .take()
+        .ok_or("Missing update candidate")?;
+    if candidate::id(&checked.channel, &update) != candidate_id {
+        return Err("Update changed. Check again before installing.".into());
+    }
     write_update_log("app_update_install", "started", None);
-    let install_result = update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|error| error.to_string());
-
-    match install_result {
+    match install_verified(&app, &update).await {
         Ok(()) => {
-            write_update_log("app_update_install", "ok", None);
-            let persisted = load_current_app_update_state(&app_version);
-            Ok(view_state_from_persisted(
+            let _ = pending_update.installed_version.set(update.version);
+            write_update_log("app_update_install", "restart_needed", None);
+            Ok(get_app_update_state_with_status(
                 "restart_needed",
-                &persisted,
                 app_version,
             ))
         }
@@ -111,11 +144,56 @@ pub async fn install_app_update_domain(
     }
 }
 
+#[cfg(target_os = "macos")]
+fn verify_destination(app: &AppHandle, version: &str) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    // Use the same startup path as Tauri's restart, even after replacing the bundle.
+    let executable = tauri::process::current_binary(&app.env()).map_err(|_| "destination")?;
+    crate::platform::macos_package::Package {
+        edition: env::runtime_shape(),
+        version,
+        arch: std::env::consts::ARCH,
+    }
+    .check_destination(&executable)
+    .map_err(|_| "destination")?;
+    Ok(executable)
+}
+
+async fn install_verified(app: &AppHandle, update: &Update) -> Result<(), String> {
+    use tauri::Emitter;
+    #[cfg(target_os = "macos")]
+    let executable = verify_destination(app, &update.current_version)?;
+    // The updater returns bytes only after verifying their signature.
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|_| "download")?;
+    let _ = app.emit("modus-update-installing", ());
+    #[cfg(target_os = "macos")]
+    {
+        crate::platform::macos_package::Package {
+            edition: env::runtime_shape(),
+            version: &update.version,
+            arch: std::env::consts::ARCH,
+        }
+        .install(&bytes, &executable, &update.current_version)
+    }
+    #[cfg(not(target_os = "macos"))]
+    update.install(&bytes).map_err(|_| "install".into())
+}
+
 pub fn skip_app_update_domain(
     app: AppHandle,
     pending_update: State<'_, PendingAppUpdate>,
 ) -> Result<AppUpdateViewState, String> {
+    let _guard = pending_update.start()?;
     let app_version = app.package_info().version.to_string();
+    if pending_update.installed_version.get().is_some() {
+        return Ok(get_app_update_state_with_status(
+            "restart_needed",
+            app_version,
+        ));
+    }
     if !current_channel().can_check {
         clear_pending_update(&pending_update)?;
         return Ok(get_app_update_state_with_status("disabled", app_version));
@@ -139,8 +217,16 @@ pub fn skip_app_update_domain(
     ))
 }
 
-pub fn restart_app_for_update_domain(app: AppHandle) {
-    app.restart();
+pub fn restart_app_for_update_domain(
+    app: AppHandle,
+    pending: &PendingAppUpdate,
+) -> Result<(), String> {
+    if !current_channel().can_check || pending.installed_version.get().is_none() {
+        return Err("No installed update is waiting for restart".into());
+    }
+    #[cfg(target_os = "macos")]
+    verify_destination(&app, pending.installed_version.get().ok_or("destination")?)?;
+    app.restart()
 }
 
 async fn run_update_check(
@@ -175,13 +261,20 @@ async fn run_update_check(
     let endpoint = tauri::Url::parse(&endpoint).map_err(|error| error.to_string())?;
     let update = app
         .updater_builder()
+        .version_comparator(|_, _| true)
         .endpoints(vec![endpoint])
         .map_err(|error| error.to_string())?
         .build()
         .map_err(|error| error.to_string())?
         .check()
         .await
-        .map_err(|error| error.to_string());
+        .map_err(|_| "source".to_string())
+        .and_then(|offer| match offer {
+            Some(item) => candidate::eligible(&channel, &item, &app_version)
+                .map(|eligible| eligible.then_some(item))
+                .map_err(|_| "candidate".to_string()),
+            None => Ok(None),
+        });
 
     match update {
         Ok(Some(update)) => {
@@ -227,6 +320,7 @@ async fn run_update_check(
             ))
         }
         Err(error) => {
+            clear_pending_update(pending_update)?;
             persisted.last_failure_at = Some(Utc::now().to_rfc3339());
             persisted.last_failure_summary = Some(error.clone());
             persist_app_update_state(persisted.clone())?;
@@ -290,7 +384,14 @@ fn get_app_update_state_with_status(status: &str, app_version: String) -> AppUpd
 
 fn load_current_app_update_state(app_version: &str) -> AppUpdateState {
     let mut state = config::load_config().app_update_state;
-    if prune_installed_available_update(&mut state, app_version) {
+    let channel = current_channel();
+    let mismatched = state.available_update.as_ref().is_some_and(|item| {
+        item.channel != channel.channel || !candidate::accepts(&channel.channel, &item.version)
+    });
+    if mismatched {
+        state.available_update = None;
+    }
+    if prune_installed_available_update(&mut state, app_version) || mismatched {
         let _ = persist_app_update_state(state.clone());
     }
     state
@@ -360,6 +461,7 @@ fn persist_app_update_state(next: AppUpdateState) -> Result<(), String> {
 
 fn update_metadata(update: &Update, channel: &str) -> AppAvailableUpdate {
     AppAvailableUpdate {
+        candidate_id: candidate::id(channel, update),
         version: update.version.clone(),
         current_version: update.current_version.clone(),
         channel: channel.to_string(),
@@ -373,7 +475,7 @@ fn replace_pending_update(
     update: Option<Update>,
 ) -> Result<(), String> {
     let mut guard = pending_update
-        .0
+        .offer
         .lock()
         .map_err(|_| "pending update lock poisoned".to_string())?;
     *guard = update;
@@ -397,6 +499,7 @@ fn startup_check_due(state: &AppUpdateState, now: DateTime<Utc>) -> bool {
 
 fn write_update_failure(action: &str, error: &str) -> Result<(), String> {
     let mut state = config::load_config().app_update_state;
+    state.available_update = None;
     state.last_failure_at = Some(Utc::now().to_rfc3339());
     state.last_failure_summary = Some(error.to_string());
     persist_app_update_state(state)?;
@@ -457,6 +560,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_operations_are_refused_and_failure_releases_the_guard() {
+        let pending = PendingAppUpdate::default();
+        let first = pending.start().unwrap();
+        assert!(pending.start().is_err());
+        drop(first);
+        assert!(pending.start().is_ok());
+    }
+
+    #[test]
     fn channels_resolve_to_separate_sources() {
         let stable = channel_info(RuntimeUpdateChannel::Stable);
         let test = channel_info(RuntimeUpdateChannel::Test);
@@ -499,6 +611,7 @@ mod tests {
     fn view_state_retains_available_update_on_failure() {
         let state = AppUpdateState {
             available_update: Some(AppAvailableUpdate {
+                candidate_id: String::new(),
                 version: "0.2.0".to_string(),
                 current_version: "0.1.0".to_string(),
                 channel: "stable".to_string(),
@@ -520,6 +633,7 @@ mod tests {
     fn installed_available_update_is_pruned_from_view_state() {
         let mut state = AppUpdateState {
             available_update: Some(AppAvailableUpdate {
+                candidate_id: String::new(),
                 version: "0.1.1-test.1".to_string(),
                 current_version: "0.1.0".to_string(),
                 channel: "test".to_string(),
@@ -548,6 +662,7 @@ mod tests {
     fn newer_available_update_is_retained_in_view_state() {
         let mut state = AppUpdateState {
             available_update: Some(AppAvailableUpdate {
+                candidate_id: String::new(),
                 version: "0.1.2".to_string(),
                 current_version: "0.1.1".to_string(),
                 channel: "stable".to_string(),
@@ -568,6 +683,7 @@ mod tests {
             ..AppUpdateState::default()
         };
         let skipped = AppAvailableUpdate {
+            candidate_id: String::new(),
             version: "0.1.2".to_string(),
             current_version: "0.1.1".to_string(),
             channel: "stable".to_string(),
@@ -575,6 +691,7 @@ mod tests {
             body: None,
         };
         let newer = AppAvailableUpdate {
+            candidate_id: String::new(),
             version: "0.1.3".to_string(),
             current_version: "0.1.1".to_string(),
             channel: "stable".to_string(),

@@ -1,6 +1,6 @@
 [package]
 name = "modus"
-version = "1.0.10"
+version = "1.0.11"
 default-run = "Modus"
 description = "A macOS desktop app for managing local AI coding tool rules, skills, configs, and MCP settings."
 authors = ["you"]
@@ -27,7 +27,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 similar = "2.7"
 dirs = "6"
 toml = "0.8"
@@ -38,10 +38,20 @@ semver = "1"
 window-vibrancy = "0.7.1"
 sha2 = "0.10"
 serde_yaml = "0.9"
+tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+saphyr = { version = "0.4.1", default-features = false }
+saphyr-parser = "0.4.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+libc = "0.2"
+tar = "0.4"
+flate2 = "1"
 
 [dev-dependencies]
-tempfile = "3"
+base64 = "0.22"
+minisign-verify = "0.2"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2"

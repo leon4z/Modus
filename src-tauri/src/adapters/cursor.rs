@@ -22,7 +22,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
         )
         .with_skills_dir(home.join(".cursor/skills"))
         .with_generic_skills(true)
-        .with_detection_paths(&[PathBuf::from("/Applications/Cursor.app")])
+        .with_mac_app(home, "com.todesktop.230313mzl4w4u92", None)
         .with_detection_commands(&["cursor-agent"]),
     )
 }

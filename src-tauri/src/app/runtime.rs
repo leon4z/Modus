@@ -2,6 +2,7 @@
 
 use crate::adapters::ToolRegistry;
 use crate::commands;
+use crate::platform::tool_catalog::availability;
 use std::sync::Mutex;
 
 use tauri::Manager;
@@ -10,13 +11,32 @@ use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let registry = ToolRegistry::new();
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // Fail before discovery if an installed macOS build was packaged with the wrong runtime.
+            #[cfg(target_os = "macos")]
+            if !cfg!(debug_assertions) {
+                let shape = crate::platform::env::runtime_shape();
+                if app.config().identifier != shape.internal_identifier()
+                    || app.package_info().name != shape.macos_name()
+                {
+                    return Err("Application edition does not match its build configuration".into());
+                }
+            }
+            let policy = if tauri::is_dev() {
+                Ok(availability::source_resource())
+            } else {
+                app.path().resource_dir()
+                    .map(|root| root.join(availability::RESOURCE_NAME))
+                    .map_err(|err| err.to_string())
+            };
+            availability::initialize(policy);
+            let registry = ToolRegistry::new();
+            registry.register_native_sources();
+            app.manage(Mutex::new(registry));
             let window = app.get_webview_window("main").unwrap();
 
             #[cfg(target_os = "macos")]
@@ -26,7 +46,6 @@ pub fn run() {
             Ok(())
         })
         .manage(crate::domains::app_updates::pending_app_update_state())
-        .manage(Mutex::new(registry))
         .invoke_handler(tauri::generate_handler![
             commands::app_updates::get_app_update_state,
             commands::app_updates::check_app_update,

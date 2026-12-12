@@ -5,7 +5,7 @@ use super::{
     ToolCapability, ToolCapabilityKind,
 };
 use crate::platform::tool_adapters::declared::{directory_diagnostics, file_diagnostics};
-use crate::platform::tool_adapters::{command_exists, ToolPresence};
+use crate::platform::tool_adapters::{command_exists, MacAppInventory, ToolPresence};
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityActionEvidence,
     ToolCapabilityFormat, ToolCapabilityScope, ToolCapabilitySourceConfidence,
@@ -13,7 +13,7 @@ use crate::platform::tool_capabilities::{
 };
 use crate::platform::tool_catalog::{registry, types::ToolDefinition};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub struct OpenClawAdapter {
     home: PathBuf,
@@ -410,10 +410,12 @@ impl ToolAdapter for OpenClawAdapter {
     }
 
     fn presence(&self) -> ToolPresence {
-        openclaw_presence(
-            Path::new("/Applications/OpenClaw.app").exists(),
-            command_exists("openclaw"),
-        )
+        let apps = MacAppInventory::scan(&MacAppInventory::standard_directories(&self.home));
+        self.presence_with_apps(&apps)
+    }
+
+    fn presence_with_apps(&self, apps: &MacAppInventory) -> ToolPresence {
+        openclaw_presence(apps.matches("ai.openclaw.mac", None), command_exists("openclaw"))
     }
 
     fn read_rules(&self) -> Result<Vec<RuleSource>, String> {

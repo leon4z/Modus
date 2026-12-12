@@ -1,5 +1,6 @@
 // Purpose: Own Skill install, copy, update, delete, diff, and direct file operation workflows.
 use super::*;
+use crate::platform::tool_catalog::availability;
 
 fn relative_skill_file_path(relative_path: &str) -> Result<PathBuf, String> {
     let relative = Path::new(relative_path);
@@ -83,6 +84,7 @@ fn detected_tool_for_skill_action(
     registry: &ToolRegistry,
     tool_id: &str,
 ) -> Result<DetectedTool, String> {
+    availability::require_tool(tool_id)?;
     let canonical = canonical_skill_tool_id(tool_id);
     registry
         .detect_all()
@@ -96,6 +98,7 @@ fn detected_tool_for_skill_action_with_config(
     tool_id: &str,
     config: &crate::platform::config::AppConfig,
 ) -> Result<DetectedTool, String> {
+    availability::require_tool(tool_id)?;
     let canonical = canonical_skill_tool_id(tool_id);
     registry
         .detect_all_for_config(config)
@@ -230,6 +233,8 @@ pub(crate) fn write_skill_file_domain(
 ) -> Result<(), String> {
     let skill_root = normalized_path(&std::path::PathBuf::from(&skill_path));
     let full_path = skill_root.join(relative_skill_file_path(&relative_path)?);
+    availability::require_path(&skill_root, false)?;
+    availability::require_path(&full_path, false)?;
     if !can_write_skill_path(registry, &skill_root, &full_path) {
         return Err("Skill path is not writable for current tool capabilities".to_string());
     }
@@ -348,6 +353,48 @@ mod file_write_tests {
                 });
             }
             capabilities
+        }
+    }
+
+    // Skills tests exercise the real capabilities without depending on host app installations.
+    struct InstalledSkillTool(Box<dyn ToolAdapter>);
+
+    impl ToolAdapter for InstalledSkillTool {
+        fn id(&self) -> &str {
+            self.0.id()
+        }
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+        fn icon(&self) -> &str {
+            self.0.icon()
+        }
+        fn config_dir(&self) -> PathBuf {
+            self.0.config_dir()
+        }
+        fn primary_config_dir(&self) -> PathBuf {
+            self.0.primary_config_dir()
+        }
+        fn detect(&self) -> bool {
+            true
+        }
+        fn read_rules(&self) -> Result<Vec<RuleSource>, String> {
+            self.0.read_rules()
+        }
+        fn write_rule(&self, path: &str, content: &str) -> Result<(), String> {
+            self.0.write_rule(path, content)
+        }
+        fn skills_dir(&self) -> Option<PathBuf> {
+            self.0.skills_dir()
+        }
+        fn supports_generic_skills(&self) -> bool {
+            self.0.supports_generic_skills()
+        }
+        fn allow_external_generic_symlink(&self) -> bool {
+            self.0.allow_external_generic_symlink()
+        }
+        fn capabilities(&self) -> Vec<ToolCapability> {
+            self.0.capabilities()
         }
     }
 
@@ -1238,10 +1285,8 @@ mod file_write_tests {
         let source = generic_dir.join("demo");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("SKILL.md"), "# shared").unwrap();
-        let registry =
-            ToolRegistry::from_adapters_for_tests(vec![crate::adapters::trae_cn::create(
-                tmp.path(),
-            )]);
+        let installed = InstalledSkillTool(crate::adapters::trae_cn::create(tmp.path()));
+        let registry = ToolRegistry::from_adapters_for_tests(vec![Box::new(installed)]);
 
         let err = link_shared_skill_to_tool_with_paths(
             &registry,
@@ -1273,7 +1318,7 @@ mod file_write_tests {
         std::fs::create_dir_all(&windsurf_root).unwrap();
         std::fs::create_dir_all(&workspace_skills).unwrap();
         let registry = ToolRegistry::from_adapters_for_tests(vec![
-            crate::adapters::windsurf::create(&home),
+            Box::new(InstalledSkillTool(crate::adapters::windsurf::create(&home))),
             Box::new(SkillWriteTestAdapter {
                 id: "source-skill-tool".to_string(),
                 access: ToolCapabilityAccess::Writable,
@@ -1332,7 +1377,7 @@ mod file_write_tests {
         }
         std::fs::create_dir_all(&workspace_skills).unwrap();
         let registry = ToolRegistry::from_adapters_for_tests(vec![
-            crate::adapters::kiro::create(&home),
+            Box::new(InstalledSkillTool(crate::adapters::kiro::create(&home))),
             Box::new(SkillWriteTestAdapter {
                 id: "source-skill-tool".to_string(),
                 access: ToolCapabilityAccess::Writable,
@@ -1464,6 +1509,55 @@ mod file_write_tests {
     }
 
     #[test]
+    fn bounded_tool_skill_actions_copy_and_delete_without_installing_the_shared_source() {
+        use crate::platform::tool_adapters::declared::{native_user_source, DeclaredToolAdapter};
+
+        let temp = tempfile::tempdir().unwrap();
+        let shared = temp.path().join("shared");
+        let antigravity = temp.path().join("antigravity");
+        let dsh = temp.path().join("dsh");
+        let name = "bounded-copy-delete-test";
+        for (root, body) in [(&shared, "# shared"), (&antigravity, "# dedicated")] {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), body).unwrap();
+        }
+        let declared = |id, root| {
+            let skills = native_user_source(
+                "skills", ToolCapabilityKind::Skill, ToolCapabilityScope::Tool,
+                ToolCapabilityFormat::SkillDirectory, root, "Skills",
+                &[ToolCapabilityAction::Copy, ToolCapabilityAction::Save, ToolCapabilityAction::Delete],
+            );
+            Box::new(DeclaredToolAdapter::new(id, id, "", temp.path().to_path_buf(), vec![skills]))
+                as Box<dyn ToolAdapter>
+        };
+        let registry = ToolRegistry::from_adapters_for_tests(vec![
+            declared("antigravity-2", &antigravity),
+            declared("deepseek-harness", &dsh),
+        ]);
+        let source = antigravity.join(name).to_string_lossy().to_string();
+        let target = dsh.join(name);
+        for dry_run in [true, false] {
+            copy_skill_to_tool_with_generic_dir(
+                &registry, &shared, name.to_string(), "deepseek-harness".to_string(),
+                source.clone(), dry_run,
+            ).unwrap();
+            assert_eq!(target.exists(), !dry_run);
+        }
+        assert!(link_shared_skill_to_tool_with_paths(
+            &registry, &shared, name.to_string(), "deepseek-harness".to_string(), false,
+        ).is_err());
+        for dry_run in [true, false] {
+            delete_skill_from_tool_v2_domain(
+                &registry, name.to_string(), "deepseek-harness".to_string(), None, dry_run,
+            ).unwrap();
+            assert_eq!(target.exists(), dry_run);
+        }
+        assert_eq!(std::fs::read_to_string(shared.join(name).join("SKILL.md")).unwrap(), "# shared");
+        assert_eq!(std::fs::read_to_string(antigravity.join(name).join("SKILL.md")).unwrap(), "# dedicated");
+    }
+
+    #[test]
     fn copy_skill_rejects_unknown_tool_source_path() {
         let tmp = tempfile::tempdir().unwrap();
         let target_skills_dir = tmp.path().join("target-skills");
@@ -1565,6 +1659,7 @@ fn install_skill_with_registry_and_generic_dir(
                 )
             })?;
     let target_path = resolved_skill_path_in_root(&tool_skills_dir, skill_name);
+    availability::require_path(&target_path, true)?;
 
     let mut preview = OperationPreview::default();
 
@@ -1735,6 +1830,8 @@ fn copy_skill_to_tool_for_config_with_generic_dir(
     let target_path = resolved_skill_path_in_root(&tool_skills_dir, &skill_name);
 
     let source = PathBuf::from(&source_path);
+    availability::require_path(&source, true)?;
+    availability::require_path(&target_path, true)?;
     if path_is_or_resolves_within_root(&source, generic_dir) {
         return preview_reject_or_error(
             dry_run,
@@ -1843,6 +1940,7 @@ pub(crate) fn link_shared_skill_to_tool_with_paths(
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let tool_id = canonical_skill_tool_id(&tool_id);
+    availability::require_tool(&tool_id)?;
     let subject = tool_id.clone();
     let Some(shared_source) = find_skill_dir_in_root(generic_dir, &skill_name) else {
         let reason = reject_reason(
@@ -1946,6 +2044,7 @@ pub(crate) fn rename_skill_source_domain(
     }
 
     let source = normalized_path(Path::new(&source_path));
+    availability::require_path(&source, true)?;
     if !is_valid_skill_dir(&source) {
         return preview_reject_or_error(
             dry_run,
@@ -2402,6 +2501,10 @@ fn cleanup_duplicate_skill_sources_with_generic_dir(
     delete_source_paths: Vec<String>,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    availability::require_path(Path::new(&keep_source_path), true)?;
+    for path in &delete_source_paths {
+        availability::require_path(Path::new(path), true)?;
+    }
     let (keep_path, delete_paths) = selected_duplicate_paths_with_generic_dir(
         registry,
         generic_dir,
@@ -2665,6 +2768,12 @@ pub(crate) fn maybe_cleanup_deleted_skill_metadata(
     delete_paths: &[PathBuf],
 ) -> bool {
     if delete_paths.is_empty() {
+        return false;
+    }
+    if config.skill_local_inventory.sources.get(skill_name).into_iter().flatten()
+        .chain(config.skill_keep_local_choices.get(skill_name).into_iter().flatten())
+        .any(|source| !availability::is_available(&source.tool_id))
+    {
         return false;
     }
     config.skill_notes.remove(skill_name);

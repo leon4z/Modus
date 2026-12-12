@@ -60,10 +60,12 @@ Tool support is based on each tool's official documentation plus local verificat
 
 Current verified built-in tool support covers:
 
+- Antigravity
 - Claude Code
 - Codex
 - CodeBuddy
 - Cursor
+- DeepSeek Harness (dsh)
 - GitHub Copilot
 - Hermes Agent
 - Kiro
@@ -75,8 +77,9 @@ Current verified built-in tool support covers:
 - Trae CN
 - Trae Solo
 - Trae Solo CN
-- Windsurf
 - WorkBuddy
+
+Modus can edit existing Antigravity MCP entries. DeepSeek Harness MCP entries are read-only. Version 1.0.11 pauses Windsurf detection and management while preserving preferences, files, Skill links, and backups. Devin Desktop is not supported.
 
 Settings can also register custom local tools by path. Custom tools are user-configured entries and are separate from the built-in support list above.
 
@@ -87,6 +90,8 @@ Modus is not a model proxy, API router, account manager, subscription manager, r
 ## Install
 
 Download the latest build from [GitHub Releases](https://github.com/leon4z/Modus/releases/latest). If no release asset is available yet, run Modus from source.
+
+Install [Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) alongside Modus. Each app has its own settings, backups, and updates. Both access real tool files, so avoid editing the same file at once. On first migration, quit the old pre-release copy and install `Modus Preview.app` separately. Keep the stable `Modus.app` in place. If an older copy is also named `Modus.app`, confirm its identity before proceeding. Modus Dev uses sandbox tools with in-app updates disabled.
 
 Current macOS release assets are not yet signed with an Apple Developer ID or notarized by Apple. macOS may ask you to approve the app manually in Privacy & Security before the first launch.
 

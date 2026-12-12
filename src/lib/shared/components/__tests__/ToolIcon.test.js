@@ -79,6 +79,8 @@ describe("ToolIcon", () => {
 
   it.each([
     ["codex", "Codex Logo"],
+    ["antigravity-2", "Antigravity Logo"],
+    ["deepseek-harness", "DeepSeek Harness Logo"],
     ["claude-code", "Claude Code Logo"],
     ["trae", "Trae Logo"],
     ["trae-cn", "Trae Logo"],

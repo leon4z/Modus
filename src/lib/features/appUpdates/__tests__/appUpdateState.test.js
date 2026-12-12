@@ -18,6 +18,7 @@ import {
   installAvailableAppUpdate,
   loadAppUpdateState,
   normalizeAppUpdateState,
+  restartIntoAppUpdate,
   runAppUpdateCheck,
 } from "$lib/features/appUpdates/stores/appUpdateState.js";
 
@@ -46,6 +47,37 @@ describe("app update state store", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     appUpdateState.set(state());
+  });
+
+  it("hides cross-channel candidates and rejects disabled actions", async () => {
+    expect(state({ channel: "test", availableUpdate: availableUpdate() }).availableUpdate).toBeNull();
+    appUpdateState.set(state({ channel: "disabled", canCheck: false, availableUpdate: availableUpdate() }));
+    await runAppUpdateCheck("manual");
+    await installAvailableAppUpdate();
+    expect(apiMocks.checkAppUpdate).not.toHaveBeenCalled();
+    expect(apiMocks.installAppUpdate).not.toHaveBeenCalled();
+  });
+
+  it("binds confirmation to the rendered choice and waits for the actual install phase", async () => {
+    appUpdateState.set(state({ status: "available", availableUpdate: { ...availableUpdate(), candidateId: "first" } }));
+    apiMocks.installAppUpdate.mockImplementationOnce(async (choice, installing) => {
+      expect(choice).toBe("first");
+      expect(get(appUpdateState).status).toBe("downloading");
+      installing();
+      expect(get(appUpdateState).status).toBe("installing");
+      return state({ status: "available", availableUpdate: { ...availableUpdate("0.3.0"), candidateId: "second" } });
+    });
+    const next = await installAvailableAppUpdate();
+    expect(next.status).toBe("changed");
+    expect(next.availableUpdate.candidateId).toBe("second");
+    expect(apiMocks.installAppUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains restart confirmation if the installed bundle can no longer be verified", async () => {
+    appUpdateState.set(state({ status: "restart_needed" }));
+    apiMocks.restartAppForUpdate.mockRejectedValueOnce(new Error("destination"));
+    await restartIntoAppUpdate();
+    expect(get(appUpdateState)).toMatchObject({ status: "restart_needed", lastFailureSummary: "restart" });
   });
 
   it("does not let persisted available state overwrite an in-progress install", async () => {

@@ -302,6 +302,7 @@ pub(crate) fn get_injection_targets_domain() -> HashMap<String, String> {
 }
 
 pub(crate) fn set_injection_target_domain(tool_id: String, path: String) -> Result<(), String> {
+    crate::platform::tool_catalog::availability::require_tool(&tool_id)?;
     app_config::update_config(|config| {
         let canonical = canonical_tool_id(&tool_id, &[]);
         let target = path.trim();

@@ -36,7 +36,11 @@ export async function readMcpServerConfigFragment(toolId, sourceId, serverName) 
  * @param {string} sourceId
  * @param {string} serverName
  * @param {string} content
+ * @param {string} [expectedRevision]
  */
-export async function saveMcpServerConfigFragment(toolId, sourceId, serverName, content) {
-  return invoke("save_mcp_server_config_fragment", { toolId, sourceId, serverName, content });
+export async function saveMcpServerConfigFragment(toolId, sourceId, serverName, content, expectedRevision) {
+  return invoke("save_mcp_server_config_fragment", {
+    toolId, sourceId, serverName, content,
+    ...(expectedRevision ? { expectedRevision } : {}),
+  });
 }

@@ -27,6 +27,15 @@ impl RuntimeShape {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn macos_name(self) -> &'static str {
+        match self {
+            Self::DevelopmentSandbox => "Modus Dev",
+            Self::PreRelease => "Modus Preview",
+            Self::Release => "Modus",
+        }
+    }
+
     pub fn internal_identifier(self) -> &'static str {
         match self {
             Self::DevelopmentSandbox => "com.leon4z.modus.dev",

@@ -1,6 +1,9 @@
 // Purpose: Shared adapter scaffolding that is not tied to a single tool entry.
 
 pub mod declared;
+mod mac_apps;
+
+pub use mac_apps::MacAppInventory;
 
 use crate::platform::tool_capabilities::{
     capability_declared_source_path, capability_matches_eligible_global_rule_target,
@@ -65,9 +68,17 @@ pub trait ToolAdapter: Send + Sync {
     fn primary_config_dir(&self) -> PathBuf {
         self.config_dir()
     }
+    /// Declared private paths for availability checks. Must not discover or read sources.
+    fn private_source_paths(&self) -> Vec<PathBuf> {
+        std::iter::once(self.config_dir()).chain(self.skills_dir())
+            .filter(|path| path.is_absolute()).collect()
+    }
     fn detect(&self) -> bool;
     fn presence(&self) -> ToolPresence {
         ToolPresence::unlabeled(self.detect())
+    }
+    fn presence_with_apps(&self, _apps: &MacAppInventory) -> ToolPresence {
+        self.presence()
     }
     fn read_rules(&self) -> Result<Vec<RuleSource>, String>;
     fn write_rule(&self, path: &str, content: &str) -> Result<(), String>;

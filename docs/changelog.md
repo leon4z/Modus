@@ -4,6 +4,13 @@
 - Source-of-Truth: false
 - Type: note
 
+## 1.0.11 - 2026-12-13
+
+- Added Antigravity and DeepSeek Harness (dsh) for global rules, Skills, and MCP. Modus can edit existing Antigravity MCP entries. DeepSeek Harness MCP entries are read-only.
+- Improved macOS app detection, including separate desktop and CLI badges for Codex when both are installed.
+- Paused Windsurf detection and management. Your tool preferences, files, Skill links, and backups are preserved. Devin Desktop is not included.
+- Modus and Modus Preview now have distinct names, icons, settings, and update channels. Both can access the same real tool files. Modus Dev uses sample tools and has no updater.
+
 ## 1.0.10 - 2026-08-31
 
 - Fixed broken Skill symlink handling so stale links remain visible for safe cleanup without being counted as installed or risking deletion of their targets.

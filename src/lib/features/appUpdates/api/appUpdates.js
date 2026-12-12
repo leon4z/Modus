@@ -1,4 +1,5 @@
 // Purpose: Keep Modus app update command wrappers in one frontend domain API.
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "$lib/shared/api/invoke.js";
 
 export async function getAppUpdateState() {
@@ -12,8 +13,14 @@ export async function checkAppUpdate(reason) {
   return invoke("check_app_update", { reason });
 }
 
-export async function installAppUpdate() {
-  return invoke("install_app_update");
+/** @param {string} candidateId @param {() => void} onInstalling */
+export async function installAppUpdate(candidateId, onInstalling) {
+  const unlisten = await listen("modus-update-installing", onInstalling);
+  try {
+    return await invoke("install_app_update", { candidateId });
+  } finally {
+    unlisten();
+  }
 }
 
 export async function skipAppUpdate() {

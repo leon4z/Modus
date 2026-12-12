@@ -5,7 +5,7 @@ use super::{
     ToolCapability, ToolCapabilityKind,
 };
 use crate::platform::tool_adapters::declared::{directory_diagnostics, file_diagnostics};
-use crate::platform::tool_adapters::{command_exists, ToolPresence};
+use crate::platform::tool_adapters::{command_exists, MacAppInventory, ToolPresence};
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityFormat,
     ToolCapabilityScope, ToolCapabilitySourceConfidence, ToolCapabilitySourceKind,
@@ -203,10 +203,12 @@ impl ToolAdapter for CodexAdapter {
     }
 
     fn presence(&self) -> ToolPresence {
-        codex_presence(
-            Path::new("/Applications/Codex.app").exists(),
-            command_exists("codex"),
-        )
+        let apps = MacAppInventory::scan(&MacAppInventory::standard_directories(&self.home));
+        self.presence_with_apps(&apps)
+    }
+
+    fn presence_with_apps(&self, apps: &MacAppInventory) -> ToolPresence {
+        codex_presence(apps.matches("com.openai.codex", None), command_exists("codex"))
     }
 
     fn read_rules(&self) -> Result<Vec<RuleSource>, String> {

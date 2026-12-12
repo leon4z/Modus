@@ -10,8 +10,8 @@ import {
 
 const DEFAULT_STATE = {
   status: "idle",
-  channel: "stable",
-  canCheck: true,
+  channel: "disabled",
+  canCheck: false,
   source: null,
   currentVersion: "0.1.0",
   availableUpdate: null,
@@ -32,8 +32,9 @@ export function normalizeAppUpdateState(raw) {
     ...input,
     status: String(input.status || DEFAULT_STATE.status),
     channel: String(input.channel || DEFAULT_STATE.channel),
-    canCheck: input.canCheck !== false,
-    availableUpdate: input.availableUpdate || null,
+    canCheck: input.canCheck === true && ["stable", "test"].includes(input.channel),
+    availableUpdate: input.canCheck === true && ["stable", "test"].includes(input.channel)
+      && input.availableUpdate?.channel === input.channel ? input.availableUpdate : null,
     lastFailureSummary: input.lastFailureSummary || null,
   };
 }
@@ -74,6 +75,7 @@ function shouldKeepLocalAppUpdateState(current, next) {
  */
 export async function runAppUpdateCheck(reason) {
   const current = get(appUpdateState);
+  if (!current.canCheck || LOCAL_TRANSIENT_STATUSES.has(current.status)) return current;
   const shouldRestoreRestartNeeded = current.status === "restart_needed";
   appUpdateState.set({ ...current, status: "checking", lastFailureSummary: null });
   try {
@@ -113,15 +115,16 @@ function restoreRestartNeededState(current, next) {
 
 export async function installAvailableAppUpdate() {
   const current = get(appUpdateState);
+  if (!current.canCheck || !current.availableUpdate || current.status === "checking"
+    || NON_ACTIONABLE_AVAILABLE_STATUSES.has(current.status)) return current;
+  const candidateId = current.availableUpdate.candidateId || "";
   appUpdateState.set({ ...current, status: "downloading", lastFailureSummary: null });
-  const installMarker = setTimeout(() => {
-    const state = get(appUpdateState);
-    if (state.status === "downloading") {
-      appUpdateState.set({ ...state, status: "installing" });
-    }
-  }, 250);
   try {
-    const next = normalizeAppUpdateState(await installAppUpdate());
+    const next = normalizeAppUpdateState(await installAppUpdate(candidateId, () => {
+      appUpdateState.update((state) => state.status === "downloading" ? { ...state, status: "installing" } : state);
+    }));
+    // An install that returns an offer needs a fresh decision, even for the same version.
+    if (next.status === "available" && next.availableUpdate) next.status = "changed";
     appUpdateState.set(next);
     return next;
   } catch (error) {
@@ -132,14 +135,13 @@ export async function installAvailableAppUpdate() {
     };
     appUpdateState.set(failed);
     return failed;
-  } finally {
-    clearTimeout(installMarker);
   }
 }
 
 export async function skipAvailableAppUpdate() {
   const current = get(appUpdateState);
-  if (!current.availableUpdate) return current;
+  if (!current.canCheck || !current.availableUpdate || current.status === "checking"
+    || NON_ACTIONABLE_AVAILABLE_STATUSES.has(current.status)) return current;
   try {
     const next = normalizeAppUpdateState(await skipAppUpdate());
     appUpdateState.set(next);
@@ -156,5 +158,11 @@ export async function skipAvailableAppUpdate() {
 }
 
 export async function restartIntoAppUpdate() {
-  await restartAppForUpdate();
+  const state = get(appUpdateState);
+  if (!state.canCheck || state.status !== "restart_needed") return;
+  try {
+    await restartAppForUpdate();
+  } catch {
+    appUpdateState.set({ ...state, lastFailureSummary: "restart" });
+  }
 }

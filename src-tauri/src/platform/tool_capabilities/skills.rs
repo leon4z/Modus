@@ -1,5 +1,6 @@
 // Purpose: Shared skill and configuration data shapes exposed by tool adapters.
 
+use crate::platform::tool_catalog::availability::ProtectedSources;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -153,13 +154,16 @@ fn package_member_kind(relative_path: &Path) -> String {
     .to_string()
 }
 
-fn collect_package_member_dirs(root: &Path, dir: &Path, output: &mut Vec<PathBuf>) {
+fn collect_package_member_dirs(root: &Path, dir: &Path, output: &mut Vec<PathBuf>, protected: &ProtectedSources) {
+    if protected.blocks(dir, false) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if protected.blocks(&path, false) || !path.is_dir() {
             continue;
         }
         if path
@@ -168,10 +172,11 @@ fn collect_package_member_dirs(root: &Path, dir: &Path, output: &mut Vec<PathBuf
         {
             continue;
         }
-        if path.join("SKILL.md").exists() && path != root {
+        let skill_file = path.join("SKILL.md");
+        if !protected.blocks(&skill_file, false) && skill_file.exists() && path != root {
             output.push(path.clone());
         }
-        collect_package_member_dirs(root, &path, output);
+        collect_package_member_dirs(root, &path, output, protected);
     }
 }
 
@@ -179,7 +184,14 @@ fn collect_package_member_dirs(root: &Path, dir: &Path, output: &mut Vec<PathBuf
 /// not validate package health; unusual child layout simply yields fewer
 /// display members.
 pub fn detect_skill_package_info(skill_root: &Path) -> Option<SkillPackageInfo> {
-    if !skill_root.is_dir() || !skill_root.join("SKILL.md").exists() {
+    detect_package_with_policy(skill_root, &ProtectedSources::current())
+}
+
+fn detect_package_with_policy(skill_root: &Path, protected: &ProtectedSources) -> Option<SkillPackageInfo> {
+    let skill_file = skill_root.join("SKILL.md");
+    if protected.blocks(skill_root, false) || protected.blocks(&skill_file, false)
+        || !skill_root.is_dir() || !skill_file.exists()
+    {
         return None;
     }
 
@@ -187,7 +199,7 @@ pub fn detect_skill_package_info(skill_root: &Path) -> Option<SkillPackageInfo> 
     for dir_name in ["commands", "agents", "workflows", "references"] {
         let member_root = skill_root.join(dir_name);
         if member_root.is_dir() {
-            collect_package_member_dirs(skill_root, &member_root, &mut member_dirs);
+            collect_package_member_dirs(skill_root, &member_root, &mut member_dirs, protected);
         }
     }
 
@@ -196,7 +208,7 @@ pub fn detect_skill_package_info(skill_root: &Path) -> Option<SkillPackageInfo> 
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if protected.blocks(&path, false) || !path.is_dir() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
@@ -208,7 +220,8 @@ pub fn detect_skill_package_info(skill_root: &Path) -> Option<SkillPackageInfo> 
         {
             continue;
         }
-        if path.join("SKILL.md").exists() {
+        let skill_file = path.join("SKILL.md");
+        if !protected.blocks(&skill_file, false) && skill_file.exists() {
             member_dirs.push(path);
         }
     }
@@ -255,7 +268,12 @@ pub fn detect_skill_package_info(skill_root: &Path) -> Option<SkillPackageInfo> 
     })
 }
 
-fn collect_skill_infos(dir: &Path, tool_id: &str, skills: &mut Vec<SkillInfo>) {
+fn collect_skill_infos(
+    dir: &Path,
+    tool_id: &str,
+    skills: &mut Vec<SkillInfo>,
+    protected: &ProtectedSources,
+) {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
@@ -263,6 +281,9 @@ fn collect_skill_infos(dir: &Path, tool_id: &str, skills: &mut Vec<SkillInfo>) {
 
     for entry in entries.flatten() {
         let path = entry.path();
+        if protected.blocks(&path, false) {
+            continue;
+        }
         let skill_name = path
             .file_name()
             .unwrap_or_default()
@@ -298,6 +319,9 @@ fn collect_skill_infos(dir: &Path, tool_id: &str, skills: &mut Vec<SkillInfo>) {
         }
 
         let skill_md = path.join("SKILL.md");
+        if protected.blocks(&skill_md, false) {
+            continue;
+        }
         if skill_md.exists() {
             // Only directories with their own SKILL.md are skills. Once a skill
             // root is found, its nested directories stay inside that skill.
@@ -308,7 +332,7 @@ fn collect_skill_infos(dir: &Path, tool_id: &str, skills: &mut Vec<SkillInfo>) {
                 parsed_name
             };
             let has_scripts = path.join("scripts").is_dir();
-            let package = detect_skill_package_info(&path);
+            let package = detect_package_with_policy(&path, protected);
 
             skills.push(SkillInfo {
                 name: skill_name,
@@ -326,7 +350,7 @@ fn collect_skill_infos(dir: &Path, tool_id: &str, skills: &mut Vec<SkillInfo>) {
         }
 
         if !is_symlink {
-            collect_skill_infos(&path, tool_id, skills);
+            collect_skill_infos(&path, tool_id, skills, protected);
         }
     }
 }
@@ -335,10 +359,11 @@ fn collect_skill_infos(dir: &Path, tool_id: &str, skills: &mut Vec<SkillInfo>) {
 /// Only reads name/description from frontmatter — skips full content and file listing for speed
 pub fn scan_skills_dir(dir: &Path, tool_id: &str) -> Vec<SkillInfo> {
     let mut skills = vec![];
-    if !dir.exists() {
+    let protected = ProtectedSources::current();
+    if protected.blocks(dir, false) || !dir.exists() {
         return skills;
     }
-    collect_skill_infos(dir, tool_id, &mut skills);
+    collect_skill_infos(dir, tool_id, &mut skills, &protected);
 
     skills.sort_by(|a, b| {
         a.display_name
@@ -415,33 +440,40 @@ fn read_frontmatter_fast(path: &Path) -> (String, String) {
 
 /// Load full skill details (content + file list) — called on demand
 pub fn load_skill_full(skill_path: &Path) -> (String, Vec<String>) {
+    let protected = ProtectedSources::current();
+    if protected.blocks(skill_path, false) {
+        return (String::new(), Vec::new());
+    }
     let skill_md = skill_path.join("SKILL.md");
-    let content = if skill_md.exists() {
+    let content = if !protected.blocks(&skill_md, false) && skill_md.exists() {
         fs::read_to_string(&skill_md).unwrap_or_default()
     } else {
         let readme = skill_path.join("README.md");
-        if readme.exists() {
+        if !protected.blocks(&readme, false) && readme.exists() {
             fs::read_to_string(&readme).unwrap_or_default()
         } else {
             String::new()
         }
     };
-    let files = list_files_recursive(skill_path, skill_path);
+    let files = list_files_recursive(skill_path, skill_path, &protected);
     (content, files)
 }
 
-fn list_files_recursive(dir: &Path, base: &Path) -> Vec<String> {
+fn list_files_recursive(dir: &Path, base: &Path, protected: &ProtectedSources) -> Vec<String> {
     let mut files = vec![];
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
+            if protected.blocks(&path, false) {
+                continue;
+            }
             let relative = path
                 .strip_prefix(base)
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .to_string();
             if path.is_dir() {
-                files.extend(list_files_recursive(&path, base));
+                files.extend(list_files_recursive(&path, base, protected));
             } else {
                 files.push(relative);
             }

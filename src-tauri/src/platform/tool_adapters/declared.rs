@@ -2,7 +2,7 @@
 
 use super::{
     adapter_can_write_path, command_exists, discover_rule_sources_for_adapter, get_file_modified,
-    RuleFormat, RuleSource, ToolAdapter, ToolCapability, ToolCapabilityAccess,
+    MacAppInventory, RuleFormat, RuleSource, ToolAdapter, ToolCapability, ToolCapabilityAccess,
     ToolCapabilityActionEvidence, ToolCapabilityFormat, ToolCapabilityKind, ToolCapabilityScope,
     ToolCapabilitySourceConfidence, ToolCapabilitySourceKind, ToolCapabilitySupportingSource,
     ToolPresence, ToolSourceDiagnosticState,
@@ -44,6 +44,8 @@ pub struct DeclaredToolAdapter {
     config_dir: PathBuf,
     primary_config_dir: Option<PathBuf>,
     detection_paths: Vec<PathBuf>,
+    mac_app_home: Option<PathBuf>,
+    mac_app_probes: Vec<(&'static str, Option<u64>)>,
     detection_commands: Vec<&'static str>,
     rules: Vec<RuleFileDeclaration>,
     skills_dir: Option<PathBuf>,
@@ -67,6 +69,8 @@ impl DeclaredToolAdapter {
             config_dir,
             primary_config_dir: None,
             detection_paths: vec![],
+            mac_app_home: None,
+            mac_app_probes: vec![],
             detection_commands: vec![],
             rules: vec![],
             skills_dir: None,
@@ -104,6 +108,17 @@ impl DeclaredToolAdapter {
 
     pub fn with_detection_paths(mut self, paths: &[PathBuf]) -> Self {
         self.detection_paths = paths.to_vec();
+        self
+    }
+
+    pub fn with_mac_app(
+        mut self,
+        home: &Path,
+        bundle_id: &'static str,
+        major: Option<u64>,
+    ) -> Self {
+        self.mac_app_home = Some(home.to_path_buf());
+        self.mac_app_probes.push((bundle_id, major));
         self
     }
 }
@@ -156,16 +171,41 @@ impl ToolAdapter for DeclaredToolAdapter {
             .unwrap_or_else(|| self.config_dir())
     }
 
+    fn private_source_paths(&self) -> Vec<PathBuf> {
+        use crate::platform::tool_catalog::availability::source_path;
+        std::iter::once(self.config_dir())
+            .chain(self.skills_dir())
+            .chain(self.capabilities.iter()
+                .filter(|capability| !matches!(capability.scope, ToolCapabilityScope::Project | ToolCapabilityScope::Shared))
+                .flat_map(|capability| {
+                    source_path(&capability.source_path).into_iter().chain(capability.supporting_sources.iter()
+                        .filter_map(|source| source_path(&source.source_path)))
+                }))
+            .filter(|path| path.is_absolute())
+            .collect()
+    }
+
     fn detect(&self) -> bool {
         self.presence().detected
     }
 
     fn presence(&self) -> ToolPresence {
-        let has_explicit_probe =
-            !self.detection_paths.is_empty() || !self.detection_commands.is_empty();
+        let apps = self
+            .mac_app_home
+            .as_deref()
+            .map(|home| MacAppInventory::scan(&MacAppInventory::standard_directories(home)))
+            .unwrap_or_default();
+        self.presence_with_apps(&apps)
+    }
+
+    fn presence_with_apps(&self, apps: &MacAppInventory) -> ToolPresence {
+        let has_explicit_probe = !self.detection_paths.is_empty()
+            || !self.detection_commands.is_empty()
+            || !self.mac_app_probes.is_empty();
         if has_explicit_probe {
             ToolPresence::from_presence(
-                self.detection_paths.iter().any(|path| path.exists()),
+                self.detection_paths.iter().any(|path| path.exists())
+                    || self.mac_app_probes.iter().any(|(id, major)| apps.matches(id, *major)),
                 self.detection_commands
                     .iter()
                     .any(|command| command_exists(command)),
@@ -268,6 +308,48 @@ pub fn directory_diagnostics() -> Vec<ToolSourceDiagnosticState> {
         ToolSourceDiagnosticState::Loaded,
         ToolSourceDiagnosticState::Unreadable,
     ]
+}
+
+pub(crate) fn native_user_source(
+    id: &'static str,
+    kind: ToolCapabilityKind,
+    scope: ToolCapabilityScope,
+    format: ToolCapabilityFormat,
+    path: &Path,
+    label: &'static str,
+    write_actions: &[crate::adapters::ToolCapabilityAction],
+) -> DeclaredCapability {
+    use crate::adapters::ToolCapabilityAction::{Diagnose, Read, View};
+    let directory = matches!(
+        format,
+        ToolCapabilityFormat::Directory | ToolCapabilityFormat::SkillDirectory
+    );
+    let actions = [View, Read, Diagnose].into_iter().chain(write_actions.iter().cloned());
+    let source_path = path.to_string_lossy();
+    DeclaredCapability {
+        id,
+        kind,
+        scope,
+        access: if write_actions.is_empty() {
+            ToolCapabilityAccess::ReadOnly
+        } else {
+            ToolCapabilityAccess::Writable
+        },
+        format,
+        source_path: source_path.to_string(),
+        label,
+        diagnostics: if directory { directory_diagnostics() } else { file_diagnostics() },
+        source_confidence: ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
+        notes: "",
+        source_kind: ToolCapabilitySourceKind::FeatureSource,
+        primary_config_dir: None,
+        supporting_sources: vec![],
+        action_evidence: crate::platform::tool_capabilities::runtime_action_gates(
+            label,
+            &source_path,
+            &actions.collect::<Vec<_>>(),
+        ),
+    }
 }
 
 #[cfg(test)]

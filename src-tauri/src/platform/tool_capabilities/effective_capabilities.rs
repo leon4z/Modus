@@ -6,28 +6,70 @@ use super::{
     ToolCapabilitySourceKind, ToolSourceDiagnosticState,
 };
 use crate::platform::config::{AppConfig, ToolCapabilityOverrides};
+use crate::platform::tool_catalog::availability::{self, ProtectedSources};
+use std::path::Path;
 
 pub fn resolve_effective_capabilities(
     tool_id: &str,
     base_capabilities: &[ToolCapability],
     config: &AppConfig,
 ) -> Vec<ToolCapability> {
+    if !availability::is_available(tool_id) {
+        return Vec::new();
+    }
     let canonical_tool_id =
         crate::platform::tool_catalog::normalization::canonical_tool_id(tool_id);
     let overrides = config.tool_capability_overrides.get(&canonical_tool_id);
     let mut capabilities = base_capabilities.to_vec();
+    let bounded = crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical_tool_id);
 
     if let Some(overrides) = overrides {
-        apply_shared_skill_override(&mut capabilities, overrides);
-        apply_rule_source_override(&mut capabilities, overrides);
-        apply_mcp_config_override(&mut capabilities, overrides);
-        apply_tool_config_override(&mut capabilities, overrides);
+        if !bounded || capabilities.iter().any(|capability| {
+            capability.scope == ToolCapabilityScope::Shared && capability.is_readable()
+        }) {
+            apply_shared_skill_override(&mut capabilities, overrides);
+        }
+        if bounded {
+            if let Some(target) = overrides.normalized_global_rule_target()
+                .filter(|_| capabilities.iter().any(|capability| {
+                    capability.id == "global-rules" && capability.has_supported_action(&ToolCapabilityAction::Inject)
+                }))
+            {
+                capabilities.push(user_configured_global_rule_target(target));
+            }
+        } else {
+            apply_rule_source_override(&mut capabilities, overrides);
+            apply_mcp_config_override(&mut capabilities, overrides);
+            apply_tool_config_override(&mut capabilities, overrides);
+        }
     }
-    if let Some(skill_dir) = normalized_custom_tool_skill_dir(&config, &canonical_tool_id) {
+    if let Some(skill_dir) =
+        normalized_custom_tool_skill_dir(config, &canonical_tool_id).filter(|_| !bounded)
+    {
         apply_tool_skill_directory_override(&mut capabilities, skill_dir);
     }
 
+    retain_available_sources(&mut capabilities, &ProtectedSources::new(config));
     capabilities
+}
+
+pub(crate) fn retain_available_sources(
+    capabilities: &mut Vec<ToolCapability>,
+    sources: &ProtectedSources,
+) {
+    if sources.is_empty() {
+        return;
+    }
+    capabilities.retain(|capability| {
+        let allows = |value: &str, directory| {
+            let path = value.split('#').next().unwrap_or("");
+            let expanded = shellexpand::tilde(path);
+            !sources.blocks(Path::new(expanded.as_ref()), directory)
+        };
+        let directory = matches!(capability.format, ToolCapabilityFormat::Directory | ToolCapabilityFormat::SkillDirectory);
+        allows(&capability.source_path, directory)
+            && capability.supporting_sources.iter().all(|source| allows(&source.source_path, false))
+    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -410,8 +410,62 @@ describe("McpPanel configuration sources", () => {
       "mcp-config",
       "browser-tools",
       "command = \"node\"",
+      undefined,
     );
     expect(screen.getByText(/Backup saved/)).toBeInTheDocument();
+  });
+
+  it("sends the original Antigravity revision and uses the new revision for the next edit", async () => {
+    const user = userEvent.setup();
+    tools.set([{ id: "antigravity-2", name: "Antigravity", detected: true }]);
+    managedToolIds.set(["antigravity-2"]);
+    activeToolId.set("antigravity-2");
+    const config = source({ id: "antigravity-mcp", tool_id: "antigravity-2", format: "json" });
+    apiMocks.listMcpConfigSources.mockResolvedValue([config]);
+    apiMocks.readMcpServerConfigFragment.mockResolvedValue({
+      ...config,
+      source_id: config.id,
+      server: config.servers[0],
+      content: '{"command":"npx"}',
+      revision: "first-revision",
+    });
+    apiMocks.saveMcpServerConfigFragment
+      .mockResolvedValueOnce({ revision: "second-revision" })
+      .mockResolvedValueOnce({ revision: "third-revision" });
+    render(McpPanel);
+    await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
+    for (const [command, revision] of [["node", "first-revision"], ["python3", "second-revision"]]) {
+      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      const content = JSON.stringify({ command });
+      await replaceSourceEditorText(user, content);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText("Configuration saved");
+      expect(apiMocks.saveMcpServerConfigFragment).toHaveBeenLastCalledWith(
+        "antigravity-2", config.id, "browser-tools", content, revision,
+      );
+    }
+  });
+
+  it("opens same-name DSH declarations by source and keeps their fragments read-only", async () => {
+    const user = userEvent.setup();
+    tools.set([{ id: "deepseek-harness", name: "DeepSeek Harness", detected: true }]);
+    managedToolIds.set(["deepseek-harness"]);
+    activeToolId.set("deepseek-harness");
+    const desktop = source({ id: "dsh-mcp-desktop", label: "Desktop profile", format: "yaml", editable: false, has_warnings: true });
+    const overlay = source({ id: "dsh-mcp-home", label: "User override", format: "yaml", editable: false });
+    apiMocks.listMcpConfigSources.mockResolvedValue([desktop, overlay]);
+    apiMocks.readMcpServerConfigFragment.mockResolvedValue({
+      ...overlay, source_id: overlay.id, server: overlay.servers[0], content: "command: python3",
+    });
+    render(McpPanel);
+    expect(await screen.findByText(/Desktop profile contains unreadable/)).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /browser-tools/ })).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: /browser-tools.*User override/ }));
+    await waitFor(() => expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith(
+      "deepseek-harness", overlay.id, "browser-tools",
+    ));
+    expect(screen.queryByRole("button", { name: /Edit/ })).not.toBeInTheDocument();
+    expect(apiMocks.saveMcpServerConfigFragment).not.toHaveBeenCalled();
   });
 
   it("omits activation labels on entry cards while preserving native fields in the opened fragment", async () => {

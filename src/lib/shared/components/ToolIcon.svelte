@@ -3,6 +3,8 @@
   
   import openclawIcon from '$lib/shared/assets/icons/openclaw-color.png';
   import codexIcon from '$lib/shared/assets/icons/codex-color.svg';
+  import antigravityIcon from '$lib/shared/assets/icons/antigravity-color.svg';
+  import deepSeekHarnessIcon from '$lib/shared/assets/icons/deepseek-harness-color.png';
   import claudeCodeIcon from '$lib/shared/assets/icons/claude-code-color.svg';
   import cursorIconDark from '$lib/shared/assets/icons/cursor-dark.svg';
   import cursorIconLight from '$lib/shared/assets/icons/cursor-light.svg';
@@ -33,6 +35,8 @@
   const brandIcons = {
     openclaw: { src: openclawIcon, alt: "OpenClaw Logo", variant: "color" },
     codex: { src: codexIcon, alt: "Codex Logo", variant: "color" },
+    "antigravity-2": { src: antigravityIcon, alt: "Antigravity Logo", variant: "color" },
+    "deepseek-harness": { src: deepSeekHarnessIcon, alt: "DeepSeek Harness Logo", variant: "color" },
     cursor: {
       light: cursorIconLight,
       dark: cursorIconDark,

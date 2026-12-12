@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::adapters::{DetectedTool, ToolRegistry};
+use crate::platform::tool_catalog::availability;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 
@@ -24,7 +25,7 @@ pub(crate) fn active_managed_tool_ids(
 ) -> Vec<String> {
     let detected_ids: BTreeSet<String> = detected_tools
         .iter()
-        .filter(|tool| tool.detected)
+        .filter(|tool| tool.detected && availability::is_available(&tool.id))
         .map(|tool| crate::platform::tool_catalog::normalization::canonical_tool_id(&tool.id))
         .filter(|tool_id| !tool_id.trim().is_empty())
         .collect();
@@ -49,12 +50,12 @@ pub(crate) fn active_managed_tool_ids_for_config(
 
 pub(crate) fn get_tool_paths_domain() -> HashMap<String, app_config::ToolPaths> {
     let config = app_config::load_config();
-    config.tool_paths
+    config.tool_paths.into_iter().filter(|(id, _)| availability::is_available(id)).collect()
 }
 
 pub(crate) fn get_tool_capability_overrides_domain() -> ToolCapabilityOverridesMap {
     let config = app_config::load_config();
-    config.tool_capability_overrides
+    config.tool_capability_overrides.into_iter().filter(|(id, _)| availability::is_available(id)).collect()
 }
 
 pub(crate) fn set_tool_capability_overrides_domain(
@@ -66,8 +67,15 @@ pub(crate) fn set_tool_capability_overrides_domain(
     custom_tool_config_path: Option<String>,
     shared_skill_direct_read: Option<bool>,
 ) -> Result<(), String> {
+    availability::require_tool(&tool_id)?;
     app_config::update_config(|config| {
         let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
+        let mcp_path = trimmed_non_empty(custom_mcp_config_path.as_deref());
+        if mcp_path.is_some()
+            && crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical)
+        {
+            return Err("This tool uses its original MCP configuration paths".to_string());
+        }
         let trimmed_source_path = trimmed_non_empty(custom_rule_source_path.as_deref());
         let trimmed_source_type = normalized_rule_source_type(custom_rule_source_type.as_deref())
             .filter(|_| trimmed_source_path.is_some());
@@ -77,7 +85,7 @@ pub(crate) fn set_tool_capability_overrides_domain(
             custom_rule_source_type: trimmed_source_type,
             custom_rule_source_path: trimmed_source_path,
             custom_global_rule_target: trimmed_target,
-            custom_mcp_config_path: trimmed_non_empty(custom_mcp_config_path.as_deref()),
+            custom_mcp_config_path: mcp_path,
             custom_tool_config_path: trimmed_non_empty(custom_tool_config_path.as_deref()),
             shared_skill_direct_read,
         };
@@ -118,6 +126,7 @@ pub(crate) fn set_tool_path_domain(
     config_dir: String,
     skills_dir: String,
 ) -> Result<(), String> {
+    availability::require_tool(&tool_id)?;
     app_config::update_config(|config| {
         let tool_id = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
         config.tool_paths.insert(
@@ -174,6 +183,7 @@ fn remove_custom_tool_from_config(config: &mut app_config::AppConfig, canonical:
 }
 
 pub(crate) fn remove_custom_tool_domain(tool_id: String) -> Result<(), String> {
+    availability::require_tool(&tool_id)?;
     app_config::update_config(|config| {
         let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
         remove_custom_tool_from_config(config, &canonical);
@@ -184,17 +194,25 @@ pub(crate) fn remove_custom_tool_domain(tool_id: String) -> Result<(), String> {
 
 pub(crate) fn get_managed_tools_domain() -> Vec<String> {
     let config = app_config::load_config();
-    canonical_managed_tool_ids(&config.managed_tools)
+    visible_selections(&config.managed_tools)
 }
 
 pub(crate) fn get_handled_new_tool_ids_domain() -> Vec<String> {
     let config = app_config::load_config();
-    canonical_managed_tool_ids(&config.handled_new_tool_ids)
+    visible_selections(&config.handled_new_tool_ids)
+}
+
+fn visible_selections(ids: &[String]) -> Vec<String> {
+    canonical_managed_tool_ids(ids).into_iter().filter(|id| availability::is_available(id)).collect()
+}
+
+fn update_selections(existing: &[String], incoming: Vec<String>) -> Vec<String> {
+    canonical_managed_tool_ids(&availability::retain_selections(existing, incoming))
 }
 
 pub(crate) fn set_handled_new_tool_ids_domain(tool_ids: Vec<String>) -> Result<(), String> {
     app_config::update_config(|config| {
-        config.handled_new_tool_ids = canonical_managed_tool_ids(&tool_ids);
+        config.handled_new_tool_ids = update_selections(&config.handled_new_tool_ids, tool_ids);
         Ok(())
     })
     .map(|_| ())
@@ -202,7 +220,7 @@ pub(crate) fn set_handled_new_tool_ids_domain(tool_ids: Vec<String>) -> Result<(
 
 pub(crate) fn set_managed_tools_domain(tool_ids: Vec<String>) -> Result<(), String> {
     app_config::update_config(|config| {
-        config.managed_tools = canonical_managed_tool_ids(&tool_ids);
+        config.managed_tools = update_selections(&config.managed_tools, tool_ids);
         config.initialized = true;
         Ok(())
     })
@@ -210,10 +228,14 @@ pub(crate) fn set_managed_tools_domain(tool_ids: Vec<String>) -> Result<(), Stri
 }
 
 #[cfg(test)]
+mod availability_checks;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::adapters::{RuleSource, ToolAdapter};
     use std::path::PathBuf;
+
 
     struct ManagedScopeTestAdapter {
         id: &'static str,

@@ -719,12 +719,33 @@ describe("SettingsModule", () => {
     ]);
     expect(within(aboutRow).getByRole("button", { name: "Check for Updates" }).querySelector("svg")).toBeNull();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
+    const check = screen.getByRole("button", { name: "Check for Updates" });
+    await waitFor(() => expect(check).toBeEnabled());
+    await fireEvent.click(check);
 
     await waitFor(() => {
       expect(appUpdateMocks.runAppUpdateCheck).toHaveBeenCalledWith("manual");
     });
     expect(screen.getByText("Modus is up to date.")).toBeInTheDocument();
+  });
+
+  it("waits for a successful recheck before offering cached install actions again", async () => {
+    appUpdateState.set(defaultAppUpdateState({
+      status: "failed", lastFailureSummary: "source",
+      availableUpdate: { version: "1.0.1", channel: "stable" },
+    }));
+    render(SettingsModule);
+    await waitFor(() => expect(screen.getByTestId("settings-update-status")).toHaveTextContent("Check your connection"));
+    expect(screen.queryByRole("button", { name: "Install Update" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+  });
+
+  it("explains a rejected package and only offers a fresh check", async () => {
+    appUpdateState.set(defaultAppUpdateState({ status: "failed", lastFailureSummary: "package" }));
+    render(SettingsModule);
+    await waitFor(() => expect(screen.getByTestId("settings-update-status")).toHaveTextContent("does not match Modus"));
+    expect(screen.queryByRole("button", { name: "Install Update" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check for Updates" })).toBeEnabled();
   });
 
   it("shows available app updates with skip, install, and restart actions", async () => {
@@ -817,7 +838,8 @@ describe("SettingsModule", () => {
     expect(screen.queryByText(/stable channel/i)).not.toBeInTheDocument();
   });
 
-  it("shows the development sandbox marker only in Settings", async () => {
+  it("identifies Modus Dev with its sandbox context", async () => {
+    vi.stubEnv("MODUS_APP_NAME", "Modus Dev");
     apiMocks.getRuntimeInfo.mockResolvedValue({
       shape: "development-sandbox",
       updateChannel: "disabled",
@@ -831,11 +853,11 @@ describe("SettingsModule", () => {
     expect(await screen.findByTestId("settings-runtime-marker")).toBeInTheDocument();
     expect(screen.getByText("Development Sandbox")).toBeInTheDocument();
     expect(screen.getByText(/isolated data and sandbox tools/i)).toBeInTheDocument();
-    expect(screen.getByText("About Modus")).toBeInTheDocument();
-    expect(screen.queryByText(/Modus Dev/i)).not.toBeInTheDocument();
+    expect(screen.getByText("About Modus Dev")).toBeInTheDocument();
   });
 
-  it("shows pre-release real-tool context without changing the product name", async () => {
+  it("identifies Preview and explains shared real tools", async () => {
+    vi.stubEnv("MODUS_APP_NAME", "Modus Preview");
     apiMocks.getRuntimeInfo.mockResolvedValue({
       shape: "pre-release",
       updateChannel: "test",
@@ -850,8 +872,19 @@ describe("SettingsModule", () => {
     expect(screen.getByText("Pre-release Version")).toBeInTheDocument();
     expect(screen.getByText(/read or write real tool configuration/i)).toBeInTheDocument();
     expect(screen.getByText(/test channel/i)).toBeInTheDocument();
-    expect(screen.getByText("About Modus")).toBeInTheDocument();
-    expect(screen.queryByText(/Modus Pre-release/i)).not.toBeInTheDocument();
+    expect(screen.getByText("About Modus Preview")).toBeInTheDocument();
+  });
+
+  it("preserves the Preview name and blocks installation if runtime identity fails", async () => {
+    vi.stubEnv("MODUS_APP_NAME", "Modus Preview");
+    vi.stubEnv("DEV", false);
+    apiMocks.getRuntimeInfo.mockRejectedValue(new Error("offline"));
+    appUpdateState.set(defaultAppUpdateState({ availableUpdate: { version: "1.2.0", channel: "stable" } }));
+    render(SettingsModule);
+    expect(await screen.findByText("Runtime Unavailable")).toBeInTheDocument();
+    expect(screen.getByText("About Modus Preview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install Update" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check for Updates" })).toBeDisabled();
   });
 
   it("shows a local diagnostic when runtime identity is unavailable in a non-release build", async () => {
@@ -1315,6 +1348,42 @@ describe("SettingsModule", () => {
       });
       expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("shows the editability and fixed native MCP paths for the new tools", async () => {
+    activeSettingsTab.set("tools");
+    const mcp = (id, path, access, format) => ({
+      id, kind: "mcp", scope: "global", access, format, source_path: path,
+    });
+    toolStores.tools.set([
+      {
+        id: "antigravity-2", name: "Antigravity", detected: true,
+        capabilities: [mcp("antigravity-mcp", "/test/.gemini/config/mcp_config.json#mcpServers", "writable", "json")],
+      },
+      {
+        id: "deepseek-harness", name: "DeepSeek Harness", detected: true,
+        capabilities: [
+          mcp("dsh-mcp-desktop", "/test/.dsh/profiles/desktop/cordis.patch.yml#cordis-desktop-servers", "read_only", "yaml"),
+          mcp("dsh-mcp-home", "/test/.dsh/cordis.patch.yml#cordis-user-insert", "read_only", "yaml"),
+        ],
+      },
+    ]);
+    toolStores.managedToolIds.set(["antigravity-2", "deepseek-harness"]);
+    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
+      "deepseek-harness": { customMcpConfigPath: "/ignored/mcp.json" },
+    });
+    render(SettingsModule);
+    const antigravity = await expandSettingsToolRow("antigravity-2");
+    const dsh = await expandSettingsToolRow("deepseek-harness");
+    expect(antigravity).toHaveTextContent("/test/.gemini/config/mcp_config.json");
+    expect(antigravity).toHaveTextContent("Editable");
+    expect(dsh).toHaveTextContent("/test/.dsh/profiles/desktop/cordis.patch.yml");
+    expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
+    expect(dsh).toHaveTextContent("Read-only");
+    expect(dsh).not.toHaveTextContent("/ignored/mcp.json");
+    await fireEvent.click(within(dsh).getByRole("button", { name: "Edit" }));
+    expect(dsh.querySelector('input[placeholder="Enter MCP configuration path"]')).toBeNull();
+    expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
   });
 
   it("does not mark redundant MCP defaults as custom", async () => {

@@ -2,12 +2,12 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Modus",
   "mainBinaryName": "Modus",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "identifier": "com.leon4z.modus",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && npm run tools:check-policy",
     "frontendDist": "../build"
   },
   "app": {
@@ -36,6 +36,9 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "resources/builtin-tool-policy.json": "builtin-tool-policy.json"
+    },
     "targets": "all",
     "createUpdaterArtifacts": true,
     "macOS": {

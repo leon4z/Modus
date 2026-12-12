@@ -24,7 +24,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
         )
         .with_skills_dir(home.join(".qoder/skills"))
         .with_generic_skills(true)
-        .with_detection_paths(&[PathBuf::from("/Applications/Qoder.app")])
+        .with_mac_app(home, "com.qoder.ide", None)
         .with_detection_commands(&["qodercli"]),
     )
 }

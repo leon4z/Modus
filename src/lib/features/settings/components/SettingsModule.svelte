@@ -33,7 +33,7 @@
     runAppUpdateCheck,
     skipAvailableAppUpdate,
   } from "$lib/features/appUpdates/index.js";
-  import { applyLanguagePreference, languagePreference, t } from "$lib/shared/i18n/index.js";
+  import { applicationName, applyLanguagePreference, languagePreference, t } from "$lib/shared/i18n/index.js";
   import { setTranslationProviderState } from "$lib/features/settings/stores/translationProvider.js";
   import { getVisualVerificationState, isVisualVerificationMode } from "$lib/dev/visualVerification/fixtures.js";
   import { logAppEvent } from "$lib/shared/logging/appLogger.js";
@@ -85,6 +85,7 @@
     setToolPath,
     listCapabilityProjections,
     summarizeRuleSourceState,
+    usesBoundedUserSources,
   } from "$lib/features/tools/index.js";
   import { invalidateSkillInventory } from "$lib/features/skills/index.js";
 
@@ -131,6 +132,7 @@
   let resetDefaultsToolId = $state("");
   let runtimeInfo = $state(defaultRuntimeInfo());
   let runtimeInfoLoadFailed = $state(false);
+  let runtimeInfoReady = $state(false);
   /** @type {ReturnType<typeof setTimeout> | null} */
   let highlightTimer = null;
 
@@ -147,11 +149,14 @@
   let settingsDiagnosticsModule = $derived($activeSettingsTab === "tools" ? "tools" : "settings");
   let runtimeShape = $derived(String(runtimeInfo?.shape || "release"));
   let showRuntimeMarker = $derived(runtimeShape === "development-sandbox" || runtimeShape === "pre-release");
-  let showRuntimeDiagnostic = $derived(runtimeInfoLoadFailed && isFrontendDevBuild());
+  let showRuntimeDiagnostic = $derived(runtimeInfoLoadFailed && (isFrontendDevBuild() || applicationName() !== "Modus"));
+  let updateEligible = $derived(runtimeInfoReady && !runtimeInfoLoadFailed && runtimeInfo.canCheckForUpdates
+    && $appUpdateState.canCheck && runtimeInfo.updateChannel === $appUpdateState.channel);
+  let hasCurrentCandidate = $derived(updateEligible && $appUpdateState.availableUpdate?.channel === runtimeInfo.updateChannel);
   let appUpdateBusy = $derived($appUpdateState.status === "checking" || $appUpdateState.status === "downloading" || $appUpdateState.status === "installing");
-  let showInstallUpdateAction = $derived(Boolean($appUpdateState.availableUpdate?.version) && !appUpdateBusy && $appUpdateState.status !== "restart_needed");
+  let showInstallUpdateAction = $derived(hasCurrentCandidate && Boolean($appUpdateState.availableUpdate?.version) && !appUpdateBusy && !["failed", "restart_needed"].includes($appUpdateState.status));
   let showSkipUpdateAction = $derived(showInstallUpdateAction);
-  let showRestartUpdateAction = $derived($appUpdateState.status === "restart_needed");
+  let showRestartUpdateAction = $derived(updateEligible && $appUpdateState.status === "restart_needed");
   let translationApiKeyDisplayValue = $derived(
     translationApiKeyDraft || (!translationApiKeyFocused && translationProviderConfig.apiKeyConfigured ? "••••••••••••" : "")
   );
@@ -225,7 +230,7 @@
     return {
       shape: "release",
       updateChannel: "stable",
-      canCheckForUpdates: true,
+      canCheckForUpdates: false,
       usesSandboxTools: false,
       usesRealTools: true,
     };
@@ -271,7 +276,11 @@
 
   async function loadRuntimeInfo() {
     try {
-      return { failed: false, info: await getRuntimeInfo() };
+      const info = await getRuntimeInfo();
+      if (!info?.shape || !info?.updateChannel || typeof info.canCheckForUpdates !== "boolean") {
+        return { failed: true, info: defaultRuntimeInfo() };
+      }
+      return { failed: false, info };
     } catch {
       return { failed: true, info: defaultRuntimeInfo() };
     }
@@ -303,16 +312,26 @@
 
   function appUpdateStatusText() {
     const state = $appUpdateState;
-    const update = state.availableUpdate;
-    if (!state.canCheck || state.status === "disabled") return $t("settings.update.status_disabled");
+    const update = hasCurrentCandidate ? state.availableUpdate : null;
+    if (runtimeInfoLoadFailed) return $t("settings.update.failure_unknown");
+    if (!updateEligible || state.status === "disabled") return $t("settings.update.status_disabled");
     if (state.status === "checking") return $t("settings.update.status_checking");
     if (state.status === "current") return $t("settings.update.status_current");
     if (state.status === "skipped") return $t("settings.update.status_skipped");
     if (state.status === "downloading") return $t("settings.update.status_downloading");
     if (state.status === "installing") return $t("settings.update.status_installing");
-    if (state.status === "restart_needed") return $t("settings.update.status_restart_needed");
+    if (state.status === "restart_needed") {
+      return $t(state.lastFailureSummary === "restart" ? "settings.update.restart_failed" : "settings.update.status_restart_needed");
+    }
+    if (state.status === "changed" && update?.version) {
+      return $t("settings.update.status_changed", { version: update.version, channel: appUpdateChannelLabel(state.channel) });
+    }
     if (state.status === "failed") {
-      return $t("settings.update.status_failed", { err: state.lastFailureSummary || $t("settings.update.failure_unknown") });
+      const failure = state.lastFailureSummary;
+      if (["source", "candidate", "destination", "download", "package", "install"].includes(failure)) {
+        return $t("settings.update.failure_" + failure);
+      }
+      return $t("settings.update.status_failed");
     }
     if (update?.version) {
       return $t("settings.update.status_available", {
@@ -333,7 +352,7 @@
   }
 
   async function manualAppUpdateCheck() {
-    if (!$appUpdateState.canCheck || appUpdateBusy) return;
+    if (!updateEligible || appUpdateBusy) return;
     await runAppUpdateCheck("manual");
   }
 
@@ -455,6 +474,7 @@
       customToolsBaseline = JSON.parse(JSON.stringify(customTools));
       runtimeInfo = normalizeRuntimeInfo(nextRuntimeInfo?.info);
       runtimeInfoLoadFailed = nextRuntimeInfo?.failed === true;
+      runtimeInfoReady = true;
       translationProviderConfig = normalizeTranslationProviderConfig(nextTranslationProviderConfig);
       translationProviderOriginal = translationProviderConfig;
       setTranslationProviderState(translationProviderConfig);
@@ -1005,16 +1025,19 @@
 
   /** @param {any} tool */
   function customRuleSourcePath(tool) {
+    if (usesBoundedUserSources(tool?.id)) return "";
     return customPathValue(rawCustomRuleSourcePath(tool), defaultRuleSourcePath(tool));
   }
 
   /** @param {any} tool */
   function customMcpConfigPath(tool) {
+    if (usesBoundedUserSources(tool?.id)) return "";
     return customPathValue(rawCustomMcpConfigPath(tool), defaultMcpConfigPath(tool));
   }
 
   /** @param {any} tool */
   function customToolConfigPath(tool) {
+    if (usesBoundedUserSources(tool?.id)) return "";
     return customPathValue(rawCustomToolConfigPath(tool), defaultOrdinaryConfigPath(tool));
   }
 
@@ -1038,12 +1061,12 @@
 
   /** @param {any} tool */
   function canEditGlobalRuleTarget(tool) {
-    return Boolean(tool);
+    return Boolean(tool) && (!usesBoundedUserSources(tool.id) || Boolean(globalRuleDefaultTarget(tool)));
   }
 
   /** @param {any} tool */
   function canEditRuleSource(tool) {
-    return Boolean(tool);
+    return Boolean(tool) && !usesBoundedUserSources(tool.id);
   }
 
   /** @param {any} tool */
@@ -1055,6 +1078,10 @@
   /** @param {any} tool */
   function globalRuleTargetPrompt(tool) {
     const state = ruleSourceState(tool);
+    if (usesBoundedUserSources(tool?.id) && !canEditGlobalRuleTarget(tool)) {
+      const source = listCapabilityProjections(tool, "rules").find((projection) => projection.evidence.id === "global-rules");
+      return projectionSourcePath(source) || $t("settings.tools.value_missing");
+    }
     if (effectiveGlobalRuleTarget(tool)) return sharedInjectionLabel(tool.id, effectiveGlobalRuleTarget(tool));
     if (state.sourceType === "directory" && state.sourcePath) return $t("settings.tools.value_missing");
     if (globalRuleFileIsUnconfigured(tool)) return $t("settings.tools.value_missing");
@@ -1183,6 +1210,7 @@
 
   /** @param {any} tool */
   function sharedSkillOverrideValue(tool) {
+    if (!canEditSharedSkillValue(tool)) return null;
     const override = capabilityOverride(tool.id);
     const value = override.sharedSkillDirectRead ?? override.shared_skill_direct_read;
     return typeof value === "boolean" ? value : null;
@@ -1191,6 +1219,11 @@
   /** @param {any} tool */
   function sharedSkillDefaultValue(tool) {
     return getCertifiedSharedSkillDirectReadDefault(tool);
+  }
+
+  /** @param {any} tool */
+  function canEditSharedSkillValue(tool) {
+    return !usesBoundedUserSources(tool?.id) || sharedSkillDefaultValue(tool);
   }
 
   /** @param {any} tool */
@@ -1359,7 +1392,8 @@
     const seen = new Set();
     const projections = listCapabilityProjections(tool, module)
       .filter((/** @type {any} */ projection) => roles.includes(projection.sourceRole))
-      .filter((/** @type {any} */ projection) => !projection.exclusionReason)
+      .filter((/** @type {any} */ projection) => !projection.exclusionReason
+        || (module === "mcp" && usesBoundedUserSources(tool?.id) && projection.exclusionReason === "read_only"))
       .filter((/** @type {any} */ projection) => includeUserConfigured || !capabilityIsUserConfigured(projection.evidence))
       .map((/** @type {any} */ projection) => String(projection.evidence?.source_path || "").split("#")[0].trim())
       .filter(Boolean)
@@ -1376,6 +1410,17 @@
   /** @param {any} tool */
   function mcpConfigDisplayValue(tool) {
     return customMcpConfigPath(tool) || capabilitySourceDisplayValue(tool, "mcp", ["global_config"]);
+  }
+
+  /** @param {any} tool */
+  function nativeMcpAccessLabel(tool) {
+    if (!usesBoundedUserSources(tool?.id)) return "";
+    const sources = listCapabilityProjections(tool, "mcp").filter(
+      (projection) => projection.sourceRole === "global_config" && projection.actions.includes("view"),
+    );
+    if (!sources.length) return "";
+    return sources.some((source) => source.actions.includes("save"))
+      ? $t("mcp.panel.status_editable") : $t("mcp.panel.status_read_only");
   }
 
   /** @param {any} tool */
@@ -1439,7 +1484,7 @@
     await setToolCapabilityOverrides(tool.id, {
       customRuleSourceType: ruleSourcePath ? (override.customRuleSourceType ?? override.custom_rule_source_type ?? "directory") : null,
       customRuleSourcePath: ruleSourcePath || null,
-      customGlobalRuleTarget: customGlobalRuleTarget(tool) || null,
+      customGlobalRuleTarget: canEditGlobalRuleTarget(tool) ? customGlobalRuleTarget(tool) || null : null,
       customMcpConfigPath: customMcpConfigPath(tool) || null,
       customToolConfigPath: customToolConfigPath(tool) || null,
       sharedSkillDirectRead: sharedSkillOverride !== null && sharedSkillOverride !== sharedSkillDefault ? sharedSkillOverride : null,
@@ -1948,7 +1993,7 @@
               <button
                 type="button"
                 class="settings-action-btn"
-                disabled={!$appUpdateState.canCheck || appUpdateBusy}
+                disabled={!updateEligible || appUpdateBusy}
                 onclick={manualAppUpdateCheck}
               >
                 {$appUpdateState.status === "checking" ? $t("settings.update.checking") : $t("settings.action.check_update")}
@@ -2357,7 +2402,7 @@
                 </div>
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_skills")}</span>
-                  {#if settingsEditingId === tool.id}
+                  {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
                     <input class="settings-input" value={currentPrimaryToolPath(tool, "skills_dir")} oninput={(e) => { if (e.target) setSettingsPath(tool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
@@ -2381,7 +2426,7 @@
                 </div>
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_shared_skill_direct_read")}</span>
-                  {#if settingsEditingId === tool.id}
+                  {#if settingsEditingId === tool.id && canEditSharedSkillValue(tool)}
                     <div class="segmented-control st-inline-segmented">
                       <button type="button" class="segmented-btn" class:active={sharedSkillEffectiveValue(tool) === true} onclick={() => setSharedSkillDirectReadMode(tool, true)}>{$t("settings.tools.direct_read_yes")}</button>
                       <button type="button" class="segmented-btn" class:active={sharedSkillEffectiveValue(tool) === false} onclick={() => setSharedSkillDirectReadMode(tool, false)}>{$t("settings.tools.direct_read_no")}</button>
@@ -2402,7 +2447,7 @@
                 </div>
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_mcp_config")}</span>
-                  {#if settingsEditingId === tool.id}
+                  {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
                     <input class="settings-input" value={mcpConfigInputValue(tool)} oninput={(e) => { if (e.target) setMcpConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.mcp_config_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
@@ -2416,6 +2461,9 @@
                     </div>
                   {:else}
                     <span class="st-field-value">{mcpConfigDisplayValue(tool)}</span>
+                    {#if nativeMcpAccessLabel(tool)}
+                      <span class="st-source-badge">{nativeMcpAccessLabel(tool)}</span>
+                    {/if}
                     {#if customMcpConfigPath(tool)}
                       <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
                     {/if}
@@ -2426,7 +2474,7 @@
                 </div>
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_tool_config_files")}</span>
-                  {#if settingsEditingId === tool.id}
+                  {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
                     <input class="settings-input" value={ordinaryConfigInputValue(tool)} oninput={(e) => { if (e.target) setToolConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.tool_config_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">

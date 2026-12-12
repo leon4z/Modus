@@ -1,8 +1,11 @@
 // Purpose: Verify that release updater configuration keeps stable and test channels separated.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { editionOverlay } from "./macos-edition.js";
+import { macosAssetNames } from "./stage-macos-update.js";
 
-const repoRoot = new URL("..", import.meta.url).pathname;
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const stableEndpoint = "https://github.com/leon4z/Modus/releases/latest/download/latest.json";
 const testEndpoint = "https://github.com/leon4z/Modus/releases/download/modus-test/latest.json";
 
@@ -35,16 +38,49 @@ if (updaterConfig.pubkey.includes("/Users/") || updaterConfig.pubkey.includes("P
   fail("plugins.updater.pubkey must not contain local paths or private key material");
 }
 
-if (!configuredEndpoints.includes(stableEndpoint)) {
-  fail(`stable updater endpoint must include ${stableEndpoint}`);
+if (configuredEndpoints.length !== 1 || configuredEndpoints[0] !== stableEndpoint) {
+  fail(`stable must use only ${stableEndpoint}`);
 }
 
-if (!preReleaseEndpoints.includes(testEndpoint)) {
-  fail(`pre-release updater endpoint must include ${testEndpoint}`);
+if (preReleaseEndpoints.length !== 1 || preReleaseEndpoints[0] !== testEndpoint) {
+  fail(`pre-release must use only ${testEndpoint}`);
 }
 
-if (preReleaseEndpoints.includes(stableEndpoint)) {
-  fail("pre-release updater endpoint must not include the stable manifest");
+if (updaterConfig.dangerousInsecureTransportProtocol || preReleaseUpdaterConfig.dangerousInsecureTransportProtocol) {
+  fail("release builds may only use secure update sources");
+}
+
+const devConfig = JSON.parse(readText("src-tauri/tauri.dev.conf.json"));
+if (devConfig.bundle?.createUpdaterArtifacts !== false || preReleaseConfig.bundle?.createUpdaterArtifacts === false) {
+  fail("only packaged stable and test builds should produce updater artifacts");
+}
+
+const capability = JSON.parse(readText("src-tauri/capabilities/default.json"));
+if (capability.permissions.some(entry => (entry.identifier ?? entry).startsWith("updater:"))) {
+  fail("webviews must use the validated update commands");
+}
+
+for (const [runtime, config, id, name, icon] of [
+  ["release", tauriConfig, "com.leon4z.modus", "Modus", "icon"],
+  ["pre-release", preReleaseConfig, "com.leon4z.modus.pre-release", "Modus Preview", "preview"],
+  ["development-sandbox", devConfig, "com.leon4z.modus.dev", "Modus Dev", "dev"],
+]) {
+  const native = runtime === "release" ? config : editionOverlay(runtime, "darwin");
+  if (config.identifier !== id || native.productName !== name || native.app.windows[0].title !== name
+    || !native.bundle.icon.includes(`icons/${icon}.icns`)) fail("inconsistent edition " + runtime);
+}
+for (const [channel, version, name, asset] of [
+  ["test", "1.0.0-test.1", "Modus Preview.app", "Modus-Preview.app.tar.gz"],
+  ["stable", "1.0.0", "Modus.app", "Modus.app.tar.gz"],
+]) {
+  const names = macosAssetNames(channel, version, "darwin-aarch64");
+  if (names.app !== name || names.archive !== asset) fail("incorrect macOS archive for " + channel);
+}
+
+for (const command of ["tauri:dev", "tauri:pre-release", "tauri:build:pre-release"]) {
+  if (!packageManifest.scripts?.[command]?.includes("scripts/tauri-edition.js")) {
+    fail(command + " must select its native identity");
+  }
 }
 
 if (preReleaseUpdaterConfig.pubkey !== updaterConfig.pubkey) {
@@ -66,7 +102,11 @@ if (stableEndpoint === testEndpoint) {
 }
 
 const preReleaseBuildScript = packageManifest.scripts?.["tauri:build:pre-release"] || "";
-if (!preReleaseBuildScript.includes("MODUS_RUNTIME=pre-release")) {
+if (packageManifest.scripts["tauri:build:release"] !== "node scripts/tauri-edition.js release build"
+  || packageManifest.scripts.tauri !== "node scripts/tauri-edition.js auto") {
+  fail("the default and stable build commands must pin the release runtime");
+}
+if (!preReleaseBuildScript.includes("tauri-edition.js pre-release build")) {
   fail("tauri:build:pre-release must pin MODUS_RUNTIME=pre-release at build time");
 }
 

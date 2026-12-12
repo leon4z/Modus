@@ -75,7 +75,7 @@ pub fn project_capability(
 ) -> ToolCapabilityProjection {
     match module {
         ToolCapabilityModule::Rules => project_rule_capability(adapter_id, capability),
-        ToolCapabilityModule::Skills => project_skill_capability(capability),
+        ToolCapabilityModule::Skills => project_skill_capability(adapter_id, capability),
         ToolCapabilityModule::Mcp => project_mcp_capability(capability),
         ToolCapabilityModule::OrdinaryConfig => project_ordinary_config_capability(capability),
     }
@@ -205,6 +205,7 @@ fn has_any_verified_managed_skill_action(capability: &ToolCapability) -> bool {
 }
 
 fn skill_tool_directory_actions(
+    adapter_id: &str,
     capability: &ToolCapability,
     source_role: &ToolCapabilitySourceRole,
 ) -> Vec<ToolCapabilityAction> {
@@ -224,7 +225,10 @@ fn skill_tool_directory_actions(
         ]
     });
 
-    if *source_role == ToolCapabilitySourceRole::SkillToolDirectory && capability.is_writable() {
+    if *source_role == ToolCapabilitySourceRole::SkillToolDirectory
+        && capability.is_writable()
+        && !crate::platform::tool_catalog::registry::uses_bounded_user_sources(adapter_id)
+    {
         for action in [
             ToolCapabilityAction::Install,
             ToolCapabilityAction::Link,
@@ -380,7 +384,7 @@ fn project_rule_capability(
     }
 }
 
-fn project_skill_capability(capability: &ToolCapability) -> ToolCapabilityProjection {
+fn project_skill_capability(adapter_id: &str, capability: &ToolCapability) -> ToolCapabilityProjection {
     if capability.kind != ToolCapabilityKind::Skill {
         return wrong_kind_projection(
             ToolCapabilityModule::Skills,
@@ -459,7 +463,7 @@ fn project_skill_capability(capability: &ToolCapability) -> ToolCapabilityProjec
     if capability.scope == ToolCapabilityScope::Tool
         && (capability.is_writable() || has_any_verified_managed_skill_action(capability))
     {
-        let actions = skill_tool_directory_actions(capability, &role);
+        let actions = skill_tool_directory_actions(adapter_id, capability, &role);
         return ToolCapabilityProjection {
             module: ToolCapabilityModule::Skills,
             source_role: role,

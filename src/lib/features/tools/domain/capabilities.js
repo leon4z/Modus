@@ -1,6 +1,11 @@
 // Purpose: Shared frontend interpretation helpers for tool capability metadata.
 
 const readableAccessStates = new Set(["writable", "read_only", "readable"]);
+
+/** @param {string} toolId */
+export function usesBoundedUserSources(toolId) {
+  return toolId === "antigravity-2" || toolId === "deepseek-harness";
+}
 const trustedRuleConfidence = new Set(["official_docs", "official_repository", "user_configured"]);
 const trustedFilelessRuleConfidence = new Set(["official_docs", "official_repository"]);
 const supportedTextConfigFormats = new Set(["json", "jsonc", "toml", "yaml"]);
@@ -172,8 +177,9 @@ function hasVerifiedManagedSkillAction(capability) {
 /**
  * @param {any} capability
  * @param {string} sourceRole
+ * @param {string} toolId
  */
-function skillToolDirectoryActions(capability, sourceRole) {
+function skillToolDirectoryActions(capability, sourceRole, toolId) {
   const actions = explicitSupportedActions(capability) || [
     "view",
     "read",
@@ -187,7 +193,7 @@ function skillToolDirectoryActions(capability, sourceRole) {
     "link",
     "sync",
   ];
-  if (sourceRole === "tool_directory" && canWriteCapability(capability)) {
+  if (sourceRole === "tool_directory" && canWriteCapability(capability) && !usesBoundedUserSources(toolId)) {
     for (const action of ["install", "link", "uninstall"]) {
       if (!actions.includes(action)) actions.push(action);
     }
@@ -252,7 +258,7 @@ export function projectCapability(toolId, module, capability) {
     return wrongKindProjection(module, capability);
   }
   if (module === "rules") return projectRuleCapability(toolId, capability);
-  if (module === "skills") return projectSkillCapability(capability);
+  if (module === "skills") return projectSkillCapability(capability, toolId);
   if (module === "mcp") return projectMcpCapability(capability);
   if (module === "ordinary_config") return projectOrdinaryConfigCapability(capability);
   return wrongKindProjection(module, capability);
@@ -385,7 +391,8 @@ function getUserConfiguredGlobalRuleTarget(tool) {
 function getCertifiedRuleDirectory(tool) {
   const nativeProjection = listCapabilityProjections(tool, "rules").find((candidate) => (
     candidate.sourceRole === "native_file_source"
-    && !candidate.exclusionReason
+    && (!candidate.exclusionReason
+      || (tool?.id === "antigravity-2" && projectionAllowsAction(candidate, "view")))
     && candidate.evidence?.source_confidence !== "user_configured"
     && Boolean(candidate.evidence?.source_path)
     && projectionIsDirectorySource(candidate)
@@ -406,14 +413,14 @@ function getCertifiedRuleDirectory(tool) {
  */
 export function summarizeRuleSourceState(tool, overrides = {}) {
   const override = getToolCapabilityOverride(overrides, tool?.id || "") || {};
-  const customRuleSourcePath = normalizedOptionalPath(
+  const customRuleSourcePath = usesBoundedUserSources(tool?.id) ? "" : normalizedOptionalPath(
     override.customRuleSourcePath ?? override.custom_rule_source_path
   );
-  const overrideGlobalRuleFile = normalizedOptionalPath(
+  const certifiedGlobalRuleFile = getCertifiedGlobalRuleTarget(tool);
+  const overrideGlobalRuleFile = usesBoundedUserSources(tool?.id) && !certifiedGlobalRuleFile ? "" : normalizedOptionalPath(
     override.customGlobalRuleTarget ?? override.custom_global_rule_target
   ) || getUserConfiguredGlobalRuleTarget(tool);
   const certifiedRuleSource = getCertifiedRuleDirectory(tool);
-  const certifiedGlobalRuleFile = getCertifiedGlobalRuleTarget(tool);
   const sourceType = customRuleSourcePath || certifiedRuleSource?.path ? "directory" : "";
   const sourcePath = customRuleSourcePath || certifiedRuleSource?.path || "";
   const globalRuleFile = overrideGlobalRuleFile || certifiedGlobalRuleFile;
@@ -686,8 +693,9 @@ function projectRuleCapability(toolId, capability) {
 
 /**
  * @param {any} capability
+ * @param {string} toolId
  */
-function projectSkillCapability(capability) {
+function projectSkillCapability(capability, toolId) {
   if (capability.access === "unsupported") {
     return buildProjection("skills", "non_actionable_evidence", capability, "unsupported", []);
   }
@@ -711,7 +719,7 @@ function projectSkillCapability(capability) {
     return buildProjection("skills", sourceRole, capability, "compound_source_requires_verified_action", evidenceActions(capability));
   }
   if (capability.scope === "tool" && (canWriteCapability(capability) || hasVerifiedManagedSkillAction(capability))) {
-    return buildProjection("skills", sourceRole, capability, null, skillToolDirectoryActions(capability, sourceRole));
+    return buildProjection("skills", sourceRole, capability, null, skillToolDirectoryActions(capability, sourceRole, toolId));
   }
   return buildProjection("skills", sourceRole, capability, "read_only", evidenceActions(capability));
 }

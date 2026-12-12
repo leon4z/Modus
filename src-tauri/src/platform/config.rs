@@ -96,6 +96,8 @@ pub struct AppUpdateState {
 #[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppAvailableUpdate {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub candidate_id: String,
     pub version: String,
     pub current_version: String,
     pub channel: String,

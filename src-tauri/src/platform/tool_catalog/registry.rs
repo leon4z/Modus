@@ -202,6 +202,28 @@ const DEFINITIONS: &[ToolDefinition] = &[
         capabilities: CODEX_CAPABILITIES,
     },
     ToolDefinition {
+        id: "antigravity-2",
+        aliases: &[],
+        name: "Antigravity",
+        icon: "antigravity-2",
+        config_dir: PathTemplate::Home(".gemini/config"),
+        skills_dir: None,
+        supports_generic_skills: false,
+        allow_external_generic_symlink: false,
+        capabilities: &[],
+    },
+    ToolDefinition {
+        id: "deepseek-harness",
+        aliases: &[],
+        name: "DeepSeek Harness",
+        icon: "deepseek-harness",
+        config_dir: PathTemplate::Home(".dsh"),
+        skills_dir: None,
+        supports_generic_skills: false,
+        allow_external_generic_symlink: false,
+        capabilities: &[],
+    },
+    ToolDefinition {
         id: "openclaw",
         aliases: &[],
         name: "OpenClaw",
@@ -397,6 +419,10 @@ pub(crate) fn known_ids() -> Vec<String> {
         .iter()
         .map(|definition| definition.id.to_string())
         .collect()
+}
+
+pub(crate) fn uses_bounded_user_sources(tool_id: &str) -> bool {
+    matches!(tool_id, "antigravity-2" | "deepseek-harness")
 }
 
 pub(crate) fn is_retired_builtin_id(id_or_alias: &str) -> bool {

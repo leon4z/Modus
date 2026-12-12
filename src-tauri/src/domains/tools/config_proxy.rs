@@ -118,6 +118,7 @@ fn ordinary_config_projections_for_tool_config(
     tool_id: &str,
     config: &app_config::AppConfig,
 ) -> Result<Vec<ToolCapabilityProjection>, String> {
+    crate::platform::tool_catalog::availability::require_tool(tool_id)?;
     if let Some(adapter) = registry.get_adapter(tool_id) {
         return Ok(ordinary_config_projections_for_config(adapter, config));
     }

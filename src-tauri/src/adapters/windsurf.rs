@@ -13,6 +13,10 @@ use crate::platform::tool_catalog::registry;
 use std::path::{Path, PathBuf};
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
+    create_with_detection_path(home, PathBuf::from("/Applications/Windsurf.app"))
+}
+
+pub(crate) fn create_with_detection_path(home: &Path, application: PathBuf) -> Box<dyn ToolAdapter> {
     let definition = registry::definition("windsurf").expect("missing Windsurf catalog definition");
     Box::new(
         DeclaredToolAdapter::new(
@@ -24,7 +28,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
         )
         .with_skills_dir(home.join(".codeium/windsurf/skills"))
         .with_generic_skills(true)
-        .with_detection_paths(&[PathBuf::from("/Applications/Windsurf.app")]),
+        .with_detection_paths(&[application]),
     )
 }
 

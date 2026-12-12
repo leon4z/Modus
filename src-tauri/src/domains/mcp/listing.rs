@@ -1,5 +1,6 @@
 // Purpose: Own adapter-backed MCP configuration source listing, reading, and safe saves.
 
+use super::antigravity_writeback::{Snapshot, STALE_EDIT};
 use crate::adapters::skills::McpServerInfo;
 use crate::adapters::{
     capability_declared_source_path, capability_existing_source_file,
@@ -63,6 +64,8 @@ pub struct McpConfigSourceInfo {
     pub modified_unix: Option<u64>,
     pub server_count: Option<usize>,
     pub message: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_warnings: bool,
     pub servers: Vec<McpServerInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_adapter: Option<McpAdapterRequirement>,
@@ -84,6 +87,8 @@ pub struct McpServerConfigFragment {
     pub format: ToolCapabilityFormat,
     pub editable: bool,
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     pub server: McpServerInfo,
 }
 
@@ -93,6 +98,12 @@ pub struct McpServerConfigSaveResult {
     pub size_bytes: u64,
     pub modified_unix: Option<u64>,
     pub servers: Vec<McpServerInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn sanitize_error_message(_error: String) -> String {
@@ -273,21 +284,25 @@ fn create_mcp_config_backup(
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "mcp-config".to_string());
-    let backup_dir = crate::platform::env::backups_dir()
-        .join("mcp-config")
-        .join(sanitize_backup_segment(tool_id))
-        .join(sanitize_backup_segment(source_id));
+    let backup_dir = mcp_backup_dir(tool_id, source_id);
     fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
     let backup_path = backup_dir.join(format!("{}-{}", timestamp, file_name));
     fs::copy(path, &backup_path).map_err(|e| format!("Failed to create backup: {}", e))?;
     Ok(backup_path)
 }
 
+fn mcp_backup_dir(tool_id: &str, source_id: &str) -> PathBuf {
+    crate::platform::env::backups_dir()
+        .join("mcp-config")
+        .join(sanitize_backup_segment(tool_id))
+        .join(sanitize_backup_segment(source_id))
+}
+
 fn source_info_from_projection(
     tool_id: &str,
     tool_name: &str,
     projection: &ToolCapabilityProjection,
-    servers_result: &Result<Vec<McpServerInfo>, String>,
+    servers_result: &Result<mcp_sources::ParsedMcpSource, String>,
 ) -> McpConfigSourceInfo {
     let capability = &projection.evidence;
     let path = capability_declared_source_path(capability);
@@ -309,8 +324,9 @@ fn source_info_from_projection(
         (McpDiagnosticState::Unreadable, vec![])
     } else {
         match servers_result {
-            Ok(servers) if !servers.is_empty() => (McpDiagnosticState::Loaded, servers.clone()),
-            Ok(servers) => (McpDiagnosticState::Empty, servers.clone()),
+            Ok(parsed) if !parsed.servers.is_empty() => (McpDiagnosticState::Loaded, parsed.servers.clone()),
+            Ok(parsed) if parsed.has_warnings => (McpDiagnosticState::Malformed, vec![]),
+            Ok(_) => (McpDiagnosticState::Empty, vec![]),
             Err(error) => (classify_mcp_error(error), vec![]),
         }
     };
@@ -340,6 +356,7 @@ fn source_info_from_projection(
             None
         },
         message: state_message(&state),
+        has_warnings: servers_result.as_ref().is_ok_and(|parsed| parsed.has_warnings),
         servers,
         required_adapter: adapter_requirement(tool_name, capability),
     }
@@ -358,6 +375,9 @@ pub(crate) fn get_mcp_diagnostics_for_config_domain(
     tool_id: String,
     config: &app_config::AppConfig,
 ) -> McpDiagnosticResult {
+    if let Err(message) = crate::platform::tool_catalog::availability::require_tool(&tool_id) {
+        return McpDiagnosticResult { tool_id, state: McpDiagnosticState::Unknown, source_paths: vec![], message, servers: vec![] };
+    }
     let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
     let (adapter, mcp_projections) = if let Some(adapter) = registry.get_adapter(&tool_id) {
         (
@@ -440,6 +460,7 @@ pub(crate) fn get_mcp_diagnostics_for_config_domain(
     let servers_result = if mcp_capabilities.iter().any(|capability| {
         capability.source_confidence == ToolCapabilitySourceConfidence::UserConfigured
     }) || adapter.is_none()
+        || crate::platform::tool_catalog::registry::uses_bounded_user_sources(&tool_id)
     {
         let mut servers = vec![];
         let mut first_error: Option<String> = None;
@@ -526,6 +547,9 @@ fn list_mcp_config_sources_for_config_domain(
     tool_id: String,
     config: &app_config::AppConfig,
 ) -> Vec<McpConfigSourceInfo> {
+    if !crate::platform::tool_catalog::availability::is_available(&tool_id) {
+        return vec![];
+    }
     let (tool_name, projections) = if let Some(adapter) = registry.get_adapter(&tool_id) {
         (
             adapter.name().to_string(),
@@ -549,7 +573,7 @@ fn list_mcp_config_sources_for_config_domain(
         .iter()
         .map(|projection| {
             let servers_result =
-                mcp_sources::parse_mcp_servers_for_capability(&projection.evidence);
+                mcp_sources::parse_mcp_source_for_capability(&projection.evidence);
             source_info_from_projection(&tool_id, &tool_name, projection, &servers_result)
         })
         .collect();
@@ -588,6 +612,7 @@ fn get_registered_mcp_capability_for_config<'a>(
     ),
     String,
 > {
+    crate::platform::tool_catalog::availability::require_tool(tool_id)?;
     let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(tool_id);
     let (adapter, projections) = if let Some(adapter) = registry.get_adapter(tool_id) {
         (
@@ -670,17 +695,24 @@ fn read_mcp_server_config_fragment_for_capability(
     if !path.is_file() {
         return Err("MCP configuration source is not a file".to_string());
     }
-    let server = mcp_sources::parse_mcp_servers_for_capability(&capability)
+    let editable = projection.allows(&ToolCapabilityAction::Save)
+        && is_supported_config_format(&capability.format);
+    let snapshot = (editable && capability.id == "antigravity-mcp")
+        .then(|| Snapshot::open(&path, &crate::platform::env::home_dir()))
+        .transpose()?;
+    let source_content = match &snapshot {
+        Some(snapshot) => std::borrow::Cow::Borrowed(snapshot.content.as_str()),
+        None => std::borrow::Cow::Owned(fs::read_to_string(&path).map_err(|_| {
+            "MCP configuration source cannot be read. Source content is hidden for safety.".to_string()
+        })?),
+    };
+    let server = mcp_sources::parse_mcp_source_content(&capability, &source_content)
         .map_err(sanitize_error_message)?
-        .into_iter()
+        .servers.into_iter()
         .find(|server| server.name == server_name)
         .ok_or("MCP server configuration was not found")?;
-    let source_content = fs::read_to_string(&path).map_err(|_| {
-        "MCP configuration source cannot be read. Source content is hidden for safety.".to_string()
-    })?;
-    let content = mcp_sources::extract_server_fragment(
-        &capability.format,
-        &capability.source_path,
+    let content = mcp_sources::extract_capability_fragment(
+        &capability,
         &source_content,
         &server_name,
     )
@@ -688,6 +720,14 @@ fn read_mcp_server_config_fragment_for_capability(
         "MCP server configuration could not be read. Source content is hidden for safety."
             .to_string()
     })?;
+    let revision = snapshot
+        .as_ref()
+        .map(|snapshot| {
+            let fragment = mcp_sources::antigravity_json::original(&snapshot.content, &server_name)
+                .map_err(sanitize_error_message)?;
+            Ok::<_, String>(snapshot.revision(fragment.get()))
+        })
+        .transpose()?;
     Ok(McpServerConfigFragment {
         tool_id,
         source_id,
@@ -695,8 +735,8 @@ fn read_mcp_server_config_fragment_for_capability(
         label: server_name,
         path: path.to_string_lossy().to_string(),
         format: capability.format.clone(),
-        editable: projection.allows(&ToolCapabilityAction::Save)
-            && is_supported_config_format(&capability.format),
+        editable,
+        revision,
         content,
         server,
     })
@@ -721,6 +761,7 @@ fn save_mcp_server_config_fragment_for_config_domain(
         path,
         server_name,
         content,
+        None,
     )
 }
 
@@ -730,6 +771,7 @@ pub(crate) fn save_mcp_server_config_fragment_domain(
     source_id: String,
     server_name: String,
     content: String,
+    expected_revision: Option<String>,
 ) -> Result<McpServerConfigSaveResult, String> {
     let (_adapter, capability, projection, path) =
         get_registered_mcp_capability(registry, &tool_id, &source_id)?;
@@ -741,6 +783,7 @@ pub(crate) fn save_mcp_server_config_fragment_domain(
         path,
         server_name,
         content,
+        expected_revision.as_deref(),
     )
 }
 
@@ -752,6 +795,7 @@ fn save_mcp_server_config_fragment_for_capability(
     path: PathBuf,
     server_name: String,
     content: String,
+    expected_revision: Option<&str>,
 ) -> Result<McpServerConfigSaveResult, String> {
     if !projection.allows(&ToolCapabilityAction::Save) {
         return Err("MCP configuration source is not writable".to_string());
@@ -764,6 +808,17 @@ fn save_mcp_server_config_fragment_for_capability(
     }
     if !is_supported_config_format(&capability.format) {
         return Err("MCP configuration format is not supported for saving".to_string());
+    }
+    if tool_id == "antigravity-2" && source_id == "antigravity-mcp" {
+        return save_antigravity_entry(
+            &path,
+            &crate::platform::env::home_dir(),
+            &mcp_backup_dir(&tool_id, &source_id),
+            &capability,
+            &server_name,
+            &content,
+            expected_revision.ok_or(STALE_EDIT)?,
+        );
     }
     let source_content = fs::read_to_string(&path).map_err(|_| {
         "MCP configuration source cannot be read. Source content is hidden for safety.".to_string()
@@ -787,6 +842,41 @@ fn save_mcp_server_config_fragment_for_capability(
         size_bytes: size_bytes.unwrap_or(0),
         modified_unix,
         servers,
+        revision: None,
+    })
+}
+
+fn save_antigravity_entry(
+    path: &Path,
+    home: &Path,
+    backup_dir: &Path,
+    capability: &ToolCapability,
+    name: &str,
+    content: &str,
+    expected_revision: &str,
+) -> Result<McpServerConfigSaveResult, String> {
+    mcp_sources::validate_antigravity_fragment(content)?;
+    let snapshot = Snapshot::open(path, home)?;
+    let original = mcp_sources::antigravity_json::original(&snapshot.content, name)
+        .map_err(|_| STALE_EDIT)?;
+    if snapshot.revision(original.get()) != expected_revision {
+        return Err(STALE_EDIT.to_string());
+    }
+    let replacement = mcp_sources::antigravity_json::replace(&snapshot.content, name, content)
+        .map_err(sanitize_error_message)?;
+    let saved_fragment = mcp_sources::antigravity_json::original(&replacement, name)
+        .map_err(sanitize_error_message)?;
+    let revision = Some(snapshot.revision(saved_fragment.get()));
+    let servers = mcp_sources::parse_mcp_source_content(capability, &replacement)
+        .map_err(sanitize_error_message)?.servers;
+    let backup_path = snapshot.commit(path, backup_dir, &replacement)?;
+    let (_, size_bytes, modified_unix) = metadata_for_path(path);
+    Ok(McpServerConfigSaveResult {
+        backup_path: backup_path.to_string_lossy().to_string(),
+        size_bytes: size_bytes.unwrap_or(0),
+        modified_unix,
+        servers,
+        revision,
     })
 }
 
@@ -849,6 +939,103 @@ mod tests {
                 action_evidence: vec![],
             }]
         }
+    }
+
+    #[test]
+    fn antigravity_guarded_save_preserves_current_siblings_and_rejects_stale_or_invalid_edits() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("mcp_config.json");
+        let backups = home.path().join("backups");
+        let adapter = crate::adapters::antigravity_2::create(home.path());
+        let capability = adapter.capabilities().into_iter()
+            .find(|capability| capability.id == "antigravity-mcp").unwrap();
+        let original = r#"{"mcpServers":{"edit":{"command":"node","args":["old"]},"other":{"serverUrl":"https://host/old"}}}"#;
+        fs::write(&path, original).unwrap();
+        let snapshot = Snapshot::open(&path, home.path()).unwrap();
+        let old_entry = mcp_sources::antigravity_json::original(&snapshot.content, "edit").unwrap();
+        let revision = snapshot.revision(old_entry.get());
+        let externally_updated =
+            r#"{"mcpServers":{"edit":{"command":"node","args":["old"]},"other":{"serverUrl":"https://host/new"}},"extra":1}"#;
+        fs::write(&path, externally_updated).unwrap();
+        for invalid in ["{", "[]", r#"{"url":"https://a","serverUrl":"https://b"}"#] {
+            assert!(save_antigravity_entry(&path, home.path(), &backups, &capability, "edit", invalid, &revision).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), externally_updated);
+        }
+        assert!(!backups.exists());
+        let updated_entry = r#"{"command":"node","args":["next"]}"#;
+        let saved = save_antigravity_entry(&path, home.path(), &backups, &capability, "edit", updated_entry, &revision).unwrap();
+        assert_eq!(fs::read_to_string(saved.backup_path).unwrap(), externally_updated);
+        let saved_source: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved_source["mcpServers"]["edit"]["args"][0], "next");
+        assert_eq!(saved_source["mcpServers"]["edit"]["command"], "node");
+        assert_eq!(saved_source["mcpServers"]["other"]["serverUrl"], "https://host/new");
+        assert_eq!(saved_source["extra"], 1);
+        assert_eq!(save_antigravity_entry(&path, home.path(), &backups, &capability, "edit", updated_entry, &revision).unwrap_err(), STALE_EDIT);
+        assert_eq!(save_antigravity_entry(&path, home.path(), &backups, &capability, "new", updated_entry, &revision).unwrap_err(), STALE_EDIT);
+    }
+
+    #[test]
+    fn antigravity_read_reports_both_address_forms_without_exposing_connection_secrets() {
+        let home = tempfile::tempdir().unwrap();
+        let capability = crate::adapters::antigravity_2::create(home.path()).capabilities().into_iter()
+            .find(|capability| capability.id == "antigravity-mcp").unwrap();
+        let content = r#"{"mcpServers":{
+            "alternate":{"serverUrl":"https://user:secret@host.test/rpc?token=hidden","headers":{"Authorization":"private"}},
+            "standard":{"url":"http://localhost:3920/mcp"},
+            "conflict":{"url":"https://first","serverUrl":"https://second"},
+            "stdio":{"command":"/usr/bin/node","args":["other-secret"],"env":{"PASSWORD":"also-hidden"}}
+        }}"#;
+        let result = mcp_sources::parse_mcp_source_content(&capability, content).unwrap();
+        assert!(result.has_warnings);
+        let find = |name| result.servers.iter().find(|server| server.name == name).unwrap();
+        assert_eq!(find("alternate").url.as_deref(), Some("https://host.test"));
+        assert_eq!(find("standard").url.as_deref(), Some("http://localhost:3920"));
+        assert_eq!(find("conflict").url, None);
+        assert!(find("stdio").args.is_empty());
+        assert_eq!(find("stdio").command.as_deref(), Some("node"));
+        let fragment = mcp_sources::extract_capability_fragment(&capability, content, "conflict").unwrap();
+        assert!(fragment.contains("https://first") && fragment.contains("https://second"));
+    }
+
+    #[test]
+    fn dsh_two_sources_keep_their_identity_and_reject_direct_saves_and_overrides() {
+        use crate::platform::tool_adapters::declared::{native_user_source, DeclaredToolAdapter};
+        let home = tempfile::tempdir().unwrap();
+        let profile = home.path().join("profile.yml");
+        let overlay = home.path().join("overlay.yml");
+        let user_content = "- insert:\n  - name: '@deepseek-ai/dsh-mcp-client'\n    config: {serverName: demo, transport: stdio, command: python3}\n";
+        let desktop_content = "- id: mcp-manager\n  config:\n    servers:\n      demo: {transport: stdio, command: node}\n";
+        fs::write(&profile, desktop_content).unwrap();
+        fs::write(&overlay, user_content).unwrap();
+        let declare = |id, path| native_user_source(
+            id, ToolCapabilityKind::Mcp, ToolCapabilityScope::Global, ToolCapabilityFormat::Yaml,
+            path, "MCP source", &[],
+        );
+        let registry = ToolRegistry::from_adapters_for_tests(vec![Box::new(DeclaredToolAdapter::new(
+            "deepseek-harness", "DSH", "", home.path().to_path_buf(),
+            vec![declare("dsh-mcp-desktop", &profile), declare("dsh-mcp-home", &overlay)],
+        ))]);
+        let mut config = app_config::AppConfig::default();
+        config.tool_capability_overrides.entry("deepseek-harness".into()).or_default()
+            .custom_mcp_config_path = Some("/outside/mcp.json".to_string());
+        let sources = list_mcp_config_sources_for_config_domain(&registry, "deepseek-harness".into(), &config);
+        assert_eq!(sources.len(), 2);
+        assert!(sources.iter().all(|source| !source.editable && source.server_count == Some(1)));
+        for (id, command) in [("dsh-mcp-desktop", "node"), ("dsh-mcp-home", "python3")] {
+            let detail = read_mcp_server_config_fragment_for_config_domain(
+                &registry, "deepseek-harness".into(), id.into(), "demo".into(), &config,
+            ).unwrap();
+            assert!(detail.content.contains(command) && !detail.editable);
+            assert!(save_mcp_server_config_fragment_for_config_domain(
+                &registry, "deepseek-harness".into(), id.into(), "demo".into(), "ignored".into(), &config,
+            ).is_err());
+        }
+        assert_eq!(fs::read_to_string(&profile).unwrap(), desktop_content);
+        assert_eq!(fs::read_to_string(&overlay).unwrap(), user_content);
+        fs::write(&profile, "- id: [").unwrap();
+        let sources = list_mcp_config_sources_for_config_domain(&registry, "deepseek-harness".into(), &config);
+        assert!(sources.iter().any(|source| source.id == "dsh-mcp-desktop" && source.state == McpDiagnosticState::Malformed));
+        assert!(sources.iter().any(|source| source.id == "dsh-mcp-home" && source.state == McpDiagnosticState::Loaded));
     }
 
     struct MultiScopeMcpTestAdapter {
@@ -1181,6 +1368,7 @@ mod tests {
             "mcp-config".to_string(),
             "demo".to_string(),
             "{".to_string(),
+            None,
         );
         assert!(invalid.is_err());
 
@@ -1190,6 +1378,7 @@ mod tests {
             "mcp-config".to_string(),
             "demo".to_string(),
             r#"{"command":"deno"}"#.to_string(),
+            None,
         )
         .unwrap();
         let saved = std::fs::read_to_string(&config).unwrap();
@@ -1249,6 +1438,7 @@ mod tests {
             "mcp-config".to_string(),
             "demo".to_string(),
             r#"{"command":"deno"}"#.to_string(),
+            None,
         )
         .unwrap();
         let saved = std::fs::read_to_string(&config).unwrap();
@@ -1395,6 +1585,7 @@ mod tests {
             "mcp-config".to_string(),
             "demo".to_string(),
             r#"{"command":"deno"}"#.to_string(),
+            None,
         )
         .unwrap();
         let saved = std::fs::read_to_string(&config).unwrap();
@@ -1457,6 +1648,7 @@ mod tests {
             "mcp-config".to_string(),
             "demo".to_string(),
             r#"{"command":"deno"}"#.to_string(),
+            None,
         )
         .unwrap();
         let saved = std::fs::read_to_string(&config).unwrap();
@@ -1565,6 +1757,7 @@ mod tests {
             "pi-mcp-config".to_string(),
             "pi-demo".to_string(),
             r#"{"command":"deno"}"#.to_string(),
+            None,
         );
         assert!(save_attempt.is_err());
     }
@@ -1651,6 +1844,7 @@ mod tests {
             "mcp".to_string(),
             "demo".to_string(),
             r#"{"command":"deno"}"#.to_string(),
+            None,
         )
         .unwrap();
         let saved = std::fs::read_to_string(&config).unwrap();

@@ -23,7 +23,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
             capabilities(home),
         )
         .with_skills_dir(home.join(".kiro/skills"))
-        .with_detection_paths(&[PathBuf::from("/Applications/Kiro.app")]),
+        .with_mac_app(home, "dev.kiro.desktop", None),
     )
 }
 

@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
+import { stageMacOS } from "./stage-macos-update.js";
 
 const repo = "leon4z/Modus";
 const channelTags = {
@@ -28,14 +29,15 @@ function currentPlatformKey() {
   fail(`unsupported updater platform ${process.platform}/${process.arch}`);
 }
 
-const channel = argValue("channel") || "test";
+const channel = argValue("channel");
+if (!channel) fail("--channel is required");
 const version = argValue("version");
 const artifactPath = argValue("artifact");
 const signaturePath = argValue("signature");
 const outPath = argValue("out") || "latest.json";
 const platform = argValue("platform") || currentPlatformKey();
 
-if (!channelTags[channel]) fail(`unknown channel ${channel}`);
+if (!Object.hasOwn(channelTags, channel)) fail(`unknown channel ${channel}`);
 if (!version) fail("--version is required");
 if (!artifactPath) fail("--artifact is required");
 if (!signaturePath) fail("--signature is required");
@@ -46,24 +48,31 @@ if (!existsSync(artifact)) fail(`artifact not found: ${artifactPath}`);
 if (!existsSync(signature)) fail(`signature not found: ${signaturePath}`);
 
 const releaseTag = channelTags[channel];
-const artifactName = basename(artifact);
-const manifest = {
-  version,
-  notes: channel === "test"
-    ? "Pre-release update manifest for the Modus test channel."
-    : "Modus stable update manifest.",
-  pub_date: new Date().toISOString(),
-  platforms: {
-    [platform]: {
-      signature: readFileSync(signature, "utf8").trim(),
-      url: channel === "stable"
-        ? `https://github.com/${repo}/releases/latest/download/${artifactName}`
-        : `https://github.com/${repo}/releases/download/${releaseTag}/${artifactName}`,
+function makeManifest(artifactName, signatureFile) {
+  const route = channel === "stable" ? "latest/download" : `download/${releaseTag}`;
+  return {
+    version,
+    notes: channel === "test" ? "Modus Preview update." : "Modus update.",
+    pub_date: new Date().toISOString(),
+    platforms: {
+      [platform]: {
+        signature: readFileSync(signatureFile, "utf8").trim(),
+        url: `https://github.com/${repo}/releases/${route}/${encodeURIComponent(artifactName)}`,
+      },
     },
-  },
-};
+  };
+}
 
-const output = resolve(outPath);
-mkdirSync(dirname(output), { recursive: true });
-writeFileSync(output, `${JSON.stringify(manifest, null, 2)}\n`);
-console.log(`[updater-manifest] wrote ${output}`);
+if (platform.startsWith("darwin-")) {
+  if (argValue("out")) fail("macOS uses --stage-dir instead of --out");
+  const stage = stageMacOS({
+    channel, version, platform, artifact, signature, installer: argValue("installer"),
+    stageDir: argValue("stage-dir"), makeManifest,
+  });
+  console.log(`[updater-manifest] verified and staged ${stage}`);
+} else {
+  const output = resolve(outPath);
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(output, JSON.stringify(makeManifest(basename(artifact), signature), null, 2) + "\n");
+  console.log(`[updater-manifest] wrote ${output}`);
+}

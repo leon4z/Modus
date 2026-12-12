@@ -24,7 +24,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
             capabilities(home),
         )
         .with_skills_dir(home.join(".workbuddy/skills"))
-        .with_detection_paths(&[PathBuf::from("/Applications/WorkBuddy.app")]),
+        .with_mac_app(home, "com.tencent.workbuddy.mac", None),
     )
 }
 

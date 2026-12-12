@@ -3,8 +3,11 @@
 use super::*;
 
 #[tauri::command]
-pub fn get_app_update_state(app: AppHandle) -> AppUpdateViewState {
-    get_app_update_state_domain(app.package_info().version.to_string())
+pub fn get_app_update_state(
+    app: AppHandle,
+    pending_update: State<'_, PendingAppUpdate>,
+) -> AppUpdateViewState {
+    get_app_update_state_domain(app.package_info().version.to_string(), &pending_update)
 }
 
 #[tauri::command]
@@ -20,8 +23,9 @@ pub async fn check_app_update(
 pub async fn install_app_update(
     app: AppHandle,
     pending_update: State<'_, PendingAppUpdate>,
+    candidate_id: String,
 ) -> Result<AppUpdateViewState, String> {
-    install_app_update_domain(app, pending_update).await
+    install_app_update_domain(app, pending_update, candidate_id).await
 }
 
 #[tauri::command]
@@ -33,6 +37,9 @@ pub fn skip_app_update(
 }
 
 #[tauri::command]
-pub fn restart_app_for_update(app: AppHandle) {
-    restart_app_for_update_domain(app);
+pub fn restart_app_for_update(
+    app: AppHandle,
+    pending_update: State<'_, PendingAppUpdate>,
+) -> Result<(), String> {
+    restart_app_for_update_domain(app, &pending_update)
 }

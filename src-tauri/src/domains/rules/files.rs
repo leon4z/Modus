@@ -1,6 +1,7 @@
 // Purpose: Own Rules file read/write/copy workflows while adapters handle tool-specific writes.
 
 use crate::adapters::ToolRegistry;
+use crate::platform::tool_catalog::availability;
 use crate::platform::tool_capabilities::{
     capability_declared_source_path, capability_is_eligible_global_rule_target,
     effective_capabilities, normalized_path,
@@ -68,6 +69,7 @@ fn effective_rule_capabilities_for_tool(
     registry: &ToolRegistry,
     tool_id: &str,
 ) -> Result<(String, Vec<ToolCapability>), String> {
+    availability::require_tool(tool_id)?;
     if let Some(adapter) = registry.get_adapter(tool_id) {
         return Ok((
             adapter.id().to_string(),
@@ -229,6 +231,7 @@ fn ensure_rule_file_action_path(
 ) -> Result<PathBuf, String> {
     let (adapter_id, capabilities) = effective_rule_capabilities_for_tool(registry, tool_id)?;
     let raw_path = expanded_raw_rule_path(path);
+    availability::require_path(&raw_path, false)?;
     let target_path = normalized_path(&raw_path);
     if rule_file_allows_action(&adapter_id, &capabilities, &raw_path, &action) {
         Ok(target_path)
@@ -245,6 +248,7 @@ fn ensure_rule_directory_action_path(
 ) -> Result<PathBuf, String> {
     let (adapter_id, capabilities) = effective_rule_capabilities_for_tool(registry, tool_id)?;
     let raw_path = expanded_raw_rule_path(path);
+    availability::require_path(&raw_path, true)?;
     let target_path = normalized_path(&raw_path);
     if rule_directory_allows_action(&adapter_id, &capabilities, &raw_path, &action) {
         Ok(target_path)
@@ -402,6 +406,7 @@ pub(crate) fn delete_rule_entry_domain(
 ) -> Result<RuleFileChangePreview, String> {
     let (adapter_id, capabilities) = effective_rule_capabilities_for_tool(registry, &tool_id)?;
     let raw_path = expanded_raw_rule_path(&path);
+    availability::require_path(&raw_path, true)?;
     let target_path = expanded_rule_path(&path);
     if !target_path.exists() {
         return Err("Rule entry does not exist".to_string());
@@ -474,6 +479,7 @@ pub(crate) fn rename_rule_entry_domain(
     validate_plain_segment(&new_name)?;
     let (adapter_id, capabilities) = effective_rule_capabilities_for_tool(registry, &tool_id)?;
     let raw_source_path = expanded_raw_rule_path(&path);
+    availability::require_path(&raw_source_path, true)?;
     let source_path = expanded_rule_path(&path);
     if !source_path.exists() {
         return Err("Rule entry does not exist".to_string());
@@ -487,6 +493,7 @@ pub(crate) fn rename_rule_entry_domain(
         .parent()
         .ok_or_else(|| "Rule entry cannot be renamed".to_string())?;
     let target_path = normalized_path(&parent.join(new_name.trim()));
+    availability::require_path(&target_path, true)?;
     if target_path.exists() {
         return Err("Rule rename target already exists".to_string());
     }
@@ -556,6 +563,7 @@ pub(crate) fn copy_rule_domain(
 }
 
 pub(crate) fn read_rule_content_domain(path: String) -> Result<String, String> {
+    availability::require_path(Path::new(&path), false)?;
     std::fs::read_to_string(&path).map_err(|e| format!("Failed to read {}: {}", path, e))
 }
 

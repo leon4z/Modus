@@ -276,14 +276,16 @@
     success = "";
     backupPath = "";
     try {
-      const result = await trackModulePerformanceRequest(run, "mcp-entry-save", () => saveMcpServerConfigFragment(currentToolId, selectedEntry.sourceId, selectedEntry.server.name, nextContent));
+      const result = await trackModulePerformanceRequest(run, "mcp-entry-save", () => saveMcpServerConfigFragment(
+        currentToolId, selectedEntry.sourceId, selectedEntry.server.name, nextContent, selectedEntry.revision,
+      ));
       openedContent = nextContent;
       draftContent = nextContent;
       editing = false;
       success = $t("mcp.panel.save_success");
       backupPath = result.backup_path || "";
+      selectedEntry = { ...selectedEntry, content: nextContent, revision: result.revision };
       sources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(currentToolId));
-      selectedEntry = { ...selectedEntry, content: nextContent };
       setModulePerformanceCounters(run, { sources: sources.length, entries: buildEntries(sources).length });
       markModulePerformance(run, "mcp-save-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
       markModulePerformance(run, "mcp-save-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -604,6 +606,9 @@
     {:else if filteredEntries.length === 0}
       <PrimaryState message={$t("module_search.empty_scope", { scope: $t("module_search.scope_mcp") })} />
     {:else}
+      {#each sources.filter((/** @type {any} */ source) => source.has_warnings || (currentToolId === "deepseek-harness" && ["malformed", "unreadable", "error"].includes(source.state))) as source (source.id)}
+        <div class="backup-note">{$t("mcp.panel.source_warning", { source: source.label })}</div>
+      {/each}
       <div class="entry-list">
         {#each filteredEntries as entry}
           <div class="entry-card" class:disabled={!canOpenEntry(entry)}>
