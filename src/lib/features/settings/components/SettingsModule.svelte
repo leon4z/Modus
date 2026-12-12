@@ -1,5 +1,6 @@
 <script>
   // SettingsModule owns the Settings page behavior while the main page remains the section shell.
+  import OnlineTranslationSettings from "./OnlineTranslationSettings.svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
@@ -34,7 +35,12 @@
     skipAvailableAppUpdate,
   } from "$lib/features/appUpdates/index.js";
   import { applicationName, applyLanguagePreference, languagePreference, t } from "$lib/shared/i18n/index.js";
-  import { setTranslationProviderState } from "$lib/features/settings/stores/translationProvider.js";
+  import {
+    defaultTranslationProviderState as defaultTranslationProviderConfig,
+    normalizeTranslationProviderState as normalizeTranslationProviderConfig,
+    setTranslationProviderState,
+    translationErrorKey,
+  } from "$lib/features/settings/stores/translationProvider.js";
   import { getVisualVerificationState, isVisualVerificationMode } from "$lib/dev/visualVerification/fixtures.js";
   import { logAppEvent } from "$lib/shared/logging/appLogger.js";
   import {
@@ -44,6 +50,7 @@
     setTranslationProviderConfig,
     setTranslationApiKey,
     testTranslationProvider,
+    checkOnlineTranslationServices,
     setModulePerformanceDiagnosticsEnabled,
     setLanguage,
     setTheme,
@@ -114,6 +121,7 @@
   let translationApiKeyFocused = $state(false);
   let translationConfigSaving = $state(false);
   let translationConfigTesting = $state(false);
+  let checkingService = $state(/** @type {string | null} */ (null));
   let translationConfigMsg = $state(/** @type {{ key: string, vars?: Record<string, any> } | null} */ (null));
   let translationSettingsExpanded = $state(false);
   /** @type {null | "application" | "modulePerformance"} */
@@ -163,6 +171,11 @@
   let translationSettingsDirty = $derived(
     translationApiKeyDraft.trim().length > 0 ||
     translationProviderConfig.enabled !== translationProviderOriginal.enabled ||
+    translationProviderConfig.mode !== translationProviderOriginal.mode ||
+    (translationProviderConfig.mode === "free-online" && (
+      translationProviderConfig.online.strategy !== translationProviderOriginal.online.strategy ||
+      translationProviderConfig.online.services.join(",") !== translationProviderOriginal.online.services.join(",")
+    )) ||
     translationProviderConfig.provider !== translationProviderOriginal.provider ||
     translationProviderConfig.baseUrl !== translationProviderOriginal.baseUrl ||
     translationProviderConfig.model !== translationProviderOriginal.model
@@ -233,31 +246,6 @@
       canCheckForUpdates: false,
       usesSandboxTools: false,
       usesRealTools: true,
-    };
-  }
-
-  function defaultTranslationProviderConfig() {
-    return {
-      enabled: false,
-      provider: "openai-compatible",
-      baseUrl: "https://api.openai.com/v1",
-      model: "",
-      apiKeyConfigured: false,
-    };
-  }
-
-  /** @param {any} config */
-  function normalizeTranslationProviderConfig(config) {
-    const provider = String(config?.provider || "openai-compatible").trim().toLowerCase();
-    return {
-      ...defaultTranslationProviderConfig(),
-      ...(config || {}),
-      provider: provider === "cc-router" || provider === "anthropic" || provider === "anthropic-compatible"
-        ? "anthropic-messages"
-        : provider || "openai-compatible",
-      baseUrl: String(config?.baseUrl || config?.base_url || "https://api.openai.com/v1"),
-      model: String(config?.model || ""),
-      apiKeyConfigured: Boolean(config?.apiKeyConfigured || config?.api_key_configured),
     };
   }
 
@@ -1657,11 +1645,15 @@
 
   /** @param {ReturnType<typeof defaultTranslationProviderConfig>} config */
   function translationProviderSavePayload(config) {
+    // Saving a free mode must never persist an unfinished AI endpoint or key.
+    const ai = config.mode === "ai" ? config : translationProviderOriginal;
     return {
       enabled: config.enabled,
-      provider: config.provider,
-      baseUrl: config.baseUrl,
-      model: config.model,
+      mode: config.mode,
+      ...(config.mode === "free-online" ? { online: $state.snapshot(config.online) } : {}),
+      provider: ai.provider,
+      baseUrl: ai.baseUrl,
+      model: ai.model,
     };
   }
 
@@ -1695,7 +1687,7 @@
     clearTranslationConfigMsg();
     try {
       let nextConfig = await setTranslationProviderConfig(translationProviderSavePayload(translationProviderConfig));
-      if (translationApiKeyDraft.trim()) {
+      if (translationProviderConfig.mode === "ai" && translationApiKeyDraft.trim()) {
         nextConfig = await setTranslationApiKey(translationApiKeyDraft);
       }
       translationProviderConfig = normalizeTranslationProviderConfig(nextConfig);
@@ -1717,19 +1709,30 @@
     }
   }
 
-  async function testTranslationProviderSettings() {
+  /** @param {string | null} [service] */
+  async function testTranslationProviderSettings(service = null) {
     if (translationConfigSaving || translationConfigTesting) return;
     translationConfigTesting = true;
+    checkingService = service;
     clearTranslationConfigMsg();
     try {
       const saved = await saveTranslationProviderSettings();
       if (!saved) return;
-      await testTranslationProvider();
-      setTranslationConfigMsg("settings.translation.test_ok");
+      if (translationProviderConfig.mode === "free-online") {
+        const online = $state.snapshot(translationProviderConfig.online);
+        const states = await checkOnlineTranslationServices(online, service);
+        const selected = service ? [service] : online.services;
+        const ready = states.filter(/** @param {any} row */ (row) => selected.includes(row.service) && row.status === "ready");
+        setTranslationConfigMsg("settings.translation.online.checked", { ready: ready.length, count: selected.length });
+      } else {
+        await testTranslationProvider(translationProviderConfig.mode);
+        setTranslationConfigMsg("settings.translation.test_ok");
+      }
     } catch (/** @type {any} */ e) {
-      setTranslationConfigMsg("settings.translation.test_failed", { err: e });
+      setTranslationConfigMsg(translationErrorKey(e) || "settings.translation.test_failed", { err: e });
     } finally {
       translationConfigTesting = false;
+      checkingService = null;
     }
   }
 
@@ -2120,7 +2123,7 @@
                 </div>
                 <div class="settings-info">
                   <div class="settings-title">{$t("settings.translation.title")}</div>
-                  <div class="settings-desc">{$t("settings.translation.desc")}</div>
+                  <div class="settings-desc">{$t("settings.translation.mode." + translationProviderConfig.mode)} · {$t("settings.translation.desc")}</div>
                   {#if translationConfigTesting}
                     <div class="settings-translation-message">{$t("settings.translation.testing")}</div>
                   {:else if translationConfigMessageText}
@@ -2150,17 +2153,19 @@
                       <Check size={13} />
                     </button>
                   {/if}
-                  <Tooltip label={translationConfigTesting ? $t("settings.translation.testing") : $t("settings.translation.test")} placement="bottom">
-                    <button
-                      type="button"
-                      class="icon-btn st-row-action-btn"
-                      aria-label={translationConfigTesting ? $t("settings.translation.testing") : $t("settings.translation.test")}
-                      disabled={translationConfigSaving || translationConfigTesting}
-                      onclick={testTranslationProviderSettings}
-                    >
-                      <Beaker size={13} />
-                    </button>
-                  </Tooltip>
+                  {#if translationProviderConfig.mode !== "free-online"}
+                    <Tooltip label={translationConfigTesting ? $t("settings.translation.testing") : $t("settings.translation.test")} placement="bottom">
+                      <button
+                        type="button"
+                        class="icon-btn st-row-action-btn"
+                        aria-label={translationConfigTesting ? $t("settings.translation.testing") : $t("settings.translation.test")}
+                        disabled={translationConfigSaving || translationConfigTesting}
+                        onclick={() => testTranslationProviderSettings()}
+                      >
+                        <Beaker size={13} />
+                      </button>
+                    </Tooltip>
+                  {/if}
                 {:else}
                   <button
                     type="button"
@@ -2178,7 +2183,7 @@
                       type="checkbox"
                       checked={translationProviderConfig.enabled}
                       aria-label={$t("settings.translation.enabled")}
-                      disabled={translationConfigSaving || translationConfigTesting}
+                      disabled={translationConfigSaving || translationConfigTesting || translationSettingsDirty}
                       onchange={(event) => setTranslationProviderEnabled(/** @type {HTMLInputElement} */ (event.currentTarget).checked)}
                     />
                     <span class="st-toggle-slider"></span>
@@ -2190,58 +2195,85 @@
             {#if translationSettingsExpanded}
               <div class="settings-row-right settings-row-right--translation">
                 <div class="settings-translation-grid">
-                  <label class="settings-translation-field">
-                    <span>{$t("settings.translation.provider")}</span>
-                    <div class="segmented-control settings-translation-provider-control">
-                      <button
-                        type="button"
-                        class="segmented-btn"
-                        class:active={translationProviderConfig.provider === "openai-compatible"}
-                        onclick={() => setTranslationProviderField("provider", "openai-compatible")}
-                      >
-                        {$t("settings.translation.provider_openai")}
-                      </button>
-                      <button
-                        type="button"
-                        class="segmented-btn"
-                        class:active={translationProviderConfig.provider === "anthropic-messages"}
-                        onclick={() => setTranslationProviderField("provider", "anthropic-messages")}
-                      >
-                        {$t("settings.translation.provider_anthropic")}
-                      </button>
+                  <div class="settings-translation-field">
+                    <span>{$t("settings.translation.mode")}</span>
+                    <div class="segmented-control settings-translation-provider-control" role="group" aria-label={$t("settings.translation.mode")}>
+                      {#each ["system", "free-online", "ai"] as mode}
+                        <button
+                          type="button"
+                          class="segmented-btn"
+                          class:active={translationProviderConfig.mode === mode}
+                          aria-pressed={translationProviderConfig.mode === mode}
+                          disabled={translationConfigSaving || translationConfigTesting}
+                          onclick={() => setTranslationProviderField("mode", mode)}
+                        >{$t("settings.translation.mode." + mode)}</button>
+                      {/each}
                     </div>
-                  </label>
-                  <label class="settings-translation-field">
-                    <span>{$t("settings.translation.base_url")}</span>
-                    <input
-                      class="settings-input"
-                      value={translationProviderConfig.baseUrl}
-                      placeholder="https://api.openai.com/v1"
-                      oninput={(event) => setTranslationProviderField("baseUrl", /** @type {HTMLInputElement} */ (event.currentTarget).value)}
+                  </div>
+                  <div class="settings-translation-hint">{$t("settings.translation.hint." + translationProviderConfig.mode)}</div>
+                  {#if translationProviderConfig.mode === "free-online"}
+                    <OnlineTranslationSettings
+                      online={translationProviderConfig.online}
+                      disabled={translationConfigSaving || translationConfigTesting}
+                      checking={translationConfigTesting}
+                      {checkingService}
+                      onchange={(next) => setTranslationProviderField("online", next)}
+                      oncheck={testTranslationProviderSettings}
                     />
-                  </label>
-                  <label class="settings-translation-field">
-                    <span>{$t("settings.translation.model")}</span>
-                    <input
-                      class="settings-input"
-                      value={translationProviderConfig.model}
-                      placeholder={$t("settings.translation.model_placeholder")}
-                      oninput={(event) => setTranslationProviderField("model", /** @type {HTMLInputElement} */ (event.currentTarget).value)}
-                    />
-                  </label>
-                  <label class="settings-translation-field">
-                    <span>{translationProviderConfig.apiKeyConfigured ? $t("settings.translation.api_key_configured") : $t("settings.translation.api_key_missing")}</span>
-                    <input
-                      class="settings-input"
-                      type="password"
-                      value={translationApiKeyDisplayValue}
-                      placeholder={$t("settings.translation.api_key_placeholder")}
-                      autocomplete="off"
-                      onfocus={() => (translationApiKeyFocused = true)}
-                      onblur={() => (translationApiKeyFocused = false)}
-                      oninput={(event) => (translationApiKeyDraft = /** @type {HTMLInputElement} */ (event.currentTarget).value)}
-                    />
-                  </label>
+                  {:else if translationProviderConfig.mode === "ai"}
+                    <label class="settings-translation-field">
+                      <span>{$t("settings.translation.provider")}</span>
+                      <div class="segmented-control settings-translation-provider-control">
+                        <button
+                          type="button"
+                          class="segmented-btn"
+                          class:active={translationProviderConfig.provider === "openai-compatible"}
+                          onclick={() => setTranslationProviderField("provider", "openai-compatible")}
+                        >
+                          {$t("settings.translation.provider_openai")}
+                        </button>
+                        <button
+                          type="button"
+                          class="segmented-btn"
+                          class:active={translationProviderConfig.provider === "anthropic-messages"}
+                          onclick={() => setTranslationProviderField("provider", "anthropic-messages")}
+                        >
+                          {$t("settings.translation.provider_anthropic")}
+                        </button>
+                      </div>
+                    </label>
+                    <label class="settings-translation-field">
+                      <span>{$t("settings.translation.base_url")}</span>
+                      <input
+                        class="settings-input"
+                        value={translationProviderConfig.baseUrl}
+                        placeholder="https://api.openai.com/v1"
+                        oninput={(event) => setTranslationProviderField("baseUrl", /** @type {HTMLInputElement} */ (event.currentTarget).value)}
+                      />
+                    </label>
+                    <label class="settings-translation-field">
+                      <span>{$t("settings.translation.model")}</span>
+                      <input
+                        class="settings-input"
+                        value={translationProviderConfig.model}
+                        placeholder={$t("settings.translation.model_placeholder")}
+                        oninput={(event) => setTranslationProviderField("model", /** @type {HTMLInputElement} */ (event.currentTarget).value)}
+                      />
+                    </label>
+                    <label class="settings-translation-field">
+                      <span>{translationProviderConfig.apiKeyConfigured ? $t("settings.translation.api_key_configured") : $t("settings.translation.api_key_missing")}</span>
+                      <input
+                        class="settings-input"
+                        type="password"
+                        value={translationApiKeyDisplayValue}
+                        placeholder={$t("settings.translation.api_key_placeholder")}
+                        autocomplete="off"
+                        onfocus={() => (translationApiKeyFocused = true)}
+                        onblur={() => (translationApiKeyFocused = false)}
+                        oninput={(event) => (translationApiKeyDraft = /** @type {HTMLInputElement} */ (event.currentTarget).value)}
+                      />
+                    </label>
+                  {/if}
                 </div>
               </div>
             {/if}
@@ -2835,6 +2867,7 @@
   .settings-translation-field { min-width: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; }
   .settings-translation-header-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 28px; cursor: pointer; }
   .settings-translation-field span { font-size: 10px; color: var(--color-text-muted); line-height: 1.4; }
+  .settings-translation-hint { padding-left: 108px; color: var(--color-text-muted); font-size: 12px; line-height: 1.6; }
   .settings-translation-provider-control { height: var(--control-height); min-height: var(--control-height); justify-content: stretch; }
   .settings-translation-provider-control .segmented-btn { flex: 1 1 0; min-width: 0; min-height: 0; height: 100%; padding: 0 8px; }
   .settings-translation-message { margin-top: 2px; color: #3b82f6; font-size: 11px; line-height: 1.45; }

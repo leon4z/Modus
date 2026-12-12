@@ -12,7 +12,7 @@
   import SourceReadModeToggle from "$lib/shared/components/SourceReadModeToggle.svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
-  import { refreshTranslationProviderState, translationProviderState } from "$lib/features/settings/index.js";
+  import { refreshTranslationProviderState, translationProviderState, translationErrorKey } from "$lib/features/settings/index.js";
   import {
     MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE,
     MODULE_PERFORMANCE_ROLE_INTERACTIVE,
@@ -68,6 +68,7 @@
   let skillSearchLoadId = 0;
   let translationMenuOpen = $state(false);
   let translatingFile = $state(false);
+  let translationRequest = 0;
   let translationResult = $state(/** @type {{ content: string, targetLanguage: string } | null} */ (null));
   let translationMsg = $state("");
 
@@ -809,6 +810,8 @@
   }
 
   function clearTranslationResult() {
+    translationRequest += 1;
+    translatingFile = false;
     translationMenuOpen = false;
     translationResult = null;
     translationMsg = "";
@@ -1055,7 +1058,7 @@
 
   $effect(() => {
     if (activeTab === "content") return;
-    if (translationResult || translationMenuOpen || translationMsg) clearTranslationResult();
+    if (translatingFile || translationResult || translationMenuOpen || translationMsg) clearTranslationResult();
     if (!skillSearchOpen && !skillSearchQuery) return;
     skillSearchOpen = false;
     skillSearchResultsOpen = false;
@@ -1065,7 +1068,7 @@
 
   $effect(() => {
     if (translationProviderEnabled) return;
-    if (translationResult || translationMenuOpen || translationMsg) clearTranslationResult();
+    if (translatingFile || translationResult || translationMenuOpen || translationMsg) clearTranslationResult();
   });
 
   $effect(() => {
@@ -1136,17 +1139,23 @@
     translationMenuOpen = false;
     translationMsg = "";
     translatingFile = true;
+    const request = ++translationRequest;
+    const mode = $translationProviderState.mode;
     try {
-      const result = await translateMarkdown(fileContent, targetLanguage);
+      const result = mode === "free-online"
+        ? await translateMarkdown(fileContent, targetLanguage, mode, $translationProviderState.online)
+        : await translateMarkdown(fileContent, targetLanguage, mode);
+      if (request !== translationRequest || mode !== $translationProviderState.mode) return;
       translationResult = {
         content: String(result?.content || ""),
         targetLanguage: String(result?.targetLanguage || targetLanguage),
       };
       mdPreview = true;
     } catch (/** @type {any} */ e) {
-      translationMsg = $t("skills.viewer.translation_failed", { err: e });
+      if (request !== translationRequest) return;
+      translationMsg = $t(translationErrorKey(e) || "skills.viewer.translation_failed", { err: e });
     } finally {
-      translatingFile = false;
+      if (request === translationRequest) translatingFile = false;
     }
   }
 
@@ -2297,6 +2306,15 @@
                     </button>
                     {#if translationMenuOpen}
                       <div class="translation-menu" role="menu" aria-label={$t("skills.viewer.translation_target")}>
+                        <div class="translation-mode-label" role="presentation">
+                          {$t("settings.translation.mode." + $translationProviderState.mode)}
+                          {#if $translationProviderState.mode === "free-online"}
+                            · {$t("settings.translation.online." + $translationProviderState.online.strategy)}
+                            <span class="translation-recipients">
+                              {$translationProviderState.online.services.map((id) => $t("settings.translation.service." + id)).join(" · ")}
+                            </span>
+                          {/if}
+                        </div>
                         <button type="button" role="menuitem" onclick={() => translateCurrentFile("zh-CN")}>
                           {$t("skills.viewer.translation_target_zh")}
                         </button>
@@ -2926,6 +2944,19 @@
     border-radius: 8px;
     background: var(--bg-card);
     box-shadow: var(--shadow-popover, var(--shadow-soft));
+  }
+  .translation-mode-label {
+    padding: 4px 9px 6px;
+    font-size: 11px;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+  .translation-recipients {
+    display: block;
+    max-width: 235px;
+    margin-top: 4px;
+    white-space: normal;
+    line-height: 1.5;
   }
   .translation-menu button {
     width: 100%;

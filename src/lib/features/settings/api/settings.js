@@ -58,7 +58,7 @@ export async function getTranslationProviderConfig() {
 }
 
 /**
- * @param {{ enabled?: boolean, provider?: string, baseUrl?: string, model?: string }} config
+ * @param {{ enabled?: boolean, mode: string, online?: { strategy: string, services: string[] }, provider?: string, baseUrl?: string, model?: string }} config
  */
 export async function setTranslationProviderConfig(config) {
   return invoke("set_translation_provider_config", { config });
@@ -75,6 +75,17 @@ export async function clearTranslationApiKey() {
   return invoke("clear_translation_api_key");
 }
 
-export async function testTranslationProvider() {
-  return invoke("test_translation_provider");
+/** @param {string} expectedMode */
+export async function testTranslationProvider(expectedMode) {
+  return invoke("test_translation_provider", { expectedMode });
+}
+
+/** @param {{ strategy: string, services: string[] }} online */
+export async function getOnlineTranslationStatus(online) {
+  return invoke("translation_online_status", { online });
+}
+
+/** @param {{ strategy: string, services: string[] }} online @param {string | null} service */
+export async function checkOnlineTranslationServices(online, service) {
+  return invoke("check_online_translation_services", { online, service });
 }

@@ -1,6 +1,6 @@
 // Purpose: Build and execute configured Markdown translation provider requests.
 
-use crate::platform::config::TranslationProviderConfig;
+use crate::platform::config::{OnlineTranslation, TranslationMode, TranslationProviderConfig};
 use serde::{Deserialize, Serialize};
 
 const MAX_MARKDOWN_CHARS: usize = 120_000;
@@ -11,6 +11,8 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslationProviderState {
+    pub online: OnlineTranslation,
+    pub mode: TranslationMode,
     pub enabled: bool,
     pub provider: String,
     pub base_url: String,
@@ -21,6 +23,9 @@ pub struct TranslationProviderState {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslationProviderConfigInput {
+    #[serde(default)]
+    pub online: Option<OnlineTranslation>,
+    pub mode: TranslationMode,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
@@ -98,6 +103,8 @@ pub(super) fn provider_state(
     api_key_configured: bool,
 ) -> TranslationProviderState {
     TranslationProviderState {
+        online: config.online.clone(),
+        mode: config.mode,
         enabled: config.enabled,
         provider: normalize_provider(&config.provider),
         base_url: normalize_base_url_or_default(&config.base_url),
@@ -110,12 +117,23 @@ pub(super) fn normalize_config_input(
     input: TranslationProviderConfigInput,
 ) -> Result<TranslationProviderConfig, String> {
     let provider = normalize_provider(&input.provider);
-    if !is_supported_provider(&provider) {
-        return Err("unsupported translation provider".to_string());
-    }
     let base_url = normalize_base_url_or_default(&input.base_url);
-    validate_base_url(&base_url)?;
+    if input.mode == TranslationMode::Ai {
+        if !is_supported_provider(&provider) {
+            return Err("unsupported translation provider".to_string());
+        }
+        validate_base_url(&base_url)?;
+    }
+    let online = if input.mode == TranslationMode::FreeOnline {
+        let online = input.online.ok_or("online_invalid")?;
+        super::online::validate(&online)?;
+        online
+    } else {
+        OnlineTranslation::previous()
+    };
     Ok(TranslationProviderConfig {
+        online,
+        mode: input.mode,
         enabled: input.enabled,
         provider,
         base_url,
@@ -149,6 +167,11 @@ pub(super) fn validate_provider_ready(
     if require_enabled && !config.enabled {
         return Err("translation provider is disabled".to_string());
     }
+    match config.mode {
+        TranslationMode::FreeOnline => return super::online::validate(&config.online),
+        TranslationMode::System => return Ok(()),
+        TranslationMode::Ai => {}
+    }
     if !is_supported_provider(&normalize_provider(&config.provider)) {
         return Err("unsupported translation provider".to_string());
     }
@@ -168,6 +191,9 @@ pub(super) async fn translate_markdown_with_provider(
     markdown: String,
     target_language: String,
 ) -> Result<TranslationResult, String> {
+    if config.mode != TranslationMode::Ai {
+        return Err("unexpected translation mode".to_string());
+    }
     validate_provider_ready(&config, &api_key, true)?;
     validate_markdown(&markdown)?;
     let normalized_target = normalize_target_language(&target_language)?;
@@ -252,22 +278,6 @@ async fn parse_anthropic_messages_response(response: reqwest::Response) -> Resul
         .join("")
         .trim()
         .to_string())
-}
-
-pub(super) async fn test_provider(
-    config: TranslationProviderConfig,
-    api_key: String,
-) -> Result<TranslationResult, String> {
-    validate_provider_ready(&config, &api_key, false)?;
-    let mut enabled_config = config;
-    enabled_config.enabled = true;
-    translate_markdown_with_provider(
-        enabled_config,
-        api_key,
-        "Hello".to_string(),
-        "zh-CN".to_string(),
-    )
-    .await
 }
 
 pub(super) fn normalize_provider(value: &str) -> String {
@@ -388,6 +398,8 @@ mod tests {
     fn config() -> TranslationProviderConfig {
         TranslationProviderConfig {
             enabled: true,
+            mode: TranslationMode::Ai,
+            online: Default::default(),
             provider: "openai-compatible".to_string(),
             base_url: "https://example.test/v1/".to_string(),
             model: "model-a".to_string(),
@@ -398,6 +410,8 @@ mod tests {
     fn normalizes_config_without_storing_secret() {
         let normalized = normalize_config_input(TranslationProviderConfigInput {
             enabled: true,
+            mode: TranslationMode::Ai,
+            online: Default::default(),
             provider: "".to_string(),
             base_url: " https://example.test/v1/ ".to_string(),
             model: " model-a ".to_string(),
@@ -410,9 +424,27 @@ mod tests {
     }
 
     #[test]
+    fn free_choices_do_not_depend_on_an_inactive_ai_endpoint() {
+        for mode in [TranslationMode::FreeOnline, TranslationMode::System] {
+            let config = normalize_config_input(TranslationProviderConfigInput {
+                enabled: true,
+                mode,
+                online: Some(OnlineTranslation::previous()),
+                provider: "legacy".into(),
+                base_url: "invalid".into(),
+                model: String::new(),
+            })
+            .unwrap();
+            assert_eq!(config.mode, mode);
+        }
+    }
+
+    #[test]
     fn rejects_unsupported_provider() {
         let result = normalize_config_input(TranslationProviderConfigInput {
             enabled: true,
+            mode: TranslationMode::Ai,
+            online: Default::default(),
             provider: "unknown-provider".to_string(),
             base_url: "https://example.test".to_string(),
             model: "model-a".to_string(),
@@ -428,6 +460,8 @@ mod tests {
     fn normalizes_cc_router_provider_alias() {
         let normalized = normalize_config_input(TranslationProviderConfigInput {
             enabled: true,
+            mode: TranslationMode::Ai,
+            online: Default::default(),
             provider: "cc-router".to_string(),
             base_url: " http://127.0.0.1:23456 ".to_string(),
             model: " model-opus ".to_string(),

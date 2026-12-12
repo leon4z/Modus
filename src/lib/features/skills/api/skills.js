@@ -46,9 +46,11 @@ export async function writeSkillFile(skillPath, relativePath, content) {
 /**
  * @param {string} markdown
  * @param {string} targetLanguage
+ * @param {string} expectedMode
+ * @param {{strategy: string, services: string[]}} [expectedOnline]
  */
-export async function translateMarkdown(markdown, targetLanguage) {
-  return invoke("translate_markdown", { markdown, targetLanguage });
+export async function translateMarkdown(markdown, targetLanguage, expectedMode, expectedOnline) {
+  return invoke("translate_markdown", { markdown, targetLanguage, expectedMode, expectedOnline });
 }
 
 export async function listGenericSkills() {

@@ -29,6 +29,7 @@ Tool support is based on each tool's official documentation plus local verificat
 
 - **Inject one global rule set across tools**: Maintain shared rules once and sync them into supported tools so different agents work under the same constraints without repeated manual edits.
 - **See whether a Skill is usable by each tool**: Skill cards show per-tool availability, making it clear which tools can currently use a given Skill.
+- **Read Skill Markdown in English or Simplified Chinese** with on-device translation on macOS 15 or later, free online translation, or your configured AI provider. You can choose which online services receive text in Settings. Avoid sending sensitive documents to online services.
 - **Support shared Skills and tool-local Skills**: Modus distinguishes tools that support user-level shared Skills from tools that only read tool-local Skill folders. It is compatible with common `skill.sh` community install patterns, including linking a shared Skill into a tool folder while keeping one maintainable source.
 - **Reuse polished Skills across tools**: A Skill refined inside one tool can be copied into another tool without rebuilding the same folder by hand.
 - **Unload Skills that waste context**: Too many Skills can consume context. Modus makes it easy to uninstall a Skill from one tool or delete a source after review.

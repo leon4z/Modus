@@ -41,6 +41,7 @@ vi.mock("$lib/features/settings/index.js", async (importOriginal) => {
   const { writable } = await vi.importActual("svelte/store");
   const defaultState = {
     enabled: true,
+    mode: "ai",
     provider: "openai-compatible",
     baseUrl: "https://api.openai.com/v1",
     model: "model-a",
@@ -137,6 +138,7 @@ describe("SkillViewer local-source behavior", () => {
     locale.set("zh");
     translationProviderState.set({
       enabled: true,
+      mode: "ai",
       provider: "openai-compatible",
       baseUrl: "https://api.openai.com/v1",
       model: "model-a",
@@ -218,7 +220,7 @@ describe("SkillViewer local-source behavior", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "译为中文" }));
 
     await waitFor(() => {
-      expect(apiMocks.translateMarkdown).toHaveBeenCalledWith("# Demo", "zh-CN");
+      expect(apiMocks.translateMarkdown).toHaveBeenCalledWith("# Demo", "zh-CN", "ai");
     });
     expect((await screen.findAllByText("SKILL.md")).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("~/.codex/skills/demo-skill/SKILL.md")).toBeInTheDocument();
@@ -228,6 +230,40 @@ describe("SkillViewer local-source behavior", () => {
     expect(screen.getByRole("button", { name: /返回原文/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
     expect(apiMocks.writeSkillFile).not.toHaveBeenCalled();
+  });
+
+  it("discloses only the saved online recipients before sending the document", async () => {
+    const online = { strategy: "smart", services: ["bilibili", "microsoft"] };
+    translationProviderState.set({ enabled: true, mode: "free-online", online });
+    apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "SKILL.md", is_dir: false }]);
+    apiMocks.readSkillContent.mockResolvedValue({ skill_md_content: "# Demo" });
+    apiMocks.translateMarkdown.mockResolvedValue({ content: "# 示例", targetLanguage: "zh-CN" });
+    render(SkillViewer, { props: { skill: createSkill(), initialTab: "content" } });
+    await fireEvent.click(await screen.findByRole("button", { name: "翻译 Markdown" }));
+    expect(screen.getByText(/智能分流/)).toBeInTheDocument();
+    expect(screen.getByText("B站翻译 · 微软翻译")).toBeInTheDocument();
+    expect(screen.queryByText(/MyMemory/)).not.toBeInTheDocument();
+    expect(apiMocks.translateMarkdown).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("menuitem", { name: "译为中文" }));
+    expect(apiMocks.translateMarkdown).toHaveBeenCalledWith("# Demo", "zh-CN", "free-online", online);
+  });
+
+  it("shows the service before translating and discards stale replies after disabling", async () => {
+    const response = createDeferred();
+    apiMocks.translateMarkdown.mockReturnValueOnce(response.promise);
+    translationProviderState.set({enabled: true, mode: "system"});
+    apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "SKILL.md", is_dir: false }]);
+    render(SkillViewer, { props: { skill: createSkill(), initialTab: "content" } });
+    await fireEvent.click(await screen.findByRole("button", {name: "翻译 Markdown"}));
+    expect(screen.getByText("系统翻译（免费）")).toBeInTheDocument();
+    expect(apiMocks.translateMarkdown).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("menuitem", {name: "译为中文"}));
+    expect(apiMocks.translateMarkdown).toHaveBeenCalledWith("# Demo", "zh-CN", "system");
+    translationProviderState.set({enabled: false, mode: "system"});
+    await waitFor(() => expect(screen.queryByText("翻译中...")).not.toBeInTheDocument());
+    response.resolve({content: "错误的旧回复", targetLanguage: "zh-CN"});
+    await response.promise;
+    expect(screen.queryByText("返回原文")).not.toBeInTheDocument();
   });
 
   it("hides markdown translation action for non-markdown files", async () => {

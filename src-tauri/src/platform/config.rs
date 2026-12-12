@@ -52,9 +52,97 @@ pub struct AppConfig {
     pub translation_provider: TranslationProviderConfig,
 }
 
+// Existing records predate mode choice and must keep the old AI settings, even when disabled.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TranslationMode {
+    System,
+    FreeOnline,
+    #[default]
+    Ai,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum FreeService {
+    Microsoft,
+    Bilibili,
+    Volcengine,
+    Google,
+    Youdao,
+    Lara,
+    MyMemory,
+    // Unknown saved choices must not invalidate unrelated app settings or enable a new host.
+    #[serde(other)]
+    Unknown,
+}
+
+impl FreeService {
+    pub const ALL: [Self; 7] = [
+        Self::Microsoft,
+        Self::Bilibili,
+        Self::Volcengine,
+        Self::Google,
+        Self::Youdao,
+        Self::Lara,
+        Self::MyMemory,
+    ];
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OnlineStrategy {
+    Smart,
+    Priority,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct OnlineTranslation {
+    pub strategy: OnlineStrategy,
+    // Only the enabled services, in the user's preferred order.
+    pub services: Vec<FreeService>,
+}
+
+impl OnlineTranslation {
+    // A malformed list must not reset the rest of the app config or authorize new recipients.
+    fn from_saved<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(de)?;
+        Ok(serde_json::from_value(value).unwrap_or_else(|_| Self {
+            strategy: OnlineStrategy::Unknown,
+            services: Vec::new(),
+        }))
+    }
+
+    pub fn previous() -> Self {
+        Self {
+            strategy: OnlineStrategy::Priority,
+            services: vec![FreeService::Google, FreeService::MyMemory],
+        }
+    }
+}
+
+impl Default for OnlineTranslation {
+    fn default() -> Self {
+        Self {
+            strategy: OnlineStrategy::Smart,
+            services: FreeService::ALL.to_vec(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslationProviderConfig {
+    // Old profiles opted in to exactly two recipients. Do not expand that consent.
+    #[serde(
+        default = "OnlineTranslation::previous",
+        deserialize_with = "OnlineTranslation::from_saved"
+    )]
+    pub online: OnlineTranslation,
+    #[serde(default)]
+    pub mode: TranslationMode,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default = "default_translation_provider")]
@@ -68,7 +156,9 @@ pub struct TranslationProviderConfig {
 impl Default for TranslationProviderConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
+            mode: TranslationMode::System,
+            online: OnlineTranslation::default(),
             provider: default_translation_provider(),
             base_url: default_translation_base_url(),
             model: String::new(),

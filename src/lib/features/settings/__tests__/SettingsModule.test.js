@@ -57,6 +57,8 @@ const apiMocks = vi.hoisted(() => ({
   setTranslationProviderConfig: vi.fn(),
   setTranslationApiKey: vi.fn(),
   testTranslationProvider: vi.fn(),
+  getOnlineTranslationStatus: vi.fn(),
+  checkOnlineTranslationServices: vi.fn(),
   writeModulePerformanceLog: vi.fn(),
 }));
 
@@ -263,6 +265,17 @@ describe("SettingsModule", () => {
       model: "model-a",
       apiKeyConfigured: true,
     });
+    const services = ["microsoft", "bilibili", "volcengine", "google", "youdao", "lara", "mymemory"];
+    const checked = new Set();
+    const states = () => services.map((service) => ({
+      service, weight: 14.3, status: checked.has(service) ? "ready" : "unchecked",
+      latencyMs: checked.has(service) ? 75 : null, retrySeconds: 0,
+    }));
+    apiMocks.getOnlineTranslationStatus.mockImplementation(async () => states());
+    apiMocks.checkOnlineTranslationServices.mockImplementation(async (prefs, id) => {
+      for (const service of id ? [id] : prefs.services) checked.add(service);
+      return states();
+    });
     apiMocks.testTranslationProvider.mockResolvedValue({ content: "你好", targetLanguage: "zh-CN" });
     apiMocks.listApplicationLogs.mockResolvedValue([{ id: "app-2026-05-27.log", label: "2026-05-27" }]);
     apiMocks.readApplicationLog.mockResolvedValue({ id: "app-2026-05-27.log", label: "2026-05-27", content: "{\"level\":\"info\"}\n", truncated: false });
@@ -346,6 +359,90 @@ describe("SettingsModule", () => {
     });
   });
 
+  it("offers both free modes without exposing or overwriting saved AI credentials", async () => {
+    const existing = {
+      enabled: true, mode: "system", provider: "anthropic-messages",
+      baseUrl: "https://example.test/v1", model: "custom-ai", apiKeyConfigured: true,
+    };
+    apiMocks.getTranslationProviderConfig.mockResolvedValue(existing);
+    apiMocks.setTranslationProviderConfig.mockImplementation(async (config) => ({ ...config, apiKeyConfigured: true }));
+    render(SettingsModule);
+    const row = await screen.findByText("Markdown Translation");
+    const section = within(row.closest(".settings-list-row"));
+    await fireEvent.click(section.getByRole("button", {name: "Edit translation settings"}));
+    expect(section.getByRole("button", {name: "System (free)"})).toHaveAttribute("aria-pressed", "true");
+    expect(section.queryByPlaceholderText("Enter new API key")).not.toBeInTheDocument();
+    await fireEvent.click(section.getByRole("button", {name: "Free online"}));
+    const online = { strategy: "priority", services: ["google", "mymemory"] };
+    expect(await section.findByRole("switch", { name: "Enable Google Translate" })).toBeChecked();
+    expect(section.getByRole("switch", { name: "Enable MyMemory" })).toBeChecked();
+    expect(section.getByRole("switch", { name: "Enable Bilibili" })).not.toBeChecked();
+    expect(section.getByText(/Only enabled services/)).toBeInTheDocument();
+    expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
+    await fireEvent.click(section.getByRole("button", { name: "Check enabled services" }));
+    expect(await section.findByText("2 of 2 services available")).toBeInTheDocument();
+    expect(apiMocks.checkOnlineTranslationServices).toHaveBeenCalledWith(online, null);
+    expect(apiMocks.testTranslationProvider).not.toHaveBeenCalled();
+    expect(apiMocks.setTranslationApiKey).not.toHaveBeenCalled();
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith({
+      enabled: true, mode: "free-online", online, provider: existing.provider, baseUrl: existing.baseUrl, model: existing.model,
+    });
+    await fireEvent.click(section.getByRole("button", {name: "AI translation"}));
+    expect(section.getByDisplayValue("custom-ai")).toBeInTheDocument();
+    expect(section.getByText("API key configured")).toBeInTheDocument();
+  });
+
+  it("keeps the last service enabled and saves the chosen order before a single check", async () => {
+    const online = { strategy: "priority", services: ["google", "mymemory"] };
+    apiMocks.getTranslationProviderConfig.mockResolvedValue({ enabled: true, mode: "free-online", online });
+    apiMocks.setTranslationProviderConfig.mockImplementation(async (config) => config);
+    render(SettingsModule);
+    const row = await screen.findByText("Markdown Translation");
+    const section = within(row.closest(".settings-list-row"));
+    const button = (name) => section.getByRole("button", { name });
+    const toggle = (name) => section.getByRole("switch", { name: "Enable " + name });
+    await fireEvent.click(button("Edit translation settings"));
+    await section.findByRole("switch", { name: "Enable Bilibili" });
+    expect(button("Check Bilibili")).toBeDisabled();
+    await fireEvent.click(toggle("MyMemory"));
+    expect(toggle("Google Translate")).toBeDisabled();
+    await fireEvent.click(toggle("Bilibili"));
+    await fireEvent.click(button("Move Bilibili up"));
+    expect(button("Move Bilibili up")).toBeDisabled();
+    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
+    expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
+    await fireEvent.click(button("Check Bilibili"));
+    expect(await section.findByText("1 of 1 services available")).toBeInTheDocument();
+    const next = { strategy: "priority", services: ["bilibili", "google"] };
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith(expect.objectContaining({ online: next }));
+    expect(apiMocks.checkOnlineTranslationServices).toHaveBeenCalledWith(next, "bilibili");
+    expect(await section.findByText(/Available · 75 ms/)).toBeInTheDocument();
+    await fireEvent.click(button("Smart routing"));
+    expect(section.getAllByText("14.3%")).toHaveLength(2);
+    await fireEvent.click(button("Collapse translation settings"));
+    await fireEvent.click(button("Edit translation settings"));
+    expect(button("Priority order")).toHaveAttribute("aria-pressed", "true");
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledTimes(1);
+    expect(apiMocks.checkOnlineTranslationServices).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers invalid selections only through an explicit draft change", async () => {
+    apiMocks.getTranslationProviderConfig.mockResolvedValue({
+      enabled: false, mode: "free-online", online: { strategy: "unknown", services: [] },
+    });
+    apiMocks.getOnlineTranslationStatus.mockRejectedValueOnce("online_invalid");
+    render(SettingsModule);
+    const row = await screen.findByText("Markdown Translation");
+    const section = within(row.closest(".settings-list-row"));
+    await fireEvent.click(section.getByRole("button", { name: "Edit translation settings" }));
+    expect(await section.findByRole("alert")).toHaveTextContent(/Could not load the service list/);
+    expect(section.getByRole("button", { name: "Check enabled services" })).toBeDisabled();
+    await fireEvent.click(section.getByRole("button", { name: "Select Google Translate and MyMemory" }));
+    expect(await section.findByRole("switch", { name: "Enable Google Translate" })).toBeChecked();
+    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
+    expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
+  });
+
   it("saves translation provider settings and stores a new API key separately", async () => {
     apiMocks.getTranslationProviderConfig.mockResolvedValue({
       enabled: true,
@@ -393,6 +490,7 @@ describe("SettingsModule", () => {
 
     await waitFor(() => {
       expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith({
+        mode: "ai",
         enabled: true,
         provider: "openai-compatible",
         baseUrl: "https://translation.example/v1",
@@ -439,6 +537,7 @@ describe("SettingsModule", () => {
     });
     await waitFor(() => {
       expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith({
+        mode: "ai",
         enabled: true,
         provider: "openai-compatible",
         baseUrl: "https://translation.example/v1",

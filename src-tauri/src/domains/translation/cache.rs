@@ -1,7 +1,10 @@
-// Purpose: App-owned cache for model-backed Markdown translation results.
+// Purpose: App-owned cache for Markdown translation results.
 
 use super::provider::{normalize_base_url_or_default, normalize_provider, TranslationResult};
-use crate::platform::{config::TranslationProviderConfig, env};
+use crate::platform::{
+    config::{TranslationMode, TranslationProviderConfig},
+    env,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -26,14 +29,26 @@ pub(super) fn translation_cache_key(
     markdown: &str,
     target_language: &str,
 ) -> String {
-    let provider = normalize_provider(&config.provider);
-    let base_url = normalize_base_url_or_default(&config.base_url);
+    // Keep existing AI keys intact. A free translation never depends on a dormant AI profile.
+    let (provider, base_url, model) = match config.mode {
+        TranslationMode::System => ("system-v1".to_string(), String::new(), ""),
+        TranslationMode::FreeOnline => (
+            "free-online-v2".to_string(),
+            serde_json::to_string(&config.online).expect("online preferences are serializable"),
+            "",
+        ),
+        TranslationMode::Ai => (
+            normalize_provider(&config.provider),
+            normalize_base_url_or_default(&config.base_url),
+            config.model.trim(),
+        ),
+    };
     let mut hasher = Sha256::new();
     for part in [
         CACHE_VERSION,
         provider.as_str(),
         base_url.as_str(),
-        config.model.trim(),
+        model,
         target_language.trim(),
         markdown,
     ] {
@@ -92,6 +107,8 @@ mod tests {
     fn config() -> TranslationProviderConfig {
         TranslationProviderConfig {
             enabled: true,
+            mode: TranslationMode::Ai,
+            online: Default::default(),
             provider: "openai-compatible".to_string(),
             base_url: "https://example.test/v1".to_string(),
             model: "model-a".to_string(),
@@ -123,5 +140,29 @@ mod tests {
         assert_ne!(key, translation_cache_key(&base, "# Different", "zh-CN"));
         assert_ne!(key, translation_cache_key(&base, "# Title", "en"));
         assert_ne!(key, translation_cache_key(&other_model, "# Title", "zh-CN"));
+    }
+
+    #[test]
+    fn each_mode_has_its_own_cache_and_free_modes_ignore_ai_changes() {
+        let mut cfg = config();
+        let key = |cfg: &TranslationProviderConfig| translation_cache_key(cfg, "Hello", "zh-CN");
+        let ai = key(&cfg);
+        cfg.mode = TranslationMode::System;
+        let system = key(&cfg);
+        cfg.mode = TranslationMode::FreeOnline;
+        let online = key(&cfg);
+        assert_ne!(ai, system);
+        assert_ne!(ai, online);
+        assert_ne!(system, online);
+        cfg.model.clear();
+        assert_eq!(online, key(&cfg));
+        cfg.online.services.reverse();
+        assert_ne!(online, key(&cfg));
+        let reordered = key(&cfg);
+        cfg.online.services.pop();
+        assert_ne!(reordered, key(&cfg));
+        let reduced = key(&cfg);
+        cfg.online.strategy = crate::platform::config::OnlineStrategy::Priority;
+        assert_ne!(reduced, key(&cfg));
     }
 }

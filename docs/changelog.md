@@ -4,6 +4,12 @@
 - Source-of-Truth: false
 - Type: note
 
+## 1.0.12 - 2026-12-13
+
+- Read Skill Markdown in English or Simplified Chinese using system translation on macOS 15 or later, free online services, or your configured AI provider. New users start with system translation. Existing AI settings and opt-outs are preserved.
+- Choose from seven free online services. Smart routing adjusts to response times and failures. Priority order follows your list. You can check individual services and control which ones receive text.
+- Updated the app icon for Modus and Modus Preview. Preview keeps its blue badge.
+
 ## 1.0.11 - 2026-12-13
 
 - Added Antigravity and DeepSeek Harness (dsh) for global rules, Skills, and MCP. Modus can edit existing Antigravity MCP entries. DeepSeek Harness MCP entries are read-only.
