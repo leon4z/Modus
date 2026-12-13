@@ -232,6 +232,24 @@ describe("SkillViewer local-source behavior", () => {
     expect(apiMocks.writeSkillFile).not.toHaveBeenCalled();
   });
 
+  it("shows the translated description above the body and returns to the original without writing", async () => {
+    const source = "---\nname: demo-skill\ndescription: >-\n  Create a design\n  for a website.\nlicense: MIT\n---\n\n# Design";
+    const content = source.replace("Create a design\n  for a website.", "为网站创建设计。").replace("# Design", "# 设计");
+    apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "SKILL.md", is_dir: false }]);
+    apiMocks.readSkillContent.mockResolvedValue({ skill_md_content: source });
+    apiMocks.translateMarkdown.mockResolvedValue({ content, targetLanguage: "zh-CN" });
+    render(SkillViewer, { props: { skill: createSkill(), initialTab: "content" } });
+
+    await fireEvent.click(await screen.findByRole("button", { name: "翻译 Markdown" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "译为中文" }));
+    const header = await screen.findByText(/为网站创建设计。/, { selector: "pre code" });
+    expect(header).toHaveTextContent("name: demo-skill description: >- 为网站创建设计。 license: MIT");
+    expect(screen.getByRole("heading", { name: "设计" })).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /返回原文/ }));
+    expect(await screen.findByText(/Create a design for a website/, { selector: "pre code" })).toBeInTheDocument();
+    expect(apiMocks.writeSkillFile).not.toHaveBeenCalled();
+  });
+
   it("discloses only the saved online recipients before sending the document", async () => {
     const online = { strategy: "smart", services: ["bilibili", "microsoft"] };
     translationProviderState.set({ enabled: true, mode: "free-online", online });

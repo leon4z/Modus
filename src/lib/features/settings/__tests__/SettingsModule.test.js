@@ -57,6 +57,7 @@ const apiMocks = vi.hoisted(() => ({
   setTranslationProviderConfig: vi.fn(),
   setTranslationApiKey: vi.fn(),
   testTranslationProvider: vi.fn(),
+  getSystemTranslationStatus: vi.fn(),
   getOnlineTranslationStatus: vi.fn(),
   checkOnlineTranslationServices: vi.fn(),
   writeModulePerformanceLog: vi.fn(),
@@ -276,6 +277,7 @@ describe("SettingsModule", () => {
       for (const service of id ? [id] : prefs.services) checked.add(service);
       return states();
     });
+    apiMocks.getSystemTranslationStatus.mockResolvedValue("installed");
     apiMocks.testTranslationProvider.mockResolvedValue({ content: "你好", targetLanguage: "zh-CN" });
     apiMocks.listApplicationLogs.mockResolvedValue([{ id: "app-2026-05-27.log", label: "2026-05-27" }]);
     apiMocks.readApplicationLog.mockResolvedValue({ id: "app-2026-05-27.log", label: "2026-05-27", content: "{\"level\":\"info\"}\n", truncated: false });
@@ -357,6 +359,132 @@ describe("SettingsModule", () => {
     await waitFor(() => {
       expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(2);
     });
+  });
+
+  async function openSystemSettings() {
+    apiMocks.getTranslationProviderConfig.mockResolvedValue({ enabled: true, mode: "system" });
+    render(SettingsModule);
+    const row = await screen.findByText("Markdown Translation");
+    const section = within(row.closest(".settings-list-row"));
+    expect(apiMocks.getSystemTranslationStatus).not.toHaveBeenCalled();
+    await fireEvent.click(section.getByRole("button", { name: "Edit translation settings" }));
+    return section;
+  }
+
+  it("checks the local language pair before offering a download, then tracks the real sample", async () => {
+    const probe = createDeferred();
+    const result = createDeferred();
+    apiMocks.getSystemTranslationStatus.mockReturnValueOnce(probe.promise);
+    apiMocks.testTranslationProvider.mockReturnValueOnce(result.promise);
+    const section = await openSystemSettings();
+    expect(await section.findByText("Checking language packs…")).toBeInTheDocument();
+    expect(section.queryByRole("button", { name: "Test" })).toBeNull();
+    probe.resolve("download_required");
+    const download = await section.findByRole("button", { name: "Download language packs" });
+    expect(section.getByText(/both English and Simplified Chinese/)).toBeInTheDocument();
+    expect(apiMocks.testTranslationProvider).not.toHaveBeenCalled();
+    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
+    await fireEvent.click(download);
+    expect(await section.findByText("Preparing system translation…")).toBeInTheDocument();
+    expect(apiMocks.testTranslationProvider).toHaveBeenCalledWith("system", expect.any(Function));
+    const stage = apiMocks.testTranslationProvider.mock.calls[0][1];
+    stage("downloading");
+    expect(await section.findByText(/Waiting for confirmation or downloading/)).toBeInTheDocument();
+    expect(section.getByRole("button", { name: "Collapse translation settings" })).toBeDisabled();
+    stage("translating");
+    expect(await section.findByText("Translating the sample…")).toBeInTheDocument();
+    expect(section.queryByText("Test passed")).toBeNull();
+    result.resolve({ content: "你好", targetLanguage: "zh-CN" });
+    expect(await section.findByText("Test passed")).toBeInTheDocument();
+    expect(section.getByRole("button", { name: "Test" })).toBeEnabled();
+    stage("downloading");
+    locale.set("zh");
+    expect(await section.findByText("中英文语言包已安装 · 可离线翻译")).toBeInTheDocument();
+    expect(section.getByText("测试通过")).toBeInTheDocument();
+    expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
+  });
+
+  it("keeps a cancelled download retryable and picks up a later background installation", async () => {
+    apiMocks.getSystemTranslationStatus.mockResolvedValue("download_required");
+    apiMocks.testTranslationProvider.mockRejectedValueOnce("system_cancelled");
+    const section = await openSystemSettings();
+    await fireEvent.click(await section.findByRole("button", { name: "Download language packs" }));
+    expect(await section.findByText(/cancel+ed/i)).toBeInTheDocument();
+    expect(section.getByRole("button", { name: "Download language packs" })).toBeEnabled();
+    apiMocks.getSystemTranslationStatus.mockResolvedValue("installed");
+    await fireEvent(window, new Event("focus"));
+    expect(await section.findByRole("button", { name: "Test" })).toBeEnabled();
+    expect(section.getByText(/available offline/i)).toBeInTheDocument();
+    expect(apiMocks.testTranslationProvider).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer a test on unsupported systems and ignores stale pack checks", async () => {
+    const probe = createDeferred();
+    apiMocks.getSystemTranslationStatus.mockReturnValueOnce(probe.promise).mockResolvedValue("unsupported");
+    const section = await openSystemSettings();
+    await fireEvent.click(section.getByRole("button", { name: "AI translation" }));
+    expect(section.getByRole("button", { name: "Test" })).toBeEnabled();
+    await fireEvent.click(section.getByRole("button", { name: "System (free)" }));
+    expect(await section.findByText(/macOS 15/)).toBeInTheDocument();
+    probe.resolve("installed");
+    await fireEvent.click(section.getByRole("button", { name: "System (free)" }));
+    expect(section.queryByRole("button", { name: "Test" })).toBeNull();
+    expect(section.queryByRole("button", { name: "Download language packs" })).toBeNull();
+    expect(apiMocks.testTranslationProvider).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed local probe without saving or translating and respects unavailable pairs", async () => {
+    apiMocks.getSystemTranslationStatus.mockRejectedValueOnce("system_failed").mockResolvedValue("unavailable");
+    const section = await openSystemSettings();
+    await fireEvent.click(await section.findByRole("button", { name: "Check again" }));
+    expect(await section.findByText(/This Mac can’t translate/)).toBeInTheDocument();
+    expect(section.queryByRole("button", { name: "Test" })).toBeNull();
+    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
+    expect(apiMocks.testTranslationProvider).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a dismissed sheet without starting a second test or reporting success", async () => {
+    apiMocks.getSystemTranslationStatus.mockResolvedValue("download_required");
+    apiMocks.testTranslationProvider.mockRejectedValueOnce("system_not_ready");
+    const section = await openSystemSettings();
+    await fireEvent.click(await section.findByRole("button", { name: "Download language packs" }));
+    expect(await section.findByText(/Language packs aren’t ready/)).toBeInTheDocument();
+    apiMocks.getSystemTranslationStatus.mockResolvedValue("installed");
+    await fireEvent(window, new Event("focus"));
+    expect(await section.findByRole("button", { name: "Test" })).toBeEnabled();
+    expect(section.queryByText(/Language packs aren’t ready|Test passed/)).toBeNull();
+    expect(apiMocks.testTranslationProvider).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the selected system mode before preparing packs and never falls back on sample failure", async () => {
+    apiMocks.getTranslationProviderConfig.mockResolvedValue({
+      enabled: true, mode: "ai", provider: "anthropic-messages", model: "original", apiKeyConfigured: true,
+    });
+    apiMocks.getSystemTranslationStatus.mockResolvedValueOnce("download_required");
+    const saved = createDeferred();
+    apiMocks.setTranslationProviderConfig.mockReturnValueOnce(saved.promise);
+    apiMocks.testTranslationProvider.mockImplementationOnce(async (_, stage) => {
+      stage("translating");
+      throw "system_failed";
+    });
+    render(SettingsModule);
+    const row = await screen.findByText("Markdown Translation");
+    const section = within(row.closest(".settings-list-row"));
+    await fireEvent.click(section.getByRole("button", { name: "Edit translation settings" }));
+    await fireEvent.click(section.getByRole("button", { name: "System (free)" }));
+    await fireEvent.click(await section.findByRole("button", { name: "Download language packs" }));
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith(expect.objectContaining({
+      mode: "system", model: "original", provider: "anthropic-messages",
+    }));
+    expect(apiMocks.testTranslationProvider).not.toHaveBeenCalled();
+    saved.resolve({ ...apiMocks.setTranslationProviderConfig.mock.calls[0][0], apiKeyConfigured: true });
+    expect(await section.findByText("System translation failed. Try again.")).toBeInTheDocument();
+    expect(section.queryByText("Test passed")).toBeNull();
+    expect(section.getByRole("button", { name: "Test" })).toBeEnabled();
+    expect(apiMocks.testTranslationProvider).toHaveBeenCalledTimes(1);
+    expect(apiMocks.testTranslationProvider).toHaveBeenCalledWith("system", expect.any(Function));
+    expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
+    expect(apiMocks.setTranslationApiKey).not.toHaveBeenCalled();
   });
 
   it("offers both free modes without exposing or overwriting saved AI credentials", async () => {
@@ -565,9 +693,11 @@ describe("SettingsModule", () => {
     const rowElement = /** @type {HTMLElement} */ (row.closest(".settings-list-row"));
     const section = within(rowElement);
     await fireEvent.click(section.getByRole("button", { name: "编辑翻译设置" }));
-    await fireEvent.click(section.getByRole("button", { name: "测试" }));
+    await fireEvent.click(await section.findByRole("button", { name: "测试" }));
 
     expect(await section.findByText("测试通过")).toBeInTheDocument();
+    expect(apiMocks.testTranslationProvider).toHaveBeenCalledWith("ai");
+    expect(apiMocks.getSystemTranslationStatus).not.toHaveBeenCalled();
     locale.set("en");
     languagePreference.set("en");
 

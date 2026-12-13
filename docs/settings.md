@@ -12,6 +12,7 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 
 - Changes language preference.
 - Changes theme preference.
+- Checks whether English and Simplified Chinese are ready for offline Markdown translation.
 - Enables or disables tools for Modus management.
 - Shows detected tools and their local management state.
 - Edits supported tool paths and local source overrides.
@@ -30,6 +31,14 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 3. Review tool rows when a tool is missing, disabled, or using a custom path.
 4. Open logs only when troubleshooting is needed.
 5. Use the update section to check for, install, or complete an available app update.
+
+## System Translation
+
+On macOS 15 or later, expand **Markdown Translation** and select **System (free)**. Modus checks for the English and Simplified Chinese language packs on this Mac. Opening the settings does not start a download.
+
+If either pack is missing, choose **Download language packs** and confirm in the macOS window. macOS downloads the missing languages. Modus then translates a short sample automatically. Once both packs are installed, you can use **Test** to check offline translation.
+
+If you close the system window before the download finishes, Modus checks again when you return to Settings. Choose **Test** after both packs are ready.
 
 ## Tool Management
 

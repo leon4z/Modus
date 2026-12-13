@@ -74,6 +74,11 @@ pub fn clear_translation_api_key() -> Result<TranslationProviderState, String> {
 }
 
 #[tauri::command]
+pub async fn translation_system_status() -> Result<&'static str, String> {
+    super::system::status().await
+}
+
+#[tauri::command]
 pub fn translation_online_status(
     online: OnlineTranslation,
 ) -> Result<Vec<online::ServiceStatus>, String> {
@@ -114,6 +119,7 @@ async fn until_changed<T>(
 #[tauri::command]
 pub async fn test_translation_provider(
     expected_mode: TranslationMode,
+    on_stage: tauri::ipc::Channel<&'static str>,
 ) -> Result<TranslationResult, String> {
     let mut config = selected_config(expected_mode)?;
     if config.mode == TranslationMode::FreeOnline {
@@ -125,6 +131,7 @@ pub async fn test_translation_provider(
         secrets::load_translation_api_key,
         "Hello".into(),
         "zh-CN".into(),
+        Some(on_stage),
     )
     .await
 }
@@ -229,7 +236,8 @@ where
         return Ok(result);
     }
 
-    let result = translate_uncached(config, load_api_key, markdown, normalized_target).await?;
+    let result =
+        translate_uncached(config, load_api_key, markdown, normalized_target, None).await?;
     let _ = cache::write_translation_cache(cache_dir, &cache_key, &result);
     Ok(result)
 }
@@ -239,6 +247,7 @@ async fn translate_uncached(
     load_api_key: impl FnOnce() -> String,
     markdown: String,
     target_language: String,
+    on_stage: Option<tauri::ipc::Channel<&'static str>>,
 ) -> Result<TranslationResult, String> {
     if config.mode == TranslationMode::Ai {
         return translate_markdown_with_provider(config, load_api_key(), markdown, target_language)
@@ -249,7 +258,7 @@ async fn translate_uncached(
     let translated = if texts.is_empty() {
         Vec::new()
     } else if config.mode == TranslationMode::System {
-        super::system::translate(&texts, &target_language).await?
+        super::system::translate(&texts, &target_language, on_stage).await?
     } else {
         online::translate(&texts, &target_language, &config.online).await?
     };
@@ -564,6 +573,7 @@ Read the guide before you start.
 `example`"
                 .into(),
             "zh-CN".into(),
+            None,
         ))
         .unwrap();
         assert!(result.content.starts_with("# "));

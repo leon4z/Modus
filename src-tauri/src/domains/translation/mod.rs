@@ -2,6 +2,7 @@
 
 mod cache;
 mod commands;
+mod frontmatter;
 mod markdown;
 mod online;
 mod provider;

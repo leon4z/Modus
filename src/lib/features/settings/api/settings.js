@@ -1,5 +1,6 @@
 // Purpose: Keep general application settings command wrappers in one frontend domain API.
 import { invoke } from "$lib/shared/api/invoke.js";
+import { Channel } from "@tauri-apps/api/core";
 
 export async function isInitialized() {
   return invoke("is_initialized");
@@ -75,9 +76,13 @@ export async function clearTranslationApiKey() {
   return invoke("clear_translation_api_key");
 }
 
-/** @param {string} expectedMode */
-export async function testTranslationProvider(expectedMode) {
-  return invoke("test_translation_provider", { expectedMode });
+export async function getSystemTranslationStatus() {
+  return invoke("translation_system_status");
+}
+
+/** @param {string} expectedMode @param {(stage: string) => void} [onStage] */
+export async function testTranslationProvider(expectedMode, onStage) {
+  return invoke("test_translation_provider", { expectedMode, onStage: new Channel(onStage) });
 }
 
 /** @param {{ strategy: string, services: string[] }} online */

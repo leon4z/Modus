@@ -17,6 +17,7 @@
     FileText,
     Folder,
     Languages,
+    LoaderCircle,
     Pencil,
     Plus,
     RotateCcw,
@@ -47,6 +48,7 @@
     getRuntimeInfo,
     getModulePerformanceDiagnosticsEnabled,
     getTranslationProviderConfig,
+    getSystemTranslationStatus,
     setTranslationProviderConfig,
     setTranslationApiKey,
     testTranslationProvider,
@@ -117,6 +119,7 @@
   let modulePerformancePreferenceVersion = 0;
   let translationProviderConfig = $state(defaultTranslationProviderConfig());
   let translationProviderOriginal = $state(defaultTranslationProviderConfig());
+  let translationProviderLoaded = $state(false);
   let translationApiKeyDraft = $state("");
   let translationApiKeyFocused = $state(false);
   let translationConfigSaving = $state(false);
@@ -124,6 +127,14 @@
   let checkingService = $state(/** @type {string | null} */ (null));
   let translationConfigMsg = $state(/** @type {{ key: string, vars?: Record<string, any> } | null} */ (null));
   let translationSettingsExpanded = $state(false);
+  let systemPackStatus = $state("checking");
+  let systemTestStage = $state("preparing");
+  let systemProbe = 0;
+  let showSystemPacks = $derived(translationSettingsExpanded && $activeSettingsTab === "general"
+    && translationProviderConfig.mode === "system");
+  let translationTestLabel = $derived(translationConfigTesting
+    ? $t(showSystemPacks ? "settings.translation.stage." + systemTestStage : "settings.translation.testing")
+    : $t("settings.translation.test"));
   /** @type {null | "application" | "modulePerformance"} */
   let activeLogViewer = $state(null);
   /** @type {any[]} */
@@ -465,6 +476,7 @@
       runtimeInfoReady = true;
       translationProviderConfig = normalizeTranslationProviderConfig(nextTranslationProviderConfig);
       translationProviderOriginal = translationProviderConfig;
+      translationProviderLoaded = true;
       setTranslationProviderState(translationProviderConfig);
       translationApiKeyDraft = "";
       if (preferenceVersion === modulePerformancePreferenceVersion) {
@@ -1629,6 +1641,44 @@
     translationConfigMsg = null;
   }
 
+  // A focus check may finish after switching modes or starting a test in the native panel.
+  async function refreshSystemPacks() {
+    const probe = ++systemProbe;
+    const status = await getSystemTranslationStatus().catch(() => "failed");
+    if (probe !== systemProbe) return;
+    const message = translationConfigMsg?.key;
+    if ((status !== "installed" && message === "settings.translation.test_ok") ||
+        (status === "installed" && message === "settings.translation.system_not_ready")) {
+      clearTranslationConfigMsg();
+    }
+    systemPackStatus = status;
+  }
+
+  $effect(() => {
+    // The initial placeholder is System even for a saved AI or online profile.
+    if (!showSystemPacks || !translationProviderLoaded) return;
+    systemPackStatus = "checking";
+    void refreshSystemPacks();
+    function onFocus() {
+      if (!translationConfigTesting) void refreshSystemPacks();
+    }
+    window.addEventListener("focus", onFocus);
+    return () => {
+      systemProbe++;
+      window.removeEventListener("focus", onFocus);
+    };
+  });
+
+  // The system can finish in the background after the sheet closes. Never restart a dismissed test.
+  $effect(() => {
+    if (!showSystemPacks || systemPackStatus !== "download_required" ||
+        translationConfigMsg?.key !== "settings.translation.system_not_ready") return;
+    const timer = setInterval(() => {
+      if (document.hasFocus()) void refreshSystemPacks();
+    }, 15000);
+    return () => clearInterval(timer);
+  });
+
   /** @param {string} key @param {Record<string, any>} [vars] */
   function setTranslationConfigMsg(key, vars = {}) {
     translationConfigMsg = { key, vars };
@@ -1712,24 +1762,44 @@
   /** @param {string | null} [service] */
   async function testTranslationProviderSettings(service = null) {
     if (translationConfigSaving || translationConfigTesting) return;
+    const mode = translationProviderConfig.mode;
+    if (mode === "system") {
+      if (!["installed", "download_required"].includes(systemPackStatus)) return;
+      systemProbe++;
+      systemTestStage = "preparing";
+    }
     translationConfigTesting = true;
     checkingService = service;
     clearTranslationConfigMsg();
     try {
       const saved = await saveTranslationProviderSettings();
       if (!saved) return;
-      if (translationProviderConfig.mode === "free-online") {
+      if (mode === "free-online") {
         const online = $state.snapshot(translationProviderConfig.online);
         const states = await checkOnlineTranslationServices(online, service);
         const selected = service ? [service] : online.services;
         const ready = states.filter(/** @param {any} row */ (row) => selected.includes(row.service) && row.status === "ready");
         setTranslationConfigMsg("settings.translation.online.checked", { ready: ready.length, count: selected.length });
+      } else if (mode === "system") {
+        let listening = true;
+        try {
+          await testTranslationProvider(mode, (stage) => {
+            if (!listening) return;
+            systemTestStage = stage;
+            systemPackStatus = stage === "translating" ? "installed" : "download_required";
+          });
+        } finally {
+          listening = false;
+        }
+        systemPackStatus = "installed";
+        setTranslationConfigMsg("settings.translation.test_ok");
       } else {
-        await testTranslationProvider(translationProviderConfig.mode);
+        await testTranslationProvider(mode);
         setTranslationConfigMsg("settings.translation.test_ok");
       }
     } catch (/** @type {any} */ e) {
       setTranslationConfigMsg(translationErrorKey(e) || "settings.translation.test_failed", { err: e });
+      if (mode === "system") void refreshSystemPacks();
     } finally {
       translationConfigTesting = false;
       checkingService = null;
@@ -2124,10 +2194,8 @@
                 <div class="settings-info">
                   <div class="settings-title">{$t("settings.translation.title")}</div>
                   <div class="settings-desc">{$t("settings.translation.mode." + translationProviderConfig.mode)} · {$t("settings.translation.desc")}</div>
-                  {#if translationConfigTesting}
-                    <div class="settings-translation-message">{$t("settings.translation.testing")}</div>
-                  {:else if translationConfigMessageText}
-                    <div class="settings-translation-message">{translationConfigMessageText}</div>
+                  {#if translationConfigTesting || translationConfigMessageText}
+                    <div class="settings-translation-message" role="status">{translationConfigTesting ? translationTestLabel : translationConfigMessageText}</div>
                   {/if}
                 </div>
               </div>
@@ -2153,16 +2221,32 @@
                       <Check size={13} />
                     </button>
                   {/if}
-                  {#if translationProviderConfig.mode !== "free-online"}
-                    <Tooltip label={translationConfigTesting ? $t("settings.translation.testing") : $t("settings.translation.test")} placement="bottom">
+                  {#if showSystemPacks && !translationConfigTesting && systemPackStatus !== "installed"}
+                    {#if systemPackStatus === "download_required"}
+                      <button type="button" class="settings-action-btn" disabled={translationConfigSaving}
+                        onclick={() => testTranslationProviderSettings()}>
+                        <Download size={13} />{$t("settings.translation.packs.download")}
+                      </button>
+                    {:else if systemPackStatus === "failed"}
+                      <button type="button" class="settings-action-btn" disabled={translationConfigSaving}
+                        onclick={() => { systemPackStatus = "checking"; void refreshSystemPacks(); }}>
+                        <RotateCcw size={13} />{$t("settings.translation.packs.retry")}
+                      </button>
+                    {/if}
+                  {:else if translationProviderConfig.mode !== "free-online"}
+                    <Tooltip label={translationTestLabel} disabled={translationConfigTesting} placement="bottom">
                       <button
                         type="button"
                         class="icon-btn st-row-action-btn"
-                        aria-label={translationConfigTesting ? $t("settings.translation.testing") : $t("settings.translation.test")}
+                        aria-label={translationTestLabel}
                         disabled={translationConfigSaving || translationConfigTesting}
                         onclick={() => testTranslationProviderSettings()}
                       >
-                        <Beaker size={13} />
+                        {#if translationConfigTesting}
+                          <LoaderCircle class="spin" size={13} />
+                        {:else}
+                          <Beaker size={13} />
+                        {/if}
                       </button>
                     </Tooltip>
                   {/if}
@@ -2210,7 +2294,18 @@
                       {/each}
                     </div>
                   </div>
-                  <div class="settings-translation-hint">{$t("settings.translation.hint." + translationProviderConfig.mode)}</div>
+                  {#if showSystemPacks}
+                    <div class="settings-translation-hint settings-language-packs" role="status">
+                      {#if systemPackStatus === "installed"}
+                        <Check size={14} aria-hidden="true" />
+                      {:else if systemPackStatus === "checking"}
+                        <LoaderCircle class="spin" size={13} aria-hidden="true" />
+                      {/if}
+                      <span>{$t("settings.translation.packs." + systemPackStatus)}</span>
+                    </div>
+                  {:else}
+                    <div class="settings-translation-hint">{$t("settings.translation.hint." + translationProviderConfig.mode)}</div>
+                  {/if}
                   {#if translationProviderConfig.mode === "free-online"}
                     <OnlineTranslationSettings
                       online={translationProviderConfig.online}
@@ -2868,6 +2963,7 @@
   .settings-translation-header-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 28px; cursor: pointer; }
   .settings-translation-field span { font-size: 10px; color: var(--color-text-muted); line-height: 1.4; }
   .settings-translation-hint { padding-left: 108px; color: var(--color-text-muted); font-size: 12px; line-height: 1.6; }
+  .settings-language-packs { display: flex; align-items: center; gap: 5px; }
   .settings-translation-provider-control { height: var(--control-height); min-height: var(--control-height); justify-content: stretch; }
   .settings-translation-provider-control .segmented-btn { flex: 1 1 0; min-width: 0; min-height: 0; height: 100%; padding: 0 8px; }
   .settings-translation-message { margin-top: 2px; color: #3b82f6; font-size: 11px; line-height: 1.45; }

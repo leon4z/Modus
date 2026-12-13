@@ -4,6 +4,12 @@
 - Source-of-Truth: false
 - Type: note
 
+## 1.0.13 - 2026-12-14
+
+- System translation now checks whether the English and Simplified Chinese language packs are ready. If either is missing, you can start the download from Settings. Modus explains why both packs are needed, shows the current step in Chinese or English, and tests translation once the packs are ready.
+- Skill previews now translate the top-level YAML `description` along with the document body in all three translation modes. Other fields stay in their original language. The original file is unchanged.
+- Previously translated documents with a header get a fresh translation the next time you request one. Cached translations for documents without a header remain available.
+
 ## 1.0.12 - 2026-12-13
 
 - Read Skill Markdown in English or Simplified Chinese using system translation on macOS 15 or later, free online services, or your configured AI provider. New users start with system translation. Existing AI settings and opt-outs are preserved.

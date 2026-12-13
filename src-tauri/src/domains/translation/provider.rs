@@ -1,5 +1,6 @@
 // Purpose: Build and execute configured Markdown translation provider requests.
 
+use super::frontmatter::{self, Description};
 use crate::platform::config::{OnlineTranslation, TranslationMode, TranslationProviderConfig};
 use serde::{Deserialize, Serialize};
 
@@ -197,13 +198,22 @@ pub(super) async fn translate_markdown_with_provider(
     validate_provider_ready(&config, &api_key, true)?;
     validate_markdown(&markdown)?;
     let normalized_target = normalize_target_language(&target_language)?;
+    let (header, body) = frontmatter::split(&markdown);
+    let description = Description::parse(header);
+    let input = ai_input(description.as_ref(), body);
+    if input.trim().is_empty() {
+        return Ok(TranslationResult {
+            content: markdown,
+            target_language: normalized_target,
+        });
+    }
     let provider = normalize_provider(&config.provider);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
         .build()
         .map_err(|_| "translation client could not be created".to_string())?;
     let content = if provider == "anthropic-messages" {
-        let request = build_anthropic_messages_request(&config, &markdown, &normalized_target)?;
+        let request = build_anthropic_messages_request(&config, &input, &normalized_target)?;
         let url = anthropic_messages_url(&config.base_url)?;
         let response = client
             .post(url)
@@ -216,7 +226,7 @@ pub(super) async fn translate_markdown_with_provider(
             .map_err(|_| "translation provider request failed".to_string())?;
         parse_anthropic_messages_response(response).await?
     } else {
-        let request = build_chat_request(&config, &markdown, &normalized_target)?;
+        let request = build_chat_request(&config, &input, &normalized_target)?;
         let url = chat_completions_url(&config.base_url)?;
         let response = client
             .post(url)
@@ -231,9 +241,52 @@ pub(super) async fn translate_markdown_with_provider(
         return Err("translation provider returned empty content".to_string());
     }
     Ok(TranslationResult {
-        content,
+        content: restore_ai_output(header, description.as_ref(), body, &content)?,
         target_language: normalized_target,
     })
+}
+
+// Keep other fields out of the model's input and rebuild the header from the source, not its reply.
+fn ai_input(description: Option<&Description<'_>>, body: &str) -> String {
+    match description {
+        Some(description) => format!(
+            "---\ndescription: |-\n  {}\n---\n\n{}",
+            description.text.replace('\n', "\n  "),
+            body.trim_start_matches(['\r', '\n'])
+        ),
+        None => body.to_owned(),
+    }
+}
+
+fn restore_ai_output(
+    header: &str,
+    description: Option<&Description<'_>>,
+    body: &str,
+    content: &str,
+) -> Result<String, String> {
+    if header.is_empty() {
+        return Ok(content.to_owned());
+    }
+    let (mut output, translated_body) = if let Some(original) = description {
+        let (translated_header, rest) = frontmatter::split(content);
+        let translated = Description::parse(translated_header).ok_or("translation_incomplete")?;
+        (
+            original.render(
+                &translated
+                    .text
+                    .replace(|c: char| c.is_control() && c != '\n', " "),
+            ),
+            rest.trim_start_matches(['\r', '\n']),
+        )
+    } else {
+        (header.to_owned(), content)
+    };
+    if body.trim().is_empty() != translated_body.trim().is_empty() {
+        return Err("translation_incomplete".into());
+    }
+    output.push_str(&body[..body.len() - body.trim_start_matches(['\r', '\n']).len()]);
+    output.push_str(translated_body);
+    Ok(output)
 }
 
 async fn parse_chat_response(response: reqwest::Response) -> Result<String, String> {
@@ -334,6 +387,7 @@ fn translation_system_prompt() -> String {
         "You translate Markdown skill documentation.",
         "Preserve Markdown structure exactly where possible.",
         "Do not translate fenced code blocks, inline code, file paths, command names, URLs, frontmatter keys, or YAML/TOML/JSON keys.",
+        "If the document starts with a YAML description, translate its text and keep the valid indented description block and both --- delimiters before the body.",
         "Translate natural-language prose, headings, table text, and list text into the requested target language.",
         "Return only translated Markdown, with no commentary.",
     ]
@@ -493,12 +547,52 @@ mod tests {
     }
 
     #[test]
+    fn ai_translates_only_the_description_and_body_in_one_request() {
+        let md =
+            "---\nname: Original\ndescription: >-\n  Make\n  designs\nextra: Keep\n---\n\n# Title";
+        let (header, body) = frontmatter::split(md);
+        let description = Description::parse(header);
+        let input = ai_input(description.as_ref(), body);
+        assert_eq!(
+            input,
+            "---\ndescription: |-\n  Make designs\n---\n\n# Title"
+        );
+        let reply = "---\nname: Changed\ndescription: 进行设计\nother: Added\n---\n\n# 标题";
+        let restore = |text| restore_ai_output(header, description.as_ref(), body, text);
+        assert_eq!(
+            restore(reply).unwrap(),
+            md.replace("Make\n  designs", "进行设计")
+                .replace("Title", "标题")
+        );
+        for incomplete in [
+            "# 标题",
+            "---\nname: Ignore\n---\n# 标题",
+            "---\ndescription: 设计\n---",
+        ] {
+            assert_eq!(restore(incomplete).unwrap_err(), "translation_incomplete");
+        }
+    }
+
+    #[test]
+    fn ai_keeps_headers_without_a_translatable_description_local() {
+        let md = "---\nname: Original\nmetadata:\n  description: Nested\n---\n\nHello";
+        let (header, body) = frontmatter::split(md);
+        assert!(Description::parse(header).is_none());
+        assert_eq!(ai_input(None, body), "\nHello");
+        assert_eq!(
+            restore_ai_output(header, None, body, "你好").unwrap(),
+            md.replace("Hello", "你好")
+        );
+    }
+
+    #[test]
     fn request_instructs_model_to_preserve_markdown_structure() {
         let request = build_chat_request(&config(), "# Title\n\n`code`\n", "zh-CN").unwrap();
         let system = &request.messages[0].content;
 
         assert!(system.contains("Preserve Markdown structure"));
         assert!(system.contains("Do not translate fenced code blocks"));
+        assert!(system.contains("YAML description"));
         assert!(request.messages[1]
             .content
             .contains("Target language: zh-CN"));
@@ -517,6 +611,7 @@ mod tests {
         assert_eq!(request.model, "model-a");
         assert_eq!(request.max_tokens, ANTHROPIC_MAX_TOKENS);
         assert!(request.system.contains("Preserve Markdown structure"));
+        assert!(request.system.contains("YAML description"));
         assert!(request
             .system
             .contains("Do not translate fenced code blocks"));

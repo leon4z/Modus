@@ -39,7 +39,10 @@ export const translationProviderState = writable({ ...defaultTranslationProvider
 /** @param {unknown} error */
 export function translationErrorKey(error) {
   switch (String(error)) {
+    case "system_unavailable":
+      return "settings.translation.packs.unavailable";
     case "system_unsupported":
+    case "system_not_ready":
     case "system_busy":
     case "system_cancelled":
     case "system_failed":

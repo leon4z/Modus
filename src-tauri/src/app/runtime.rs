@@ -143,6 +143,7 @@ pub fn run() {
             commands::translation::set_translation_provider_config,
             commands::translation::set_translation_api_key,
             commands::translation::clear_translation_api_key,
+            commands::translation::translation_system_status,
             commands::translation::translation_online_status,
             commands::translation::check_online_translation_services,
             commands::translation::test_translation_provider,

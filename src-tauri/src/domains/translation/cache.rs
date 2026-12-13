@@ -29,7 +29,7 @@ pub(super) fn translation_cache_key(
     markdown: &str,
     target_language: &str,
 ) -> String {
-    // Keep existing AI keys intact. A free translation never depends on a dormant AI profile.
+    // A free translation never depends on a dormant AI profile.
     let (provider, base_url, model) = match config.mode {
         TranslationMode::System => ("system-v1".to_string(), String::new(), ""),
         TranslationMode::FreeOnline => (
@@ -44,6 +44,10 @@ pub(super) fn translation_cache_key(
         ),
     };
     let mut hasher = Sha256::new();
+    // Earlier results skipped the description or let the model rewrite the entire header.
+    if !super::frontmatter::split(markdown).0.is_empty() {
+        hasher.update(b"preserve-header-translate-description-v1\0");
+    }
     for part in [
         CACHE_VERSION,
         provider.as_str(),
@@ -140,6 +144,32 @@ mod tests {
         assert_ne!(key, translation_cache_key(&base, "# Different", "zh-CN"));
         assert_ne!(key, translation_cache_key(&base, "# Title", "en"));
         assert_ne!(key, translation_cache_key(&other_model, "# Title", "zh-CN"));
+    }
+
+    #[test]
+    fn bypasses_old_header_results_without_invalidating_body_only_results() {
+        let cfg = config();
+        let previous_key = |md: &str| {
+            let mut hasher = Sha256::new();
+            for part in [
+                CACHE_VERSION,
+                &cfg.provider,
+                &cfg.base_url,
+                &cfg.model,
+                "zh-CN",
+                md,
+            ] {
+                hasher.update(part.as_bytes());
+                hasher.update([0]);
+            }
+            hex_lower(&hasher.finalize())
+        };
+        let md = "---\nname: Demo\ndescription: Hello\n---\n# Title";
+        assert_ne!(translation_cache_key(&cfg, md, "zh-CN"), previous_key(md));
+        assert_eq!(
+            translation_cache_key(&cfg, "# Title", "zh-CN"),
+            previous_key("# Title")
+        );
     }
 
     #[test]
