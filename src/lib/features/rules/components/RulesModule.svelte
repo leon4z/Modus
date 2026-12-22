@@ -3522,7 +3522,7 @@
 {#if showRulesInjectPreview}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="overlay inject-files-overlay" onmousedown={(e) => { if (e.target === e.currentTarget) closeRulesInjectPreview(); }}>
-    <div class="modal inject-preview-modal inject-files-modal" onmousedown={(e) => e.stopPropagation()}>
+    <div class="modal inject-preview-modal inject-files-modal" class:expanded={injectDetail} onmousedown={(e) => e.stopPropagation()}>
       <div class="modal-header inject-preview-header">
         <div class="modal-title">{$t("rules.inject.preview_title")}</div>
         <button type="button" class="icon-btn" aria-label={$t("rules.editor.close")} onclick={closeRulesInjectPreview} disabled={rulesInjectPreviewBusy}>
@@ -3541,9 +3541,9 @@
               <div class="inject-preview-section-title">{injectCountText(creates ? "rules.inject.preview_create" : "rules.inject.preview_update", "file", items.length)}</div>
               <div class="inject-preview-list inject-file-list">
                 {#each items as item (item.path)}
-                  <div class="inject-preview-row inject-file-row">
+                  <div class="inject-preview-row inject-file-row" class:skipped={!item.selected}>
                     <label class="inject-preview-tool inject-file-tool">
-                      <input type="checkbox" bind:checked={item.selected} disabled={rulesInjectPreviewBusy} />
+                      <input class="check-field" type="checkbox" bind:checked={item.selected} disabled={rulesInjectPreviewBusy} />
                       <span>{item.toolName}</span>
                     </label>
                     <Tooltip label={formatPath(item.path)} placement="bottom" maxWidth="420px" class="inject-file-tip">
@@ -4236,27 +4236,31 @@
   .inject-file-row { grid-template-columns: 124px minmax(0, 1fr) auto; row-gap: 2px; }
   /* Keep the top edge fixed so expanding a row does not move it away from the pointer. */
   .inject-files-overlay { align-items: flex-start; padding-top: 10vh; box-sizing: border-box; }
-  .inject-files-modal { max-height: 80vh; }
+  .inject-files-modal { max-height: 80vh; transition: width 0.18s ease; }
+  .inject-files-modal.expanded { width: min(960px, 92vw); max-height: 84vh; }
+  @media (prefers-reduced-motion: reduce) { .inject-files-modal { transition: none; } }
+  .inject-file-row.skipped .inject-file-tool span, .inject-file-row.skipped .inject-file-path { opacity: 0.5; }
   /* The reserved 8px gutter keeps rows still when expanding makes the list scroll. */
   .inject-files-modal .inject-preview-body { padding: 0 12px 8px 20px; scrollbar-gutter: stable; }
   .inject-files-modal .inject-preview-list { padding-block: 4px; }
   .inject-files-modal .inject-confirm-actions { padding-top: 12px; }
-  .inject-file-detail { grid-column: 1 / -1; margin: 6px 0 6px 21px; border-radius: 8px; background: var(--bg-modal); overflow: hidden; scroll-margin: 12px; }
-  .inject-file-detail .diff-lines { max-height: 220px; font-size: 11px; padding: 6px 0; }
-  .inject-file-detail .diff-line { padding: 1px 12px; }
+  .inject-file-detail { grid-column: 1 / -1; margin: 6px 0 6px 24px; border-radius: 8px; background: var(--bg-modal); overflow: hidden; scroll-margin: 12px; }
+  /* Follows the window height and leaves room for the dialog frame and the next rows. */
+  .inject-file-detail .diff-lines { max-height: max(220px, calc(84vh - 280px)); padding: 6px 0; }
+  /* Keeps blank unchanged lines at full height. */
+  .inject-file-detail .diff-line { min-height: calc(1.6em + 2px); padding: 1px 12px; }
   .inject-file-detail .inject-file-content { margin: 0; padding: 8px 12px; color: var(--color-text-main); white-space: pre-wrap; overflow-wrap: anywhere; }
   .inject-blocked-row { grid-template-columns: 124px minmax(0, 1fr); }
-  .inject-blocked-row .inject-preview-tool { padding-left: 21px; }
+  .inject-blocked-row .inject-preview-tool { padding-left: 24px; }
   .inject-blocked-reason { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; color: var(--color-text-muted); overflow-wrap: anywhere; }
   .inject-file-tool { display: flex; align-items: center; gap: 8px; white-space: normal; }
-  .inject-file-tool input { flex-shrink: 0; margin: 0; }
   .inject-file-path { display: flex; min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
   .inject-file-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .inject-file-name { flex-shrink: 0; }
   .inject-file-side { display: flex; align-items: center; gap: 10px; }
   .inject-file-action { padding: 4px 0; border: none; background: none; font: inherit; font-size: 12px; color: var(--color-text-muted); cursor: pointer; }
   .inject-file-action:hover, .inject-file-action:focus-visible { color: var(--color-text-main); text-decoration: underline; text-underline-offset: 3px; }
-  .inject-file-warning { grid-column: 1 / -1; padding-left: 21px; line-height: 1.5; overflow-wrap: anywhere; }
+  .inject-file-warning { grid-column: 1 / -1; padding-left: 24px; line-height: 1.5; overflow-wrap: anywhere; }
   .target-list { overflow-y:auto; max-height:60vh; }
   .target-row { grid-template-columns:minmax(88px, 128px) minmax(0, 1fr) auto; min-height:fit-content; }
   .inject-preview-row + .inject-preview-row {

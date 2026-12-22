@@ -207,14 +207,17 @@ pub(crate) fn list_skills_domain(registry: &ToolRegistry, tool_id: String) -> Ve
     else {
         return vec![];
     };
-    let mut result: Vec<_> = tool_skill_roots(&tool, &[ToolCapabilityAction::View])
+    list_detected_tool_skills(&tool, &crate::platform::env::generic_skills_dir())
+}
+
+/// Every skill entry a tool reads: its own directories, then the shared one when it reads that directly.
+pub(crate) fn list_detected_tool_skills(tool: &DetectedTool, shared_dir: &Path) -> Vec<SkillInfo> {
+    let mut result: Vec<_> = tool_skill_roots(tool, &[ToolCapabilityAction::View])
         .into_iter()
-        .flat_map(|dir| scan_skills_dir(&dir, &tool_id))
+        .flat_map(|dir| scan_skills_dir(&dir, &tool.id))
         .collect();
-    if detected_tool_can_read_shared_skills(&tool) {
-        let agents_dir = crate::platform::env::generic_skills_dir();
-        let generic = scan_skills_dir(&agents_dir, "generic");
-        result.extend(generic);
+    if detected_tool_can_read_shared_skills(tool) {
+        result.extend(scan_skills_dir(shared_dir, "generic"));
     }
     result
 }

@@ -1,13 +1,12 @@
 // Purpose: Own Dashboard aggregation over detected and managed tools.
 
 use super::*;
-use crate::adapters::capability_projections::ToolCapabilityAction;
-use crate::adapters::skills::scan_skills_dir;
-use crate::adapters::{RuleFormat, RuleSource, ToolRegistry};
+use crate::adapters::{DetectedTool, RuleFormat, RuleSource, ToolRegistry};
 use crate::domains::mcp::get_mcp_diagnostics_for_config_domain;
-use crate::domains::skills::tool_skill_roots;
+use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
 use std::collections::HashSet;
+use std::path::Path;
 
 pub(crate) fn get_dashboard_domain(registry: &ToolRegistry) -> DashboardData {
     let config = app_config::load_config();
@@ -36,15 +35,7 @@ pub(crate) fn get_dashboard_for_config(
         }
 
         let skill_count = if tool.detected {
-            tool_skill_roots(tool, &[ToolCapabilityAction::View])
-                .into_iter()
-                .map(|dir| {
-                    scan_skills_dir(&dir, &tool.id)
-                        .into_iter()
-                        .filter(|skill| !skill.broken_symlink)
-                        .count()
-                })
-                .sum::<usize>()
+            available_skill_count(tool, &crate::platform::env::generic_skills_dir())
         } else {
             0
         };
@@ -91,6 +82,16 @@ pub(crate) fn get_dashboard_for_config(
         total_mcp,
         detected_count,
     }
+}
+
+/// Counts by name, because the Skills page shows same-name sources as one card.
+fn available_skill_count(tool: &DetectedTool, shared_dir: &Path) -> usize {
+    list_detected_tool_skills(tool, shared_dir)
+        .into_iter()
+        .filter(|skill| !skill.broken_symlink)
+        .map(|skill| skill.name)
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 fn dashboard_rule_file_count(rule_sources: &[RuleSource]) -> usize {
@@ -314,6 +315,47 @@ mod tests {
         assert_eq!(dashboard.tools[0].config_count, 1);
         assert_eq!(dashboard.tools[0].mcp_count, 1);
         assert_eq!(dashboard.detected_count, 1);
+    }
+
+    #[test]
+    fn skill_count_includes_directly_read_shared_skills_once_per_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("own");
+        let shared = tmp.path().join("shared");
+        for dir in [
+            own.join("own-only"),
+            own.join("both"),
+            shared.join("both"),
+            shared.join("shared-only"),
+        ] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), "---\nname: demo\n---\n").unwrap();
+        }
+        std::os::unix::fs::symlink(tmp.path().join("gone"), own.join("broken")).unwrap();
+        let count = |shared_skill_direct_read| {
+            let mut config = app_config::default_config();
+            config
+                .custom_tools
+                .push(crate::platform::config::CustomTool {
+                    id: "custom-skills".to_string(),
+                    name: "Custom Skills".to_string(),
+                    icon: "wrench".to_string(),
+                    config_dir: String::new(),
+                    rule_directory: String::new(),
+                    global_rule_file: String::new(),
+                    skills_dir: own.to_string_lossy().to_string(),
+                    shared_skill_direct_read,
+                    mcp_config: String::new(),
+                    tool_config: String::new(),
+                    rule_file: String::new(),
+                });
+            let tools =
+                ToolRegistry::from_adapters_for_tests(vec![]).detect_all_for_config(&config);
+            available_skill_count(&tools[0], &shared)
+        };
+
+        assert_eq!(count(false), 2);
+        assert_eq!(count(true), 3);
     }
 
     #[test]

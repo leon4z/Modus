@@ -77,7 +77,7 @@
               {#each targetPaths as path}<option value={path}>{path}</option>{/each}
             </select>
           </label>
-          <label class="checkbox"><input type="checkbox" bind:checked={append} /><span>{$t('rules.copy.append')}</span></label>
+          <label class="checkbox"><input class="check-field" type="checkbox" bind:checked={append} /><span>{$t('rules.copy.append')}</span></label>
         {/if}
         {#if error}<div class="error">{error}</div>{/if}
         </div>
