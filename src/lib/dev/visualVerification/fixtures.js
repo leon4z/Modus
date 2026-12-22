@@ -1268,6 +1268,7 @@ const commandFixtures = {
     if (diagnostic && typeof diagnostic.then === "function") return diagnostic;
     return diagnostic.servers || [];
   },
+  set_unsaved_changes: () => null,
   list_config_files: () => configFilesFixture(),
   read_config_file: ({ fileId } = {}) => {
     const file = configFiles.find((item) => item.id === fileId) || configFiles[0];

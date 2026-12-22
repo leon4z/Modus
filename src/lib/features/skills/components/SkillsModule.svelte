@@ -966,7 +966,7 @@
 
     {#if skillsTab === "overview"}
       {#if skillsOverview.length === 0}
-        <div class="empty">{$t("skills.empty.all")}</div>
+        {#if !skillsLoadError}<div class="empty">{$t("skills.empty.all")}</div>{/if}
       {:else if filteredSkillsOverview.length === 0}
         <div class="empty">{$t("module_search.empty_scope", { scope: $t("module_search.scope_skill_list") })}</div>
       {:else}
@@ -997,7 +997,7 @@
 
     {:else if skillsTab === "common"}
       {#if genericSkills.length === 0}
-        <div class="empty">{$t("skills.empty.common")}</div>
+        {#if !skillsLoadError}<div class="empty">{$t("skills.empty.common")}</div>{/if}
       {:else if filteredGenericSkills.length === 0}
         <div class="empty">{$t("module_search.empty_scope", { scope: $t("module_search.scope_skill_list") })}</div>
       {:else}
@@ -1024,7 +1024,7 @@
       {:else if !currentTool}
         <div class="empty">{$t("settings.tools.status_missing")}</div>
       {:else if toolSkillsForDisplay.length === 0}
-        <div class="empty">{$t("skills.empty.tool")}</div>
+        {#if !skillsLoadError}<div class="empty">{$t("skills.empty.tool")}</div>{/if}
       {:else if filteredToolSkillsForDisplay.length === 0}
         <div class="empty">{$t("module_search.empty_scope", { scope: $t("module_search.scope_skill_list") })}</div>
       {:else}

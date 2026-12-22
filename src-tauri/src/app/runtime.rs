@@ -96,11 +96,16 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             apply_sidebar_material(&window);
+            #[cfg(target_os = "macos")]
+            super::quit_guard::install(app.handle());
 
             Ok(())
         })
+        .on_window_event(super::quit_guard::on_window_event)
         .manage(crate::domains::app_updates::pending_app_update_state())
         .invoke_handler(tauri::generate_handler![
+            super::quit_guard::set_unsaved_changes,
+            super::quit_guard::quit_discarding_changes,
             commands::app_updates::get_app_update_state,
             commands::app_updates::check_app_update,
             commands::app_updates::install_app_update,

@@ -21,6 +21,7 @@ import {
   modulePerformanceSummaries,
   setModulePerformanceDiagnosticsEnabledState,
 } from "$lib/shared/diagnostics/modulePerformance.js";
+import { setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
 import { locale } from "$lib/shared/i18n/index.js";
 
 /**
@@ -288,6 +289,53 @@ describe("ConfigPanel", () => {
     expect(apiMocks.saveConfigFile).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveAttribute("contenteditable", "false");
     expect(screen.getByRole("textbox")).toHaveTextContent("\"model\"");
+  });
+
+  it("asks before a tool switch or going back drops a draft", async () => {
+    tools.set([{ id: "codex", name: "Codex", detected: true }, { id: "claude-code", name: "Claude Code", detected: true }]);
+    managedToolIds.set(["codex", "claude-code"]);
+    const ask = vi.fn().mockResolvedValue(false);
+    setDiscardPrompt(ask);
+    const user = userEvent.setup();
+    render(ConfigPanel);
+    await user.click(await screen.findByRole("button", { name: /^settings\.json\b/ }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSourceEditorText(user, "{\"draft\":1}");
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Claude Code" }));
+    await user.click(screen.getByRole("button", { name: "Back to list" }));
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(get(activeToolId)).toBe("codex");
+    expect(screen.getByRole("textbox")).toHaveTextContent("draft");
+
+    ask.mockResolvedValue(true);
+    await user.click(screen.getByRole("button", { name: "Claude Code" }));
+    await waitFor(() => expect(get(activeToolId)).toBe("claude-code"));
+    setDiscardPrompt(null);
+  });
+
+  it("rereads the open file on refresh", async () => {
+    const user = userEvent.setup();
+    render(ConfigPanel);
+    await user.click(await screen.findByRole("button", { name: /^settings\.json\b/ }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("gpt"));
+    apiMocks.readConfigFile.mockResolvedValue({ ...writableFile, content: "{\"outside\":1}" });
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("outside"));
+  });
+
+  it("does not report a saved file as failed when only the list refresh fails", async () => {
+    const user = userEvent.setup();
+    render(ConfigPanel);
+    await user.click(await screen.findByRole("button", { name: /^settings\.json\b/ }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSourceEditorText(user, "{}");
+    apiMocks.listConfigFiles.mockRejectedValue(new Error("list failed"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveAttribute("contenteditable", "false"));
+    expect(screen.queryByText(/list failed/)).toBeNull();
+    expect(screen.getByRole("textbox")).toHaveTextContent("{}");
   });
 
   it("searches the visible draft of the open configuration file", async () => {

@@ -10,10 +10,11 @@
     readMcpServerConfigFragment,
     saveMcpServerConfigFragment,
   } from "$lib/features/mcp/api/mcp.js";
-  import { buildMcpEntries, buildMcpOverview } from "$lib/features/mcp/domain/mcpOverview.js";
+  import { buildMcpEntries, buildMcpOverview, mcpServerAddress } from "$lib/features/mcp/domain/mcpOverview.js";
   import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ToolIconStack from "$lib/shared/components/ToolIconStack.svelte";
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
+  import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { t } from "$lib/shared/i18n/index.js";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import {
@@ -108,6 +109,8 @@
     countCurrentContentMatches(draftContent, activeMcpExternalSearchQuery)
   );
   let showCurrentContentSearchControls = $derived(Boolean(activeMcpExternalSearchQuery && selectedEntryId));
+
+  $effect(() => (isDirty ? holdUnsavedChanges() : undefined));
 
   $effect(() => {
     if ($pendingSubTab !== "tool" && $pendingSubTab !== "default") return;
@@ -204,9 +207,9 @@
   }
 
   /** @param {string} id */
-  function selectServiceEntry(id) {
+  async function selectServiceEntry(id) {
     const entry = selectedService?.entries.find((/** @type {any} */ item) => item.id === id);
-    if (entry && id !== selectedEntry?.id) openEntry(entry).catch(() => {});
+    if (entry && id !== selectedEntry?.id && await confirmDiscard(isDirty)) openEntry(entry).catch(() => {});
   }
 
   /** @param {string} reason */
@@ -343,6 +346,15 @@
     backupPath = "";
   }
 
+  async function backToList() {
+    if (await confirmDiscard(isDirty)) closeEntry();
+  }
+
+  /** @param {"overview" | "tool"} next */
+  async function switchView(next) {
+    if (next !== view && await confirmDiscard(isDirty)) setView(next);
+  }
+
   function startEdit() {
     if (!selectedEntry?.editable || !selectedEntry?.exists) return;
     draftContent = openedContent;
@@ -383,7 +395,13 @@
       success = $t("mcp.panel.save_success");
       backupPath = result.backup_path || "";
       selectedEntry = { ...selectedEntry, content: savedContent, revision: result.revision, stale: false };
-      const savedSources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(toolId));
+      const savedSources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(toolId)).catch(() => null);
+      // The entry is already saved. Failing to reread the list must not look like a failed save.
+      if (!savedSources) {
+        markModulePerformance(run, "mcp-save-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
+        finishAndRecordModulePerformanceRun(run, "partial");
+        return;
+      }
       if (view === "overview") {
         overviewSources = (overviewSources || []).map((item) => item.tool.id === toolId ? { tool: item.tool, sources: savedSources } : item);
       } else {
@@ -432,9 +450,7 @@
     if (entry.kind !== "server") {
       return sourceStatusLabel(entry);
     }
-    const parts = [entry.server.server_type || "stdio"];
-    if (entry.server.command) parts.push(entry.server.command);
-    if (entry.server.url) parts.push(entry.server.url);
+    const parts = [...new Set([entry.server.server_type || "stdio", mcpServerAddress(entry.server)])];
     if (entry.server.env_keys?.length) {
       parts.push($t("mcp.panel.env_count", { count: entry.server.env_keys.length }));
     }
@@ -504,7 +520,8 @@
   }
 
   /** @param {string} toolId */
-  function selectTool(toolId) {
+  async function selectTool(toolId) {
+    if (toolId === currentToolId || !(await confirmDiscard(isDirty))) return;
     $activeToolId = toolId;
   }
 
@@ -561,8 +578,8 @@
             class="content-tab"
             class:active={view === tab}
             aria-current={view === tab ? "page" : undefined}
-            disabled={saving || (editing && isDirty)}
-            onclick={() => setView(/** @type {"overview" | "tool"} */ (tab))}
+            disabled={saving}
+            onclick={() => switchView(/** @type {"overview" | "tool"} */ (tab))}
           >{$t(tab === "overview" ? "skills.view.all" : "rules.tab.tool")}</button>
         {/each}
       </div>
@@ -633,7 +650,7 @@
         tools={serviceOptions}
         activeToolId={selectedEntry?.id}
         ariaLabel={$t("mcp.overview.configured")}
-        disabled={editing || saving}
+        disabled={saving}
         onSelect={selectServiceEntry}
       />
     </div>
@@ -643,6 +660,7 @@
         tools={mcpTools}
         activeToolId={currentToolId}
         ariaLabel={$t("mcp.panel.title")}
+        disabled={saving}
         onSelect={selectTool}
       />
     </div>
@@ -685,7 +703,7 @@
             modeLabel={editing ? $t("mcp.panel.editing") : ""}
           >
             {#snippet leading()}
-              <button type="button" class="mcp-viewer-back-btn" aria-label={$t("mcp.panel.back_to_list")} onclick={closeEntry} disabled={saving}>
+              <button type="button" class="mcp-viewer-back-btn" aria-label={$t("mcp.panel.back_to_list")} onclick={backToList} disabled={saving}>
                 <ArrowLeft size={16} strokeWidth={1.8} />
               </button>
             {/snippet}
@@ -737,12 +755,12 @@
             />
           </FileViewerShell>
         {/if}
-        {#if selectedService && (selectedService.missing.length || selectedService.unclear.length)}
+        {#if selectedService && (selectedService.renamed.length || selectedService.unclear.length)}
           <dl class="service-gaps">
-            {#if selectedService.missing.length}
-              <dt>{$t("mcp.overview.missing")}</dt>
-              <dd>{selectedService.missing.map(({ tool, alias }) => alias
-                ? $t("mcp.overview.missing_alias", { tool: tool.name, name: alias }) : tool.name).join(" · ")}</dd>
+            {#if selectedService.renamed.length}
+              <dt>{$t("mcp.overview.renamed")}</dt>
+              <dd>{selectedService.renamed.map(({ tool, alias }) =>
+                $t("mcp.overview.renamed_tool", { tool: tool.name, name: alias })).join(" · ")}</dd>
             {/if}
             {#if selectedService.unclear.length}
               <dt>{$t("mcp.overview.unclear")}</dt>
@@ -759,7 +777,9 @@
           <div class="backup-note">{$t("mcp.overview.unclear_note", { tools: overview.unclear.map((tool) => tool.name).join(" · ") })}</div>
         {/if}
         {#if overview.services.length === 0}
-          <PrimaryState message={$t(overview.supportedCount ? "mcp.overview.empty" : "mcp.overview.unsupported")} />
+          {#if !overview.unclear.length}
+            <PrimaryState message={$t(overview.supportedCount ? "mcp.overview.empty" : "mcp.overview.unsupported")} />
+          {/if}
         {:else if filteredServices.length === 0}
           <PrimaryState message={$t("module_search.empty_scope", { scope: $t("module_search.scope_mcp") })} />
         {:else}

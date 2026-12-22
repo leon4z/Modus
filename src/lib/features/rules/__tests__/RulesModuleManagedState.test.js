@@ -103,6 +103,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
   return { default: mod.default };
 });
 
+import { setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
 import RulesModule from "$lib/features/rules/components/RulesModule.svelte";
 import { defaultRuleFingerprint, scopedDefaultRuleFingerprint } from "$lib/features/rules/domain/ruleInjectionState.js";
 import {
@@ -1790,6 +1791,40 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("README.md");
     });
+  });
+
+  it("asks before another file, tool or tab replaces a tool rule draft", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("codex");
+    const capabilities = [{ id: "global-rule", kind: "global_rule", scope: "global", access: "writable", format: "markdown", source_path: "/codex/AGENTS.md" }];
+    toolStores.tools.set([
+      { id: "codex", name: "Codex", detected: true, capabilities, rule_sources: [
+        { label: "AGENTS.md", path: "/codex/AGENTS.md", content: "# Agents" },
+        { label: "README.md", path: "/codex/README.md", content: "# Readme" },
+      ] },
+      { id: "cursor", name: "Cursor", detected: true, rule_sources: [{ label: "CURSOR.md", path: "/cursor/CURSOR.md", content: "# Cursor" }] },
+    ]);
+    rulesApiMocks.readRuleContent.mockImplementation((path) => Promise.resolve({ content: `# ${path.split("/").pop()}` }));
+    const ask = vi.fn().mockResolvedValue(false);
+    setDiscardPrompt(ask);
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: /^AGENTS\.md/ }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox");
+    await user.click(editor);
+    await user.paste("DRAFT");
+
+    for (const name of [/^README\.md/, "Cursor", "Global"]) await user.click(screen.getByRole("button", { name }));
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("textbox")).toHaveTextContent("DRAFT");
+
+    ask.mockResolvedValue(true);
+    await user.click(screen.getByRole("button", { name: /^README\.md/ }));
+    await waitFor(() => expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("README.md"));
+    expect(document.body.textContent).not.toContain("DRAFT");
+    setDiscardPrompt(null);
   });
 
   it("renders folder-backed tool rules as one file tree and opens the selected file", async () => {

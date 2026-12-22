@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { Folder, X } from "lucide-svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
+  import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { skillDestinations, createLocalSkill } from "../api/skills.js";
 
@@ -29,6 +30,7 @@
       selected = destinations.findIndex(row => row.id === initialId);
     }).catch((/** @type {unknown} */ e) => error = String(e)).finally(() => pending = false);
   });
+  $effect(() => (name || description || content ? holdUnsavedChanges() : undefined));
   function close() {
     if (pending && editor) return;
     if (discard) discard = false;
@@ -77,7 +79,7 @@
     {#if items.some(item => item.name === name)}<small>{$t("skills.ui.same")}</small>{/if}
     {#if error}<small role="alert">{error}</small>{/if}
     {#if discard}
-      <footer><span>{$t("skills.ui.discard")}</span><button type="button" onclick={close}>{$t("skills.viewer.cancel")}</button><button type="button" onclick={onClose}>{$t("skills.ui.drop")}</button></footer>
+      <footer><span>{$t("global.unsaved.discard")}</span><button type="button" onclick={close}>{$t("skills.viewer.cancel")}</button><button type="button" onclick={onClose}>{$t("skills.ui.drop")}</button></footer>
     {:else}
       <footer><button type="button" onclick={close}>{$t("skills.viewer.cancel")}</button>
         <button class="primary" disabled={pending || !destination || !valid || !description.trim() || (editor && !content.trim())}>{$t(editor ? "skills.viewer.save" : "skills.ui.next")}</button></footer>

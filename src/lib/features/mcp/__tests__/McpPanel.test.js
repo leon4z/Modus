@@ -21,6 +21,7 @@ import {
   modulePerformanceSummaries,
   setModulePerformanceDiagnosticsEnabledState,
 } from "$lib/shared/diagnostics/modulePerformance.js";
+import { setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
 import { locale } from "$lib/shared/i18n/index.js";
 
 function configureMcpTool() {
@@ -131,14 +132,18 @@ describe("McpPanel configuration sources", () => {
       render(McpPanel);
       await user.click(await screen.findByRole("button", { name: /^kb/ }));
       await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("claude-code"));
-      expect(screen.getByText("Not configured").nextElementSibling).toHaveTextContent("OpenCode");
+      expect(screen.queryByText(/OpenCode/)).not.toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Codex" }));
       await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("codex"));
       await user.click(screen.getByRole("button", { name: "Edit" }));
-      expect(screen.getByRole("button", { name: "Claude Code" })).toBeDisabled();
       await replaceSourceEditorText(user, '{"from":"edited"}');
-      expect(screen.getByRole("button", { name: "Tools" })).toBeDisabled();
+      const ask = vi.fn().mockResolvedValue(false);
+      setDiscardPrompt(ask);
+      for (const name of ["Claude Code", "Tools", "Back to MCP entries"]) await user.click(screen.getByRole("button", { name }));
+      setDiscardPrompt(null);
+      expect(ask).toHaveBeenCalledTimes(3);
+      expect(screen.getByRole("textbox")).toHaveTextContent("edited");
       await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(apiMocks.saveMcpServerConfigFragment)
         .toHaveBeenCalledWith("codex", "mcp-config", "kb", '{"from":"edited"}', "codex-1"));
@@ -169,7 +174,22 @@ describe("McpPanel configuration sources", () => {
       expect(await screen.findByText(/could not be read: OpenCode/)).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: /^kb/ }));
       expect((await screen.findByText("Unclear")).nextElementSibling).toHaveTextContent("OpenCode");
-      expect(screen.queryByText("Not configured")).not.toBeInTheDocument();
+    });
+
+    it("reports unreadable tools without also claiming there are no services", async () => {
+      apiMocks.listMcpConfigSources.mockRejectedValue(new Error("read failed"));
+      render(McpPanel);
+      expect(await screen.findByText(/could not be read/)).toBeInTheDocument();
+      expect(screen.queryByText(/No MCP servers/i)).toBeNull();
+    });
+
+    it("lists only the host of a server address in the tool view", async () => {
+      apiMocks.listMcpConfigSources.mockResolvedValue([source({ servers: [
+        { ...source().servers[0], name: "remote", server_type: "http", command: null, url: "https://kb.example.com/mcp?key=secret" },
+      ] })]);
+      render(McpPanel, { view: "tool" });
+      expect(await screen.findByText(/https:\/\/kb\.example\.com/)).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain("secret");
     });
 
     it("opens the tool view when the dashboard asks for one tool", async () => {

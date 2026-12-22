@@ -8,7 +8,7 @@ const source = (/** @type {any[]} */ servers, overrides = {}) => ({
 const http = (/** @type {string} */ name, /** @type {string} */ url, /** @type {string} */ key) => ({ name, server_type: "http", url, address_key: key });
 
 describe("MCP overview", () => {
-  it("lists tools with and without a service and keeps differently named twins apart", () => {
+  it("keeps differently named twins apart and names the tools that use the other name", () => {
     const { services } = buildMcpOverview([
       { tool: tool("a"), sources: [source([http("kb", "https://kb.test/mcp", "k1")])] },
       { tool: tool("b"), sources: [source([http("notes", "https://kb.test/mcp", "k1")])] },
@@ -19,7 +19,8 @@ describe("MCP overview", () => {
     const kb = services[0];
     expect(kb.sameAddress).toEqual(["notes"]);
     expect(kb.tools.map((item) => item.id)).toEqual(["a"]);
-    expect(kb.missing.map((item) => [item.tool.id, item.alias])).toEqual([["b", "notes"], ["c", ""], ["d", ""]]);
+    expect(kb.renamed.map((item) => [item.tool.id, item.alias])).toEqual([["b", "notes"]]);
+    expect(kb.unclear).toEqual([]);
   });
 
   it("does not link services that only share a host", () => {
@@ -29,7 +30,7 @@ describe("MCP overview", () => {
     expect(services.map((item) => item.sameAddress)).toEqual([[], []]);
   });
 
-  it("reports unread configuration as unclear, never as not configured", () => {
+  it("reports unread configuration as unclear", () => {
     const { services, unclear } = buildMcpOverview([
       { tool: tool("a"), sources: [source([http("kb", "https://kb.test", "k1")])] },
       { tool: tool("broken"), sources: [source([], { state: "malformed" })] },
@@ -37,7 +38,6 @@ describe("MCP overview", () => {
       { tool: tool("failed"), sources: [], failed: true },
     ]);
     const kb = /** @type {any} */ (services.find((item) => item.name === "kb"));
-    expect(kb.missing).toEqual([]);
     expect(kb.unclear.map((/** @type {any} */ item) => item.id)).toEqual(["broken", "partial", "failed"]);
     expect(unclear).toHaveLength(3);
   });
@@ -50,7 +50,7 @@ describe("MCP overview", () => {
       { tool: tool("gone"), sources: [] },
     ]);
     expect(supportedCount).toBe(1);
-    expect(services[0].missing).toEqual([]);
+    expect(services[0].unclear).toEqual([]);
   });
 
   it("shows only the host or program of a service", () => {

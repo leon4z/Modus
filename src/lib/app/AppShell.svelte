@@ -13,6 +13,8 @@
   import McpPanel from "$lib/features/mcp/components/McpPanel.svelte";
   import SettingsModule from "$lib/features/settings/components/SettingsModule.svelte";
   import DesignPreview from "$lib/dev/components/DesignPreview.svelte";
+  import { confirmDiscard, hasUnsavedChanges, setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
+  import { listenForHeldQuit, quitDiscardingChanges, setUnsavedChanges } from "$lib/app/quitGuard.js";
   import { normalizePrimaryView } from "$lib/app/views.js";
   import { loadTools, activeView, activeToolId, detectedTools, managedTools, managedToolIds, appInitialized, pendingSubTab, theme } from "$lib/features/tools/index.js";
   import {
@@ -40,6 +42,26 @@
   let configModuleRef = $state(null);
   let confirmDialog = $state(/** @type {any} */ (null));
   let confirmOpen = $state(false);
+
+  $effect(() => {
+    void setUnsavedChanges($hasUnsavedChanges).catch(() => {});
+  });
+
+  onMount(() => {
+    setDiscardPrompt(() => confirmDialog.show({
+      title: $t("global.unsaved.discard"),
+      confirmLabel: $t("skills.ui.drop"),
+      cancelLabel: $t("global.unsaved.keep"),
+      variant: "danger",
+    }));
+    const listening = listenForHeldQuit(async () => {
+      if (await confirmDiscard()) await quitDiscardingChanges();
+    }).catch(() => null);
+    return () => {
+      setDiscardPrompt(null);
+      void listening.then((stop) => stop?.());
+    };
+  });
 
   // First-run onboarding
   let showOnboarding = $state(false);

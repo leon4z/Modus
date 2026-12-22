@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { activeView } from "$lib/features/tools/index.js";
   import { appUpdateAvailable } from "$lib/features/appUpdates/index.js";
+  import { confirmDiscard } from "$lib/shared/unsavedChanges.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { ScrollText, Blocks, Settings2, PlugZap, Settings, LayoutDashboard } from "lucide-svelte";
 
@@ -29,7 +30,8 @@
   });
 
   /** @param {string} view */
-  function setView(view) {
+  async function setView(view) {
+    if (view === currentView || !(await confirmDiscard())) return;
     activeView.set(view);
   }
 

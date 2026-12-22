@@ -131,8 +131,8 @@ function expectedLocalDateTime(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-const noSharedInstallWarning = "当前 Skill 没有共享目录来源，无法安装为共享目录链接。";
-const noDeployTargetWarning = "该工具没有可部署的 Skill 目录，无法安装共享目录。";
+const noSharedInstallWarning = "当前技能没有共享目录来源，无法安装为共享目录链接。";
+const noDeployTargetWarning = "该工具没有可部署的技能目录，无法安装共享目录。";
 
 describe("SkillViewer local-source behavior", () => {
   beforeEach(() => {
@@ -589,7 +589,7 @@ describe("SkillViewer local-source behavior", () => {
     await waitFor(() => {
       expect(screen.getAllByText("暂无可读文件").length).toBeGreaterThan(0);
     });
-    expect(screen.getByText("这个 Skill 没有应用可显示的文件内容。")).toBeInTheDocument();
+    expect(screen.getByText("这个技能没有应用可显示的文件内容。")).toBeInTheDocument();
     expect(document.querySelector(".file-workspace-nav")).toBeNull();
     expect(screen.queryByRole("separator", { name: "拖动调整文件树宽度" })).not.toBeInTheDocument();
     expect(document.querySelector(".file-viewer-shell")).toHaveClass("variant-single-file");
@@ -1141,7 +1141,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
 
-    expect(await screen.findByText("Skill 内容与工具元数据不一致，请在工具内确认后处理。")).toBeInTheDocument();
+    expect(await screen.findByText("技能内容与工具元数据不一致，请在工具内确认后处理。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument();
   });
 
@@ -1198,7 +1198,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "处理异常" }));
 
-    await screen.findByText("选择一个来源保留，应用会通过确认流程删除其他同名来源；也可以把选中的来源重命名为新 Skill。");
+    await screen.findByText("选择一个来源保留，应用会通过确认流程删除其他同名来源；也可以把选中的来源重命名为新技能。");
     expect(screen.queryByText("内容一致")).not.toBeInTheDocument();
     expect(screen.queryByText("内容不同")).not.toBeInTheDocument();
     expect(apiMocks.readSkillFile).not.toHaveBeenCalledWith(topPath, "SKILL.md");
@@ -1278,7 +1278,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "处理异常" }));
 
-    await screen.findByText("选择一个来源保留，应用会通过确认流程删除其他同名来源；也可以把选中的来源重命名为新 Skill。");
+    await screen.findByText("选择一个来源保留，应用会通过确认流程删除其他同名来源；也可以把选中的来源重命名为新技能。");
     expect(screen.queryByText("内容一致")).not.toBeInTheDocument();
     expect(screen.queryByText("内容不同")).not.toBeInTheDocument();
     expect(apiMocks.readSkillFile).not.toHaveBeenCalledWith(topPath, "SKILL.md");
@@ -2552,7 +2552,7 @@ describe("SkillViewer local-source behavior", () => {
     const path = "/shared/demo-skill";
     apiMocks.changeSharedSource.mockResolvedValue([{ deletes:[path] },"rev"]);
     render(SkillViewer, {skill:createSkill({path,sharedSources:[{path,pathOrigin:"generic",status:"direct_read"}]}), initialTab:"install", onClose});
-    expect(screen.queryByRole("button",{name:"删除 Skill"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"删除技能"})).toBeNull();
     await user.click(await screen.findByLabelText("更多操作"));
     await user.click(screen.getByRole("button", { name:"删除此来源" }));
     expect(document.querySelector(".source-menu")).toBeNull();

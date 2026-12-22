@@ -1,5 +1,5 @@
 <script>
-  import { ChevronDown, ChevronUp, Pencil, Search, X } from "lucide-svelte";
+  import { ChevronDown, ChevronUp, Pencil, RefreshCw, Search, X } from "lucide-svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
@@ -7,6 +7,8 @@
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
   import { activeToolId, clientSourceLabels, loadTools, managedTools, uniqueSourceFiles } from "$lib/features/tools/index.js";
   import { listConfigFiles, readConfigFile, saveConfigFile } from "$lib/features/config/api/config.js";
+  import { formatPath } from "$lib/shared/utils/utils.js";
+  import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { t } from "$lib/shared/i18n/index.js";
   import {
     beginModulePerformanceRun,
@@ -31,6 +33,7 @@
   let loadingList = $state(false);
   let loadingContent = $state(false);
   let saving = $state(false);
+  let isRefreshing = $state(false);
   let error = $state("");
   let success = $state("");
   /** @type {any[]} */
@@ -68,6 +71,8 @@
     countCurrentContentMatches(draftContent, activeConfigExternalSearchQuery)
   );
   let showCurrentContentSearchControls = $derived(Boolean(activeConfigExternalSearchQuery && selectedFileId));
+
+  $effect(() => (isDirty ? holdUnsavedChanges() : undefined));
 
   $effect(() => {
     if (configTools.length === 0) return;
@@ -185,7 +190,25 @@
     }
   }
 
-  function closeFile() {
+  async function handleRefresh() {
+    if (!currentToolId) return;
+    const openedId = selectedFile?.id;
+    isRefreshing = true;
+    try {
+      await loadFiles(currentToolId, { reason: "manual-refresh" });
+      // A single file opens by itself. Otherwise reopen the one on screen, or return to the list if it is gone.
+      if (openedId && files.length !== 1) {
+        const file = files.find((/** @type {any} */ item) => item.id === openedId);
+        if (file) await openFile(file, "manual-refresh");
+        else selectedFile = null;
+      }
+    } finally {
+      setTimeout(() => (isRefreshing = false), 400);
+    }
+  }
+
+  async function closeFile() {
+    if (!(await confirmDiscard(isDirty))) return;
     if (currentToolId && (selectedFile?.readError || !selectedFile?.exists)) {
       loadFiles(currentToolId, { reason: "read-error" }).catch(() => {});
     }
@@ -235,10 +258,13 @@
         // Changing instructions also changes the files shown on the Rules page.
         void loadTools().catch(() => {});
       }
-      const updatedFiles = await trackModulePerformanceRequest(run, "config-file-list", () => listConfigFiles(currentToolId));
-      registeredFiles = updatedFiles;
-      const metadata = updatedFiles.find((/** @type {any} */ file) => file.id === selectedFile.id);
-      selectedFile = { ...selectedFile, ...metadata };
+      // The file is already saved. Failing to refresh its size and time must not look like a failed save.
+      const updatedFiles = await trackModulePerformanceRequest(run, "config-file-list", () => listConfigFiles(currentToolId)).catch(() => null);
+      if (updatedFiles) {
+        registeredFiles = updatedFiles;
+        const metadata = updatedFiles.find((/** @type {any} */ file) => file.id === selectedFile.id);
+        selectedFile = { ...selectedFile, ...metadata };
+      }
       setModulePerformanceCounters(run, { files: files.length });
       markModulePerformance(run, "config-save-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
       markModulePerformance(run, "config-save-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -286,7 +312,8 @@
   }
 
   /** @param {string} toolId */
-  function selectTool(toolId) {
+  async function selectTool(toolId) {
+    if (toolId === currentToolId || !(await confirmDiscard(isDirty))) return;
     $activeToolId = toolId;
   }
 
@@ -382,6 +409,15 @@
             <Search size={14} strokeWidth={1.8} />
           </button>
         {/if}
+        <button
+          type="button"
+          class="refresh-btn"
+          onclick={handleRefresh}
+          disabled={isRefreshing || saving || isDirty || !currentToolId}
+          aria-label={$t("global.action.refresh")}
+        >
+          <RefreshCw size={14} strokeWidth={1.8} class={isRefreshing ? "spin" : ""} />
+        </button>
       </div>
     </div>
   </div>
@@ -392,6 +428,7 @@
         tools={configTools}
         activeToolId={currentToolId}
         ariaLabel={$t("sidebar.config")}
+        disabled={saving}
         onSelect={selectTool}
       />
     </div>
@@ -490,7 +527,7 @@
                   <span class="file-card-client">{clientLabels.get(file.path)}</span>
                 {/if}
               </div>
-              <div class="file-card-path">{file.path}</div>
+              <div class="file-card-path">{formatPath(file.path)}</div>
               <div class="file-card-meta">
                 <span>{fileStatusLabel(file)}</span>
                 {#if fileMeta(file)}

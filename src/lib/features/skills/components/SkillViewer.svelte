@@ -33,6 +33,7 @@
   import { detectedTools, managedTools, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { buildFileWorkspaceSearchGroups } from "$lib/shared/utils/fileWorkspaceSearch.js";
+  import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { formatFrontmatterForMarkdown } from "$lib/shared/utils/utils.js";
 
   let { skill = null, skillClientLabels = new Map(), initialTab = "content", initialAction = "", onClose, onChanged = () => {} } = $props();
@@ -2057,10 +2058,12 @@
     }
   }
 
+  $effect(() => (editingFile && isFileDirty ? holdUnsavedChanges() : undefined));
+
   async function leaveEditor() {
     if (savingFile || loadingInstall || confirmOpen) return false;
     if (editingFile && editContent !== fileContent &&
-      !(await confirmOperation($t("skills.ui.discard"), { message: selectedFile }, {confirmLabel: $t("skills.ui.drop"), variant:"danger"}))) return false;
+      !(await confirmOperation($t("global.unsaved.discard"), { message: selectedFile }, {confirmLabel: $t("skills.ui.drop"), cancelLabel: $t("global.unsaved.keep"), variant:"danger"}))) return false;
     if (editingFile) cancelEditFile();
     entryKind = "";
     return true;

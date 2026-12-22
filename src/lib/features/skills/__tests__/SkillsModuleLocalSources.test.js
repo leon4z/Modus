@@ -411,6 +411,14 @@ describe("SkillsModule local-source behavior", () => {
     expect(screen.getByText(/Failed to load Skills/)).toBeInTheDocument();
   });
 
+  it("does not claim the list is empty when loading failed", async () => {
+    inventoryMocks.getCachedSkillInventory.mockReturnValue(null);
+    inventoryMocks.getSkillInventory.mockRejectedValue(new Error("scan failed"));
+    render(SkillsModule);
+    expect(await screen.findByText(/Failed to load Skills/)).toBeInTheDocument();
+    expect(document.querySelector(".empty")).toBeNull();
+  });
+
   it("applies a detail Skill change locally before background inventory reconciliation", async () => {
     vi.useFakeTimers();
     render(SkillsModule);

@@ -57,7 +57,7 @@ export function mcpServerAddress(server) {
 }
 
 /**
- * A tool whose configuration was not fully read is never reported as missing a service.
+ * A tool whose configuration was not fully read is reported as unclear, not as lacking a service.
  * @param {{ tool: any, sources: any[], failed?: boolean }[]} toolSources
  */
 export function buildMcpOverview(toolSources) {
@@ -84,19 +84,19 @@ export function buildMcpOverview(toolSources) {
       other !== name && items.some((entry) => keys.has(entry.server.address_key)));
     const configuredIds = new Set(entries.map((entry) => entry.toolId));
     const rest = supported.map(({ tool }) => tool).filter((tool) => !configuredIds.has(tool.id));
+    const renamed = rest.flatMap((tool) => {
+      const alias = twins.find(([, items]) =>
+        items.some((entry) => entry.toolId === tool.id && keys.has(entry.server.address_key)))?.[0];
+      return alias ? [{ tool, alias }] : [];
+    });
     return {
       name,
       entries,
       address: [...new Set(entries.map((entry) => mcpServerAddress(entry.server)))].join(" · "),
       tools: supported.map(({ tool }) => tool).filter((tool) => configuredIds.has(tool.id)),
       sameAddress: twins.map(([other]) => other),
-      missing: rest.map((tool) => ({
-        tool,
-        alias: twins.find(([, items]) =>
-          items.some((entry) => entry.toolId === tool.id && keys.has(entry.server.address_key)))?.[0] || "",
-      })).filter(({ tool, alias }) => alias || !unclearIds.has(tool.id)),
-      unclear: rest.filter((tool) => unclearIds.has(tool.id)
-        && !twins.some(([, items]) => items.some((entry) => entry.toolId === tool.id && keys.has(entry.server.address_key)))),
+      renamed,
+      unclear: rest.filter((tool) => unclearIds.has(tool.id) && !renamed.some((item) => item.tool.id === tool.id)),
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
 

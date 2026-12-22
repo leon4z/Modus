@@ -7,6 +7,7 @@
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
+  import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import {
@@ -190,6 +191,7 @@
     translationProviderConfig.baseUrl !== translationProviderOriginal.baseUrl ||
     translationProviderConfig.model !== translationProviderOriginal.model
   );
+  $effect(() => (translationAiDirty ? holdUnsavedChanges() : undefined));
   // AI stays a preview until its form is complete and saved. The saved mode keeps working meanwhile.
   let translationAiPending = $derived(translationProviderConfig.mode === "ai" && translationProviderOriginal.mode !== "ai");
   let translationAiComplete = $derived(Boolean(translationProviderConfig.model.trim()) &&

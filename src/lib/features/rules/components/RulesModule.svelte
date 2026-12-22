@@ -23,6 +23,7 @@
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
   import { activeView, activeRulesTab, activeTool, activeToolId, clientLabelsForPaths, uniqueSourceFiles, managedTools, pendingSubTab, getToolName, isWorkBuddy, workBuddyToolIds, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setToolCapabilityOverrides, summarizeEffectiveToolCapabilities } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import {
     previewRuleChange,
@@ -381,7 +382,7 @@
   /** @param {any} result */
   async function activateToolRuleSearchResult(result) {
     const rule = result?.file?.raw;
-    if (!rule?.path) return;
+    if (!rule?.path || (activeToolRule?.path !== rule.path && !(await leaveToolRuleDraft()))) return;
     expandToolRuleForRule(rule);
     toolRuleSearchResultsOpen = false;
     toolRuleSearchTarget = {
@@ -787,8 +788,8 @@
     toolRuleCreateOptions.find((/** @type {any} */ option) => option.id === ruleCreateDialogLocationId)
   );
 
-  function openRuleSettings() {
-    if (!currentTool) return;
+  async function openRuleSettings() {
+    if (!currentTool || !(await confirmDiscard())) return;
     activeSettingsTab.set("tools");
     focusedSettingsToolId.set(currentTool.id);
     activeView.set("settings");
@@ -929,6 +930,14 @@
     singleToolRuleMdPreview = true;
     isSingleToolRuleEditing = false;
   });
+
+  /** The tool rule editor holds one file, so opening anything else replaces its draft. */
+  async function leaveToolRuleDraft() {
+    if (!isSingleToolRuleDirty) return true;
+    if (singleToolRuleSaving || !(await confirmDiscard(true))) return false;
+    cancelSingleToolRuleEdit();
+    return true;
+  }
 
   function cancelSingleToolRuleEdit() {
     isSingleToolRuleEditing = false;
@@ -1097,9 +1106,9 @@
   }
 
   /** @param {any} item */
-  function selectToolRuleNavigationItem(item) {
-    if (item?.rule?.isNewlyCreated) return;
-    if (item?.rule) openToolRuleDetail(item.rule).catch(() => {});
+  async function selectToolRuleNavigationItem(item) {
+    if (!item?.rule || item.rule.isNewlyCreated) return;
+    if (item.rule.path === activeToolRule?.path || await leaveToolRuleDraft()) openToolRuleDetail(item.rule).catch(() => {});
   }
 
   /** @param {MouseEvent} event */
@@ -1524,6 +1533,9 @@
       || String(ruleEditorName ?? "") !== String(crmEditSnapshot.name ?? "")
       || !sameStringSet(ruleEditorTargets, crmEditSnapshot.targets)
   );
+  let hasRuleDraft = $derived(isSingleToolRuleDirty || isCommonRuleDirty || (showRuleEditor && isRuleEditorContentDirty));
+  $effect(() => (hasRuleDraft ? holdUnsavedChanges() : undefined));
+
   let isCreatingCustomRule = $derived(showRuleEditor && !editingDefaultRule);
   /** 已选数等于当前工具数即视为全选 */
   let ruleEditorAllTargetsSelected = $derived.by(() => {
@@ -2030,7 +2042,8 @@
   }
 
   /** @param {string} toolId */
-  function selectTool(toolId) {
+  async function selectTool(toolId) {
+    if (toolId === currentToolId || !(await leaveToolRuleDraft())) return;
     const run = startRulesRun("tool-switch");
     activeToolId.set(toolId);
     markModulePerformance(run, "rules-tool-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
@@ -2662,7 +2675,7 @@
                   class="content-tab"
                   class:active={rulesTab === "global"}
                   aria-current={rulesTab === "global" ? "page" : undefined}
-                  onclick={() => { setRulesTab("global"); }}
+                  onclick={async () => { if (await leaveToolRuleDraft()) setRulesTab("global"); }}
                 >{$t("rules.tab.global")}</button>
                 <button
                   type="button"
