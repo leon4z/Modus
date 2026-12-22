@@ -65,7 +65,7 @@ Modus 提供一个本地工作台，让这些本机资产变得可见、可复�
 - Claude Code
 - Codex
 - CodeBuddy
-- Cursor
+- Grok Build (Cursor)
 - DeepSeek Harness (dsh)
 - GitHub Copilot
 - Hermes Agent
@@ -74,13 +74,13 @@ Modus 提供一个本地工作台，让这些本机资产变得可见、可复�
 - OpenCode
 - Pi Agent
 - Qoder
-- Trae
-- Trae CN
-- Trae Solo
-- Trae Solo CN
+- Qoder CN
+- TRAE
+- TRAE CN
 - WorkBuddy
+- WorkBuddy AI
 
-Antigravity 可以编辑已有的 MCP 条目，DeepSeek Harness 的 MCP 条目仅供查看。1.0.11 暂停 Windsurf 的检测与管理，保留用户选择、文件、Skill 链接和备份。暂未接入 Devin Desktop。
+Antigravity 可以编辑已有的 MCP 条目，DeepSeek Harness 的桌面和用户配置中，可定位的已有静态 MCP 条目也可以编辑。1.0.11 暂停 Windsurf 的检测与管理，保留用户选择、文件、Skill 链接和备份。暂未接入 Devin Desktop。
 
 设置页也可以按本机路径登记自定义工具。自定义工具属于用户配置项，不等同于上面的内置支持清单。
 

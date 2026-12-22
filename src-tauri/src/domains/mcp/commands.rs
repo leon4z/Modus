@@ -54,5 +54,8 @@ pub fn save_mcp_server_config_fragment(
     expected_revision: Option<String>,
 ) -> Result<McpServerConfigSaveResult, String> {
     let registry = registry.lock().unwrap();
-    save_mcp_server_config_fragment_domain(&registry, tool_id, source_id, server_name, content, expected_revision)
+    save_mcp_server_config_fragment_domain(
+        &registry, tool_id, source_id, server_name, content, expected_revision,
+        &crate::platform::config::load_config(),
+    )
 }

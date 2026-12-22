@@ -37,7 +37,7 @@
     border: 1px solid var(--border-color);
     border-radius: 8px;
     padding: 8px;
-    font-family: monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.5;
     resize: vertical;
@@ -50,15 +50,15 @@
     margin-top: 6px;
   }
   .btn {
-    font-size: 10px;
+    font-size: 11px;
     padding: 4px 12px;
     border: none;
     border-radius: 4px;
     cursor: pointer;
   }
   .btn-primary {
-    background: var(--color-text-main);
-    color: var(--bg-card);
+    background: var(--accent);
+    color: var(--accent-contrast);
     border: none;
     font-weight: 600;
   }

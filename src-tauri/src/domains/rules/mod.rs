@@ -6,10 +6,15 @@ mod commands;
 mod defaults;
 mod diff;
 mod effective_targets;
+mod entry;
 mod files;
 mod injection;
 mod management;
+mod preview;
 mod types;
+
+#[cfg(test)]
+mod preview_tests;
 
 pub use commands::*;
 pub use types::*;

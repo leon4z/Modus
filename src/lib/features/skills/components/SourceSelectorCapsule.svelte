@@ -1,5 +1,6 @@
 <script>
   // Purpose: Select a concrete Skill content source with the shared capsule interaction.
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { onDestroy, onMount, tick } from "svelte";
   import { Blocks } from "lucide-svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
@@ -96,6 +97,7 @@
 
 <div
   bind:this={rootElement}
+  use:slidingPill
   class="source-selector-capsule {className}"
   data-mode={mode}
   role="group"
@@ -161,13 +163,13 @@
     min-height: var(--header-ghost-control-size, 32px);
     padding: 2px;
     color: var(--color-text-muted);
-    background: var(--bg-elevated-subtle);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
+    background: var(--toolbar-pill-bg);
+    border-radius: 999px;
     box-sizing: border-box;
     overflow: visible;
     flex: 0 0 auto;
     -webkit-app-region: no-drag;
+    box-shadow: var(--toolbar-pill-shadow);
   }
 
   .source-selector-capsule[data-mode="icon"] {
@@ -193,16 +195,16 @@
     min-width: 36px;
     height: 28px;
     padding: 0 10px;
-    color: var(--color-text-muted);
+    color: var(--color-text-main);
     background: transparent;
     border: 0;
-    border-radius: 9px;
+    border-radius: 999px;
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 400;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+    transition: background 0.15s ease;
     box-sizing: border-box;
     flex: 0 0 auto;
   }
@@ -218,7 +220,6 @@
   }
 
   .source-selector-capsule__segment:hover {
-    color: var(--color-text-main);
     background: var(--bg-hover);
   }
 
@@ -228,18 +229,15 @@
   }
 
   .source-selector-capsule__segment.is-active {
-    color: var(--color-text-main);
-    background: var(--bg-card);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-    font-weight: 600;
+    background: var(--toolbar-pill-selected);
   }
 
   .source-selector-capsule__segment.is-abnormal {
-    color: #b45309;
+    color: var(--color-warning);
   }
 
   .source-selector-capsule__segment.is-abnormal.is-active {
-    box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.34), 0 1px 2px rgba(0, 0, 0, 0.04);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 34%, transparent);
   }
 
   .source-selector-capsule__segment:disabled {
@@ -264,20 +262,12 @@
     padding: 0 3px;
     border-radius: 999px;
     border: 1px solid var(--bg-card);
-    background: #d97706;
-    color: #fff;
-    font-size: 9px;
-    font-weight: 700;
+    background: var(--color-warning);
+    color: var(--bg-card);
+    font-size: 10px;
+    font-weight: 600;
     line-height: 12px;
     box-sizing: border-box;
   }
 
-  :global([data-theme="dark"]) .source-selector-capsule__segment.is-active {
-    background: var(--bg-card);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-  }
-
-  :global([data-theme="dark"]) .source-selector-capsule__segment.is-abnormal.is-active {
-    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.42), 0 1px 2px rgba(0, 0, 0, 0.28);
-  }
 </style>

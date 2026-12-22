@@ -3,6 +3,7 @@
 use crate::platform::tool_catalog::availability::ProtectedSources;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -48,82 +49,68 @@ pub struct ConfigEntry {
     pub category: String,
 }
 
-/// Parse YAML frontmatter from SKILL.md content
-/// Expected format:
-/// ---
-/// name: skill-name
-/// description: what this skill does
-/// ---
+/// Read the display name and description from the YAML header of SKILL.md.
+/// Only top-level fields count. Nested fields can use the same names.
 pub fn parse_skill_frontmatter(content: &str) -> (String, String) {
-    let trimmed = content.trim();
-    if !trimmed.starts_with("---") {
+    read_skill_frontmatter(content.as_bytes())
+}
+
+/// Stops at the closing delimiter so that scans do not load the document body.
+fn read_skill_frontmatter(reader: impl BufRead) -> (String, String) {
+    let mut lines = reader
+        .lines()
+        .map_while(Result::ok)
+        .skip_while(|line| line.trim_start_matches('\u{feff}').trim().is_empty());
+    let opens = lines
+        .next()
+        .is_some_and(|line| line.trim_start_matches('\u{feff}').trim() == "---");
+    if !opens {
         return (String::new(), String::new());
     }
-
-    let after_first = &trimmed[3..];
-    if let Some(end_pos) = after_first.find("---") {
-        let yaml_block = &after_first[..end_pos];
-        let mut name = String::new();
-        let mut description = String::new();
-        let mut in_multiline_desc = false;
-
-        for line in yaml_block.lines() {
-            let trimmed_line = line.trim();
-
-            if in_multiline_desc {
-                if line.starts_with(' ') || line.starts_with('\t') {
-                    if !trimmed_line.is_empty() {
-                        if !description.is_empty() {
-                            description.push(' ');
-                        }
-                        description.push_str(trimmed_line);
-                    }
-                    continue;
-                } else {
-                    in_multiline_desc = false;
-                }
-            }
-
-            if let Some(val) = trimmed_line.strip_prefix("name:") {
-                name = val.trim().trim_matches('"').trim_matches('\'').to_string();
-            } else if let Some(val) = trimmed_line.strip_prefix("description:") {
-                let v = val.trim();
-                if v == ">" || v == ">-" || v == "|" || v == "|-" {
-                    in_multiline_desc = true;
-                    description = String::new();
-                } else {
-                    description = v.trim_matches('"').trim_matches('\'').to_string();
-                }
-            }
+    let mut header = String::new();
+    for line in lines {
+        if line.trim_end() == "---" {
+            let yaml = serde_yaml::from_str(&header).unwrap_or_default();
+            return (
+                frontmatter_text(&yaml, &header, "name"),
+                frontmatter_text(&yaml, &header, "description"),
+            );
         }
-        (name, description)
-    } else {
-        (String::new(), String::new())
+        header.push_str(&line);
+        header.push('\n');
+    }
+    (String::new(), String::new())
+}
+
+fn frontmatter_text(yaml: &serde_yaml::Value, header: &str, field: &str) -> String {
+    match yaml.get(field).and_then(|value| value.as_str()) {
+        Some(text) => join_lines(text.lines()),
+        None => unindented_field(header, field),
     }
 }
 
-pub fn parse_skill_frontmatter_field(content: &str, field: &str) -> String {
-    let trimmed = content.trim();
-    if !trimmed.starts_with("---") {
-        return String::new();
-    }
-    let after_first = &trimmed[3..];
-    let Some(end_pos) = after_first.find("---") else {
+/// Many skills have headers that are not valid YAML, such as an unquoted colon in the
+/// description. Read the field by line so that they keep their name and description.
+fn unindented_field(header: &str, field: &str) -> String {
+    let mut lines = header.lines();
+    let Some(value) = lines.find_map(|line| line.strip_prefix(field)?.strip_prefix(':')) else {
         return String::new();
     };
-    let yaml_block = &after_first[..end_pos];
-    let prefix = format!("{}:", field);
-    for line in yaml_block.lines() {
-        let trimmed_line = line.trim();
-        if let Some(value) = trimmed_line.strip_prefix(&prefix) {
-            return value
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_string();
-        }
+    let value = value.trim();
+    if value.starts_with(['>', '|']) {
+        return join_lines(
+            lines.take_while(|line| line.trim().is_empty() || line.starts_with([' ', '\t'])),
+        );
     }
-    String::new()
+    value.trim_matches('"').trim_matches('\'').to_string()
+}
+
+fn join_lines<'a>(lines: impl Iterator<Item = &'a str>) -> String {
+    lines
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn read_member_display_info(skill_md: &Path, fallback_name: &str) -> (String, String) {
@@ -325,7 +312,9 @@ fn collect_skill_infos(
         if skill_md.exists() {
             // Only directories with their own SKILL.md are skills. Once a skill
             // root is found, its nested directories stay inside that skill.
-            let (parsed_name, description) = read_frontmatter_fast(&skill_md);
+            let (parsed_name, description) = fs::File::open(&skill_md)
+                .map(|file| read_skill_frontmatter(BufReader::new(file)))
+                .unwrap_or_default();
             let display_name = if parsed_name.is_empty() {
                 skill_name.clone()
             } else {
@@ -372,70 +361,6 @@ pub fn scan_skills_dir(dir: &Path, tool_id: &str) -> Vec<SkillInfo> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     skills
-}
-
-/// Read only YAML frontmatter from SKILL.md without loading entire file
-fn read_frontmatter_fast(path: &Path) -> (String, String) {
-    use std::io::{BufRead, BufReader};
-    let file = match fs::File::open(path) {
-        Ok(f) => f,
-        Err(_) => return (String::new(), String::new()),
-    };
-    let reader = BufReader::new(file);
-    let mut in_frontmatter = false;
-    let mut in_multiline_desc = false;
-    let mut name = String::new();
-    let mut description = String::new();
-
-    for line in reader.lines().take(30) {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => break,
-        };
-        let trimmed = line.trim();
-        if trimmed == "---" {
-            if in_frontmatter {
-                break; // end of frontmatter
-            }
-            in_frontmatter = true;
-            continue;
-        }
-        if !in_frontmatter {
-            continue;
-        }
-
-        // If we're reading continuation lines of a multi-line description
-        if in_multiline_desc {
-            // Continuation lines must start with whitespace (indented)
-            if line.starts_with(' ') || line.starts_with('\t') {
-                if !trimmed.is_empty() {
-                    if !description.is_empty() {
-                        description.push(' ');
-                    }
-                    description.push_str(trimmed);
-                }
-                continue;
-            } else {
-                // Non-indented line means multi-line block ended
-                in_multiline_desc = false;
-                // Fall through to parse this line as a normal key
-            }
-        }
-
-        if let Some(val) = trimmed.strip_prefix("name:") {
-            name = val.trim().trim_matches('"').trim_matches('\'').to_string();
-        } else if let Some(val) = trimmed.strip_prefix("description:") {
-            let v = val.trim();
-            // Check for YAML block scalar indicators
-            if v == ">" || v == ">-" || v == "|" || v == "|-" {
-                in_multiline_desc = true;
-                description = String::new();
-            } else {
-                description = v.trim_matches('"').trim_matches('\'').to_string();
-            }
-        }
-    }
-    (name, description)
 }
 
 /// Load full skill details (content + file list) — called on demand
@@ -590,6 +515,71 @@ mod tests {
             parse_skill_frontmatter("---\ndescription: >\n  some text\nname: bar\n---");
         assert_eq!(name, "bar");
         assert_eq!(desc, "some text");
+    }
+
+    #[test]
+    fn nested_fields_do_not_replace_top_level_metadata() {
+        let nested = "metadata:\n  env:\n    - name: API_KEY\n      description: API key for higher rate limits.\n    -\n      name: OTHER\n      description: other\n";
+        // The second header is invalid YAML because of the unquoted colon.
+        for description in ["Search the web", "Use when: searching the web"] {
+            let header = format!("---\nname: search\ndescription: {description}\n{nested}---\n");
+            assert_eq!(
+                parse_skill_frontmatter(&header),
+                ("search".to_string(), description.to_string())
+            );
+        }
+        let header = format!("---\n{nested}---\n");
+        assert_eq!(
+            parse_skill_frontmatter(&header),
+            (String::new(), String::new())
+        );
+    }
+
+    #[test]
+    fn delimiter_must_be_a_whole_unindented_line() {
+        let (name, desc) = parse_skill_frontmatter(
+            "---\ndescription: >\n  before --- after\n  ---\n  end\nname: foo\n---\n# Body",
+        );
+        assert_eq!(name, "foo");
+        assert_eq!(desc, "before --- after --- end");
+    }
+
+    #[test]
+    fn plain_and_quoted_descriptions_may_span_lines() {
+        for header in [
+            "---\r\ndescription: line1\r\n  line2\r\n---\r\n",
+            "\u{feff}---\ndescription: \"line1\n  line2\"\n---\n",
+            "---\ndescription: |2-\n  line1\n  line2\n---\n",
+        ] {
+            assert_eq!(parse_skill_frontmatter(header).1, "line1 line2");
+        }
+    }
+
+    #[test]
+    fn invalid_yaml_still_shows_readable_top_level_fields() {
+        let (name, desc) = parse_skill_frontmatter(
+            "---\nname: foo\nhint: a: b\ndescription: >-\n  line1\n  line2\n---\n",
+        );
+        assert_eq!(name, "foo");
+        assert_eq!(desc, "line1 line2");
+        assert_eq!(parse_skill_frontmatter("---\nname: 123\n---\n").0, "123");
+    }
+
+    #[test]
+    fn scan_reads_fields_after_a_long_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = dir.path().join("long-header");
+        fs::create_dir(&skill).unwrap();
+        let tags = "  - tag\n".repeat(40);
+        fs::write(
+            skill.join("SKILL.md"),
+            format!("---\ntags:\n{tags}name: Long\ndescription: found\n---\n# Body"),
+        )
+        .unwrap();
+
+        let result = scan_skills_dir(dir.path(), "test");
+        assert_eq!(result[0].display_name, "Long");
+        assert_eq!(result[0].description, "found");
     }
 
     // === scan_skills_dir tests ===

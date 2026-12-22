@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const apiMocks = vi.hoisted(() => ({
   readSkillContent: vi.fn(),
   listSkillFiles: vi.fn(),
+  createSkillEntry: vi.fn(),
+  changeSkillEntry: vi.fn(),
+  revealSkill: vi.fn(),
   readSkillFile: vi.fn(),
   writeSkillFile: vi.fn(),
   translateMarkdown: vi.fn(),
@@ -24,8 +27,8 @@ const apiMocks = vi.hoisted(() => ({
   executeDeleteFromTool: vi.fn(),
   previewCleanupDuplicateSkillSources: vi.fn(),
   executeCleanupDuplicateSkillSources: vi.fn(),
-  previewDelete: vi.fn(),
-  executeDelete: vi.fn(),
+  changeSharedSource: vi.fn(),
+  diffSkillText: vi.fn(),
 }));
 
 const loggingApiMocks = vi.hoisted(() => ({
@@ -169,8 +172,6 @@ describe("SkillViewer local-source behavior", () => {
     apiMocks.executeDeleteFromTool.mockResolvedValue({});
     apiMocks.previewCleanupDuplicateSkillSources.mockResolvedValue({});
     apiMocks.executeCleanupDuplicateSkillSources.mockResolvedValue({});
-    apiMocks.previewDelete.mockResolvedValue({});
-    apiMocks.executeDelete.mockResolvedValue({});
     loggingApiMocks.writeSkillPerformanceLog.mockResolvedValue(undefined);
     loggingApiMocks.writeModulePerformanceLog.mockResolvedValue(undefined);
   });
@@ -222,7 +223,7 @@ describe("SkillViewer local-source behavior", () => {
     await waitFor(() => {
       expect(apiMocks.translateMarkdown).toHaveBeenCalledWith("# Demo", "zh-CN", "ai");
     });
-    expect((await screen.findAllByText("SKILL.md")).length).toBeGreaterThanOrEqual(2);
+    expect((await screen.findAllByText("SKILL.md")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("~/.codex/skills/demo-skill/SKILL.md")).toBeInTheDocument();
     expect(screen.queryByText("SKILL.zh-CN.translation.md")).not.toBeInTheDocument();
     expect(screen.queryByText("临时")).not.toBeInTheDocument();
@@ -319,7 +320,6 @@ describe("SkillViewer local-source behavior", () => {
     const { container } = render(SkillViewer, {
       skill: null,
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -336,7 +336,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: createSkill(),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -346,7 +345,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(source).toContain("width: min(1120px, calc(100vw - 96px));");
     expect(source).toContain("height: min(860px, calc(100vh - 72px));");
     expect(source).toContain("max-height: calc(100vh - 72px);");
-    expect(source).toContain("border-radius: 16px;");
+    expect(source).toContain("border-radius: var(--radius-window);");
     expect(source).toContain("height: 76px;");
     expect(source).not.toContain("height: 116px;");
     expect(source).not.toContain("height: 100vh;");
@@ -356,7 +355,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(sourceRead).toContain("padding: var(--segmented-track-padding);");
     expect(sourceRead).toContain("border: none;");
     expect(sourceRead).toContain("border-radius: var(--segmented-item-radius);");
-    expect(sourceRead).toContain("background: var(--bg-card);");
+    expect(sourceRead).toContain("background: var(--toolbar-pill-selected);");
     expect(sourceRead).not.toContain("$lib/shared/components/Tooltip.svelte");
     expect(sourceRead).not.toContain("<Tooltip");
     expect(sourceRead).not.toContain("border-color: var(--toolbar-control-border-active);");
@@ -370,7 +369,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -385,32 +383,127 @@ describe("SkillViewer local-source behavior", () => {
     expect(source).toContain("white-space: nowrap;");
   });
 
-  it("shows a one-item file navigation area for one-file Skills", async () => {
+  it("hides redundant file navigation for one-file Skills", async () => {
     render(SkillViewer, {
       skill: createSkill(),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
-    expect(await screen.findByRole("button", { name: "SKILL.md" })).toBeInTheDocument();
-    expect(document.querySelector(".file-workspace-nav")).not.toBeNull();
-    expect(screen.getByRole("separator", { name: "拖动调整文件树宽度" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "收起文件树" })).toBeInTheDocument();
-    expect(document.querySelector(".file-viewer-shell")).toHaveClass("variant-navigation-backed");
-    expect(document.querySelector(".file-viewer-shell")).toHaveClass("with-navigation");
+    expect(await screen.findByText("Demo")).toBeInTheDocument();
+    expect(document.querySelector(".file-workspace-nav")).toBeNull();
+    expect(document.querySelector(".file-viewer-shell")).toHaveClass("variant-single-file");
     expect(document.querySelector(".file-viewer-subtitle")?.textContent).toBe("~/.codex/skills/demo-skill/SKILL.md");
     expect(document.querySelector(".file-viewer-subtitle")).not.toHaveAttribute("title");
     expect(await screen.findByText("Demo")).toBeInTheDocument();
   });
 
+  it("creates a folder from a single-file skill and edits a file in that folder", async () => {
+    const user = userEvent.setup();
+    const skill = createSkill();
+    const files = [{relative_path: "SKILL.md", is_dir: false}];
+    apiMocks.listSkillFiles.mockImplementation(async () => [...files]);
+    apiMocks.createSkillEntry.mockImplementation(async (_, relative_path, is_dir) => {
+      files.push({relative_path, is_dir});
+    });
+    apiMocks.readSkillFile.mockResolvedValue("");
+    render(SkillViewer, {skill});
+    await user.click(await screen.findByRole("button", {name:"展开文件树"}));
+    const tree = within(document.querySelector(".file-workspace-nav"));
+    await user.click(tree.getByRole("button", {name:"新建文件夹"}));
+    expect(tree.getByPlaceholderText("请输入文件夹名")).toHaveFocus();
+    await user.keyboard("notes{Enter}");
+    await tree.findByRole("button", {name:"notes"});
+    expect(apiMocks.createSkillEntry).toHaveBeenCalledWith(skill.path, "notes", true);
+    await user.click(tree.getByRole("button", {name:"新建文件"}));
+    expect(tree.getByPlaceholderText("请输入文件名")).toHaveFocus();
+    await user.keyboard("idea.md{Enter}");
+    expect(await screen.findByText("编辑中")).toBeVisible();
+    expect(apiMocks.createSkillEntry).toHaveBeenCalledWith(skill.path, "notes/idea.md", false);
+    expect(tree.getByRole("button", {name:"idea.md"})).toHaveAttribute("aria-current", "page");
+  });
+
+  it("validates names in the tree and cancels without closing or writing", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    apiMocks.listSkillFiles.mockResolvedValue([{relative_path:"docs",is_dir:true},{relative_path:"docs/guide.md",is_dir:false}]);
+    render(SkillViewer, {skill:createSkill(), onClose});
+    await user.click(await screen.findByRole("button", {name:"docs"}));
+    const create = screen.getByRole("button", {name:"新建文件"});
+    await user.click(create);
+    await user.keyboard("guide.md{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("已有同名");
+    await user.clear(screen.getByPlaceholderText("请输入文件名"));
+    await user.keyboard("../bad{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("路径分隔符");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByPlaceholderText("请输入文件名")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(create);
+    await user.click(document.querySelector(".file-workspace-nav__list"));
+    expect(screen.queryByPlaceholderText("请输入文件名")).toBeNull();
+    expect(apiMocks.createSkillEntry).not.toHaveBeenCalled();
+  });
+
+  it("protects SKILL.md and confirms moving shared folders to Trash", async () => {
+    const user = userEvent.setup();
+    const skill = createSkill({path:"/Users/leon/.agents/skills/demo-skill"});
+    apiMocks.listSkillFiles.mockResolvedValue([{relative_path:"SKILL.md",is_dir:false},
+      {relative_path:"docs",is_dir:true},{relative_path:"docs/guide.md",is_dir:false}]);
+    apiMocks.revealSkill.mockResolvedValue(undefined);
+    render(SkillViewer, {skill});
+    const folder = await screen.findByRole("button", {name:"docs"});
+    const tree = within(document.querySelector(".file-workspace-nav"));
+    await fireEvent.contextMenu(tree.getByRole("button",{name:"SKILL.md"}));
+    expect(screen.queryByText("移到废纸篓")).toBeNull();
+    expect(screen.queryByText("重命名")).toBeNull();
+    await user.click(screen.getByText("在 Finder 中显示"));
+    expect(apiMocks.revealSkill).toHaveBeenCalledWith(skill.path + "/SKILL.md");
+    await fireEvent.contextMenu(folder);
+    await user.click(screen.getByText("移到废纸篓"));
+    expect(await screen.findByText(/文件夹及其全部内容/)).toHaveTextContent("共享来源");
+    await user.click(within(document.querySelector(".confirm-dialog")).getByText("取消"));
+    expect(apiMocks.changeSkillEntry).not.toHaveBeenCalled();
+    await fireEvent.contextMenu(folder);
+    await user.click(screen.getByText("移到废纸篓"));
+    await user.click(await screen.findByRole("button",{name:"移到废纸篓"}));
+    expect(apiMocks.changeSkillEntry).toHaveBeenCalledWith(skill.path,"docs",{trash:{folder:true}});
+  });
+
+  it("creates inside the right-clicked directory and tracks a renamed file", async () => {
+    const user = userEvent.setup();
+    const skill = createSkill();
+    const file = {relative_path:"docs/guide.md",is_dir:false};
+    apiMocks.listSkillFiles.mockImplementation(async () => [{relative_path:"docs",is_dir:true},{...file}]);
+    apiMocks.changeSkillEntry.mockImplementation(async () => { file.relative_path = "docs/readme.md"; });
+    apiMocks.readSkillFile.mockResolvedValue("guide");
+    render(SkillViewer, {skill});
+    await fireEvent.contextMenu(await screen.findByRole("button",{name:"docs"}));
+    await user.click(within(document.querySelector(".tree-menu")).getByText("新建文件"));
+    await user.keyboard("guide.md{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("已有同名");
+    await user.keyboard("{Escape}");
+    const guide = screen.getByRole("button",{name:"guide.md"});
+    await user.click(guide);
+    await fireEvent.contextMenu(guide);
+    await user.click(screen.getByText("重命名"));
+    await user.keyboard("{Escape}");
+    const current = screen.getByRole("button",{name:"guide.md"});
+    expect(current).toHaveAttribute("aria-current","page");
+    await fireEvent.contextMenu(current);
+    await user.click(screen.getByText("重命名"));
+    await user.keyboard("readme.md{Enter}");
+    expect(apiMocks.changeSkillEntry).toHaveBeenCalledWith(skill.path,"docs/guide.md",{rename:"readme.md"});
+    expect(await screen.findByRole("button",{name:"readme.md"})).toHaveAttribute("aria-current","page");
+  });
+
   it("resizes the Skill file tree without leaving the file workspace", async () => {
+    apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "guide.md", is_dir: false }]);
     render(SkillViewer, {
       skill: createSkill(),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -432,11 +525,11 @@ describe("SkillViewer local-source behavior", () => {
 
   it("collapses and restores the Skill file tree from the file boundary", async () => {
     const user = userEvent.setup();
+    apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "guide.md", is_dir: false }]);
     render(SkillViewer, {
       skill: createSkill(),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -463,7 +556,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: createSkill(),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -513,7 +605,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: sourceSkill,
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -524,7 +615,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: detachedSkill,
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -577,7 +667,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: sourceSkill,
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -586,7 +675,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: detachedSkill,
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -625,7 +713,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -633,7 +720,9 @@ describe("SkillViewer local-source behavior", () => {
     expect(screen.queryByText("本地来源")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "管理" }));
 
-    expect(screen.getByText("/tmp/codex-skills/demo-skill")).toBeInTheDocument();
+    const localPath = "/tmp/codex-skills/demo-skill";
+    expect(screen.getAllByText(localPath)).toHaveLength(2);
+    expect(document.querySelector(".tool-status-path")).toHaveTextContent(localPath);
     expect(screen.queryByText("工具目录来源")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /切换为|解除/ })).not.toBeInTheDocument();
@@ -714,7 +803,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: initialSkill,
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -730,7 +818,8 @@ describe("SkillViewer local-source behavior", () => {
     await waitFor(() => {
       expect(apiMocks.previewDeleteFromTool).toHaveBeenCalledWith("github-auth", "codex", codexPath);
     });
-    await user.click(screen.getByRole("button", { name: "确认执行" }));
+    expect(screen.getByText(/清空废纸篓前，可以在那里恢复/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "移到废纸篓" }));
     await waitFor(() => {
       expect(apiMocks.executeDeleteFromTool).toHaveBeenCalledWith("github-auth", "codex", codexPath);
     });
@@ -749,7 +838,7 @@ describe("SkillViewer local-source behavior", () => {
     const codexRowAfterDelete = rowsAfterDelete.find((row) => row.textContent?.includes("Codex"));
     expect(codexRowAfterDelete).toBeTruthy();
     expect(within(codexRowAfterDelete).queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
-    expect(within(codexRowAfterDelete).getByRole("button", { name: "从其他工具复制" })).toBeInTheDocument();
+    expect(within(codexRowAfterDelete).getByRole("button", { name: "添加" })).toBeInTheDocument();
     await waitFor(() => {
       expect(loggingApiMocks.writeModulePerformanceLog).toHaveBeenCalledWith(expect.objectContaining({
         module: "skills",
@@ -806,7 +895,6 @@ describe("SkillViewer local-source behavior", () => {
       skill: initialSkill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged,
     });
 
@@ -815,7 +903,7 @@ describe("SkillViewer local-source behavior", () => {
     const codexRowBeforeDelete = rowsBeforeDelete.find((row) => row.textContent?.includes("Codex"));
     expect(codexRowBeforeDelete).toBeTruthy();
     await user.click(within(codexRowBeforeDelete).getByRole("button", { name: "删除" }));
-    await user.click(screen.getByRole("button", { name: "确认执行" }));
+    await user.click(screen.getByRole("button", { name: "移到废纸篓" }));
 
     await waitFor(() => {
       expect(apiMocks.executeDeleteFromTool).toHaveBeenCalledWith("github-auth", "codex", codexPath);
@@ -876,7 +964,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -940,7 +1027,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -997,23 +1083,14 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(await screen.findByRole("button", { name: "处理异常" }));
-
-    const modal = document.querySelector(".abnormal-modal");
-    expect(modal).toBeTruthy();
-    const rows = Array.from(modal.querySelectorAll(".abnormal-source-item"));
-    const toolRow = rows.find((row) => row.textContent?.includes(toolPath));
-    const sharedRow = rows.find((row) => row.textContent?.includes(sharedPath) && !row.textContent?.includes(toolPath));
-
-    expect(toolRow).toHaveTextContent("Claude Code");
-    expect(toolRow).not.toHaveTextContent("共享目录");
-    expect(sharedRow).toHaveTextContent("共享目录");
-    expect(sharedRow).toHaveTextContent(sharedPath);
+    expect(screen.queryByRole("button", { name: "处理异常" })).toBeNull();
+    expect(screen.getByRole("button", {name:"卸载"})).toBeEnabled();
+    expect(screen.getByText(toolPath)).toBeVisible();
+    expect(screen.getAllByText(sharedPath).length).toBeGreaterThan(0);
   });
 
   it("shows metadata drift as diagnostic-only without delete action", async () => {
@@ -1032,7 +1109,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1083,14 +1159,14 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
 
-    expect(await screen.findByText(topPath)).toBeInTheDocument();
-    expect(screen.getByText(nestedPath)).toBeInTheDocument();
+    const paths = within(document.querySelector(".tool-status-path-list"));
+    expect(paths.getByText(topPath)).toBeInTheDocument();
+    expect(paths.getByText(nestedPath)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "处理异常" }));
@@ -1111,7 +1187,8 @@ describe("SkillViewer local-source behavior", () => {
         [nestedPath]
       );
     });
-    await user.click(screen.getByRole("button", { name: "执行" }));
+    expect(screen.getByText(/清空废纸篓前，可以在那里恢复/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "移到废纸篓" }));
     await waitFor(() => {
       expect(apiMocks.executeCleanupDuplicateSkillSources).toHaveBeenCalledWith(
         "executing-plans",
@@ -1119,6 +1196,109 @@ describe("SkillViewer local-source behavior", () => {
         [nestedPath]
       );
     });
+  });
+
+  it("refreshes sources when duplicate cleanup stops partway", async () => {
+    const user = userEvent.setup();
+    const topPath = "/tmp/codex-skills/executing-plans";
+    const nestedPath = "/tmp/codex-skills/superpowers/skills/executing-plans";
+    apiMocks.previewCleanupDuplicateSkillSources.mockResolvedValue({ deletes: [nestedPath] });
+    apiMocks.executeCleanupDuplicateSkillSources.mockRejectedValue("trash failed");
+
+    render(SkillViewer, {
+      skill: createSkill({
+        name: "executing-plans",
+        display_name: "executing-plans",
+        path: topPath,
+        tool_statuses: [
+          {
+            tool_id: "codex",
+            tool_name: "Codex",
+            status: "installed",
+            path: topPath,
+            path_origin: "tool",
+            abnormal_state: "duplicate_sources",
+            sources: [
+              {
+                tool_id: "codex",
+                tool_name: "Codex",
+                status: "installed",
+                path: topPath,
+                path_origin: "tool",
+              },
+              {
+                tool_id: "codex",
+                tool_name: "Codex",
+                status: "installed",
+                path: nestedPath,
+                path_origin: "tool",
+              },
+            ],
+          },
+        ],
+      }),
+      initialTab: "install",
+      onClose: vi.fn(),
+      onChanged: vi.fn(),
+    });
+
+    await user.click(screen.getByRole("button", { name: "管理" }));
+
+    const paths = within(document.querySelector(".tool-status-path-list"));
+    expect(paths.getByText(topPath)).toBeInTheDocument();
+    expect(paths.getByText(nestedPath)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "处理异常" }));
+
+    await screen.findByText("选择一个来源保留，应用会通过确认流程删除其他同名来源；也可以把选中的来源重命名为新 Skill。");
+    expect(screen.queryByText("内容一致")).not.toBeInTheDocument();
+    expect(screen.queryByText("内容不同")).not.toBeInTheDocument();
+    expect(apiMocks.readSkillFile).not.toHaveBeenCalledWith(topPath, "SKILL.md");
+    expect(apiMocks.readSkillFile).not.toHaveBeenCalledWith(nestedPath, "SKILL.md");
+
+    const keepButton = screen.getByRole("button", { name: "保留此来源" });
+    expect(keepButton).not.toHaveClass("primary-pill-btn--danger");
+    await user.click(keepButton);
+    await waitFor(() => {
+      expect(apiMocks.previewCleanupDuplicateSkillSources).toHaveBeenCalledWith(
+        "executing-plans",
+        topPath,
+        [nestedPath]
+      );
+    });
+    expect(screen.getByText(/清空废纸篓前，可以在那里恢复/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "移到废纸篓" }));
+    await waitFor(() => {
+      expect(apiMocks.executeCleanupDuplicateSkillSources).toHaveBeenCalledWith(
+        "executing-plans",
+        topPath,
+        [nestedPath]
+      );
+    });
+    expect(await screen.findByText("处理失败：trash failed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保留此来源" })).not.toBeInTheDocument();
+    expect(apiMocks.scanSkillInventoryEntry).toHaveBeenCalledWith("executing-plans");
+  });
+
+  it("keeps distinct client sources selectable and labels the active file", async () => {
+    const id = "cursor";
+    const name = "Grok Build";
+    setToolsForTest([{ id, name, detected: true }]);
+    const first = "/test/.cursor/skills/demo";
+    const second = "/test/.grok/skills/demo";
+    const status = { tool_id: id, tool_name: name, status: "installed", path_origin: "tool", path: first };
+    render(SkillViewer, {
+      skill: createSkill({ path: first, tool_statuses: [
+        { ...status, sources: [status, { ...status, path: second }] },
+      ] }),
+      skillClientLabels: new Map([[id, new Map([[first, "APP / CLI"], [second, "CLI"]])]]),
+      initialTab: "content", onClose: vi.fn(), onDelete: vi.fn(), onChanged: vi.fn(),
+    });
+    const group = await screen.findByRole("group", { name: "来源" });
+    expect(within(group).getByRole("button", { name: /Grok Build · APP \/ CLI/ })).toBeVisible();
+    await fireEvent.click(within(group).getByRole("button", { name: /Grok Build · CLI/ }));
+    expect(await screen.findByText("CLI")).toBeVisible();
   });
 
   it("distinguishes duplicate content sources with source capsule badges", async () => {
@@ -1147,7 +1327,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1173,7 +1352,10 @@ describe("SkillViewer local-source behavior", () => {
         name: "Codex",
         detected: true,
         skills_dir: "/tmp/codex-skills",
-        capabilities: [skillCapability({ id: "codex", name: "Codex", skills_dir: "/tmp/codex-skills" }, "read_only")],
+        capabilities: [
+          skillCapability({ id: "codex", name: "Codex", skills_dir: "/tmp/codex-skills" }, "read_only"),
+          skillCapability({ id: "codex", name: "Codex", skills_dir: "/tmp/other-writable-root" }),
+        ],
       },
     ]);
 
@@ -1199,7 +1381,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1238,7 +1419,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1268,7 +1448,7 @@ describe("SkillViewer local-source behavior", () => {
     promptSpy.mockRestore();
   });
 
-  it("shows shared-directory impact only in the final duplicate cleanup confirmation", async () => {
+  it("keeps direct access out of duplicate cleanup", async () => {
     const user = userEvent.setup();
     const toolPath = "/tmp/codex-skills/demo-skill";
     const sharedPath = "/shared/demo-skill";
@@ -1298,18 +1478,16 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     expect(screen.queryByText("删除共享目录来源可能影响其他使用共享目录的工具。")).not.toBeInTheDocument();
 
-    await user.click(await screen.findByRole("button", { name: "处理异常" }));
-    expect(screen.queryByText("删除共享目录来源可能影响其他使用共享目录的工具。")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "保留此来源" }));
-    expect(await screen.findByText("删除共享目录来源可能影响其他使用共享目录的工具。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "处理异常" })).toBeNull();
+    expect(apiMocks.previewCleanupDuplicateSkillSources).not.toHaveBeenCalled();
+    const copy = screen.getByRole("img", {name:/^独立副本/});
+    expect(within(copy.closest(".tool-status-item")).getByRole("img", {name:/^共享直读/})).toBeVisible();
   });
 
   it("installs shared-directory sources by symlink", async () => {
@@ -1340,12 +1518,12 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
 
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     let installButton;
     await waitFor(() => {
       installButton = screen.getByRole("button", { name: "安装" });
@@ -1388,7 +1566,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1435,7 +1612,6 @@ describe("SkillViewer local-source behavior", () => {
       }),
       initialTab: "content",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1529,20 +1705,19 @@ describe("SkillViewer local-source behavior", () => {
         skill: currentSkill,
         initialTab: "install",
         onClose: vi.fn(),
-        onDelete: vi.fn(),
-        onChanged,
+          onChanged,
       });
     });
     const rendered = render(SkillViewer, {
       skill: currentSkill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged,
     });
     rerenderViewer = rendered.rerender;
 
     await user.click(screen.getByRole("button", { name: "管理" }));
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     const copyButton = await screen.findByRole("button", { name: "从其他工具复制" });
     expect(screen.queryByLabelText(noSharedInstallWarning)).not.toBeInTheDocument();
     await user.click(copyButton);
@@ -1619,7 +1794,6 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1627,8 +1801,9 @@ describe("SkillViewer local-source behavior", () => {
     const rows = Array.from(document.querySelectorAll(".tool-status-item"));
     const workbuddyRow = rows.find((row) => row.textContent?.includes("WorkBuddy"));
     expect(workbuddyRow).toBeTruthy();
-    expect(within(workbuddyRow).getByRole("button", { name: "安装" })).toBeInTheDocument();
-    expect(within(workbuddyRow).queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
+    await user.click(await within(workbuddyRow).findByRole("button", { name: "添加" }));
+    expect(screen.getByRole("button", { name: "安装" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
   });
 
   it("formats copy source timestamps as local date time", async () => {
@@ -1674,11 +1849,11 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     await user.click(await screen.findByRole("button", { name: "从其他工具复制" }));
 
     await screen.findByText("选择来源");
@@ -1722,11 +1897,11 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     await user.click(await screen.findByRole("button", { name: "从其他工具复制" }));
 
     await waitFor(() => {
@@ -1774,11 +1949,11 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     expect(await screen.findByRole("button", { name: "从其他工具复制" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "安装" })).toBeInTheDocument();
 
@@ -1818,7 +1993,6 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1864,7 +2038,6 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1911,7 +2084,6 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -1958,11 +2130,11 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "安装" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "从其他工具复制" })).toBeInTheDocument();
@@ -1980,7 +2152,7 @@ describe("SkillViewer local-source behavior", () => {
           tool_name: "Codex",
           status: "variantInstalledSymlink",
           path: "/tmp/codex-skills/demo-skill",
-          path_origin: "generic",
+          path_origin: "tool",
           target_path: "/shared/demo-skill",
         },
       ],
@@ -1992,7 +2164,6 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
@@ -2002,17 +2173,66 @@ describe("SkillViewer local-source behavior", () => {
     });
     expect(screen.getByRole("button", { name: "卸载" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "转为文件" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "更多操作" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "更多操作" })).toHaveAttribute("aria-expanded", "false");
 
     await user.click(screen.getByRole("button", { name: "卸载" }));
     await waitFor(() => {
-      expect(apiMocks.previewUninstall).toHaveBeenCalledWith("demo-skill", "codex");
+      expect(apiMocks.previewUninstall).toHaveBeenCalledWith("demo-skill", "codex", "/tmp/codex-skills/demo-skill");
     });
     await user.click(screen.getByRole("button", { name: "确认执行" }));
     await waitFor(() => {
-      expect(apiMocks.executeUninstall).toHaveBeenCalledWith("demo-skill", "codex");
+      expect(apiMocks.executeUninstall).toHaveBeenCalledWith("demo-skill", "codex", "/tmp/codex-skills/demo-skill");
     });
     expect(apiMocks.previewCopySkillToTool).not.toHaveBeenCalled();
+  });
+
+  it("keeps multiple client links and direct readers distinct from local copies", async () => {
+    setToolsForTest([
+      { id: "codex", name: "Codex", detected: true, skills_dir: "/tmp/codex-skills/" },
+      { id: "cursor", name: "Cursor", detected: true, skills_dir: "/tmp/cursor-skills" },
+    ]);
+    const direct = {path:"/shared/demo-skill",pathOrigin:"generic",status:"direct_read",symlinkTarget:"/external/demo"};
+    const link = {pathOrigin:"tool",status:"variant_installed_symlink",symlinkTarget:direct.path};
+    const sources = [{...link,path:"/tmp/codex-skills/demo-skill",rawLinkTarget:"/external/demo"},{...link,path:"/tmp/codex-skills/cli/demo-skill"},direct];
+    const skill = createSkill({path:direct.path,sharedSources:[direct],tool_statuses:[
+      {...sources[0],toolId:"codex",sources,abnormalState:"duplicate_sources"},
+      {...direct,toolId:"cursor",sources:[direct]},
+    ]});
+    const skillClientLabels = new Map([["codex", new Map([[sources[0].path, "APP / IDE / CLI"], [sources[1].path, "CLI"]])]]);
+    render(SkillViewer,{skill,skillClientLabels,initialTab:"install",onClose:vi.fn()});
+    const linked = await screen.findByRole("img", {name:/^链接安装/});
+    expect(within(linked.closest(".tool-status-item")).getByRole("img", {name:/^共享直读/})).toBeVisible();
+    expect(screen.getByRole("button", { name: "查看" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "在 Finder 中显示" })).toBeVisible();
+    expect(screen.queryByRole("button",{name:"处理异常"})).toBeNull();
+    expect(screen.queryByLabelText("存在多个同名来源")).toBeNull();
+    expect(screen.getAllByRole("button",{name:"卸载"})).toHaveLength(2);
+    const reader = screen.getByText("Cursor").closest(".tool-status-item");
+    expect(within(reader).queryByRole("button",{name:"卸载"})).toBeNull();
+    expect(reader.querySelector(".tool-status-path-list")).toBeNull();
+    const rows = document.querySelectorAll(".source-management");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("/shared/demo-skill → /external/demo");
+    expect(Array.from(document.querySelectorAll(".symlink-target-path"), node => node.textContent))
+      .toEqual(["/external/demo", "/shared/demo-skill"]);
+    for (const [index, label] of ["APP / IDE / CLI", "CLI"].entries()) {
+      const row = screen.getByText(label).closest(".tool-status-path-container");
+      expect(row).toHaveTextContent(sources[index].path);
+      expect(within(row).getByRole("button", {name:"卸载"})).toBeVisible();
+    }
+    await userEvent.click(screen.getByText("CLI").closest(".tool-status-path-container").querySelector("button"));
+    expect(apiMocks.previewUninstall).toHaveBeenCalledWith("demo-skill", "codex", sources[1].path);
+  });
+
+  it("targets only the broken entry even if the primary client link is healthy", async () => {
+    const user = userEvent.setup();
+    const first = {path:"/tmp/codex-skills/demo-skill",pathOrigin:"tool",status:"variant_installed_symlink",symlinkTarget:"/shared/demo-skill"};
+    const broken = {...first,path:"/tmp/codex-skills/cli/demo-skill",status:"broken_symlink",symlinkTarget:"/missing"};
+    const skill = createSkill({tool_statuses:[{...first,toolId:"codex",sources:[first,broken]}]});
+    render(SkillViewer,{skill,initialTab:"install",onClose:vi.fn()});
+    await user.click(await screen.findByRole("button",{name:"清理失效链接"}));
+    expect(apiMocks.previewUninstall).toHaveBeenCalledWith("demo-skill","codex",broken.path);
+    expect(apiMocks.executeUninstall).not.toHaveBeenCalled();
   });
 
   it("presents a broken tool link as unavailable cleanup state", async () => {
@@ -2046,15 +2266,14 @@ describe("SkillViewer local-source behavior", () => {
       skill,
       initialTab: "install",
       onClose: vi.fn(),
-      onDelete: vi.fn(),
       onChanged: vi.fn(),
     });
 
     await user.click(screen.getByRole("button", { name: "管理" }));
 
     expect(await screen.findByText("可用 0/1")).toBeInTheDocument();
-    expect(screen.getAllByText("工具目录链接已失效，此 Skill 当前不可用；可卸载该断链完成清理。").length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "卸载" })).toBeInTheDocument();
+    expect(screen.getAllByText("存在失效链接，其他有效入口仍可使用。").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "清理失效链接" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
     expect(apiMocks.listSkillFiles).not.toHaveBeenCalledWith("/tmp/codebuddy-skills/demo-skill");
     expect(apiMocks.readSkillContent).not.toHaveBeenCalledWith("/tmp/codebuddy-skills/demo-skill");
@@ -2113,7 +2332,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(apiMocks.listSkillFiles).not.toHaveBeenCalledWith("/tmp/codebuddy-skills/demo-skill");
 
     await user.click(screen.getByRole("button", { name: "管理" }));
-    expect(await screen.findByRole("button", { name: "卸载" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "清理失效链接" })).toBeInTheDocument();
   });
 
   it("stops install execution when preview fails", async () => {
@@ -2141,6 +2360,7 @@ describe("SkillViewer local-source behavior", () => {
 
     render(SkillViewer, { skill, initialTab: "install", onChanged: vi.fn() });
     await user.click(screen.getByRole("button", { name: "管理" }));
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     await user.click(await screen.findByRole("button", { name: "安装" }));
 
     expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
@@ -2173,6 +2393,7 @@ describe("SkillViewer local-source behavior", () => {
 
     render(SkillViewer, { skill, initialTab: "install", onChanged: vi.fn() });
     await user.click(screen.getByRole("button", { name: "管理" }));
+    await user.click(await screen.findByRole("button", { name: "添加" }));
     await user.click(await screen.findByRole("button", { name: "安装" }));
 
     expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
@@ -2284,104 +2505,162 @@ describe("SkillViewer local-source behavior", () => {
     await user.click(await screen.findByRole("button", { name: "删除" }));
 
     expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "确认执行" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "移到废纸篓" })).not.toBeInTheDocument();
     expect(apiMocks.executeDeleteFromTool).not.toHaveBeenCalled();
   });
 
-  it("stops Skill-level delete execution when preview fails", async () => {
+  it.each([{deletes:[""]}, {deletes:["/shared/demo-skill"], blockers:["policy"]}, null])("does not execute an invalid shared deletion preview %j", async preview => {
     const user = userEvent.setup();
-    apiMocks.previewDelete.mockRejectedValue(new Error("internal Skill delete policy"));
-
-    render(SkillViewer, {
-      skill: createSkill({ path: "/shared/demo-skill" }),
-      initialTab: "install",
-      onClose: vi.fn(),
-      onDelete: vi.fn(),
-      onChanged: vi.fn(),
-    });
-
-    await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(screen.getByRole("button", { name: "删除 Skill" }));
-
-    expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
-    expect(apiMocks.executeDelete).not.toHaveBeenCalled();
-    expect(screen.queryByText("internal Skill delete policy")).not.toBeInTheDocument();
+    apiMocks.changeSharedSource.mockResolvedValue([preview,"rev"]);
+    render(SkillViewer, {skill:createSkill({path:"/shared/demo-skill"}), initialTab:"install", onClose:vi.fn()});
+    await user.click(await screen.findByLabelText("更多操作"));
+    await user.click(screen.getByRole("button", { name:"删除此来源" }));
+    expect(apiMocks.changeSharedSource).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button",{name:"移到废纸篓"})).toBeNull();
   });
 
-  it("stops Skill-level delete before confirmation when preview paths are empty", async () => {
+  it("deletes only the selected shared source after preview and confirmation", async () => {
     const user = userEvent.setup();
-    apiMocks.previewDelete.mockResolvedValue({ deletes: [""] });
-
-    render(SkillViewer, {
-      skill: createSkill({ path: "/shared/demo-skill" }),
-      initialTab: "install",
-      onClose: vi.fn(),
-      onDelete: vi.fn(),
-      onChanged: vi.fn(),
-    });
-
-    await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(screen.getByRole("button", { name: "删除 Skill" }));
-
-    expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "确认执行" })).not.toBeInTheDocument();
-    expect(apiMocks.executeDelete).not.toHaveBeenCalled();
-  });
-
-  it("stops Skill-level delete when preview contains paths and policy blockers", async () => {
-    const user = userEvent.setup();
-    apiMocks.previewDelete.mockResolvedValue({
-      deletes: ["/shared/demo-skill"],
-      blocked: [{
-        action: "delete_skill",
-        skillName: "demo-skill",
-        subject: "codex",
-        reason: { code: "policy_mismatch", message: "blocked" },
-      }],
-    });
-
-    render(SkillViewer, {
-      skill: createSkill({ path: "/shared/demo-skill" }),
-      initialTab: "install",
-      onClose: vi.fn(),
-      onDelete: vi.fn(),
-      onChanged: vi.fn(),
-    });
-
-    await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(screen.getByRole("button", { name: "删除 Skill" }));
-
-    expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "确认执行" })).not.toBeInTheDocument();
-    expect(apiMocks.executeDelete).not.toHaveBeenCalled();
-  });
-
-  it("keeps Skill-level delete behind preview confirmation", async () => {
-    const user = userEvent.setup();
-    const onDelete = vi.fn();
     const onClose = vi.fn();
-    apiMocks.previewDelete.mockResolvedValue({ deletes: ["/shared/demo-skill"] });
-    apiMocks.executeDelete.mockResolvedValue({ deletes: ["/shared/demo-skill"] });
-
-    render(SkillViewer, {
-      skill: createSkill({ path: "/shared/demo-skill" }),
-      initialTab: "install",
-      onClose,
-      onDelete,
-      onChanged: vi.fn(),
-    });
-
-    await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(screen.getByRole("button", { name: "删除 Skill" }));
-
-    await waitFor(() => {
-      expect(apiMocks.previewDelete).toHaveBeenCalledWith("demo-skill", true);
-    });
-    await user.click(screen.getByRole("button", { name: "确认执行" }));
-    await waitFor(() => {
-      expect(apiMocks.executeDelete).toHaveBeenCalledWith("demo-skill", true);
-    });
-    expect(onDelete).toHaveBeenCalledWith("demo-skill", ["/shared/demo-skill"]);
+    const path = "/shared/demo-skill";
+    apiMocks.changeSharedSource.mockResolvedValue([{ deletes:[path] },"rev"]);
+    render(SkillViewer, {skill:createSkill({path,sharedSources:[{path,pathOrigin:"generic",status:"direct_read"}]}), initialTab:"install", onClose});
+    expect(screen.queryByRole("button",{name:"删除 Skill"})).toBeNull();
+    await user.click(await screen.findByLabelText("更多操作"));
+    await user.click(screen.getByRole("button", { name:"删除此来源" }));
+    expect(document.querySelector(".source-menu")).toBeNull();
+    expect(apiMocks.changeSharedSource).toHaveBeenCalledWith("demo-skill", path, true);
+    await user.click(await screen.findByRole("button", { name:"移到废纸篓" }));
+    expect(apiMocks.changeSharedSource).toHaveBeenLastCalledWith("demo-skill", path, true, "rev");
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps a new error for its full time after an earlier operation", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const path = "/shared/demo-skill";
+      const execute = (reason) => apiMocks.changeSharedSource
+        .mockResolvedValueOnce([{ deletes:[path] },"rev"])
+        .mockRejectedValueOnce("trash_failed: " + reason);
+      const remove = async () => {
+        await user.click(await screen.findByLabelText("更多操作"));
+        await user.click(screen.getByRole("button", { name:"删除此来源" }));
+        await user.click(await screen.findByRole("button", { name:"移到废纸篓" }));
+      };
+      render(SkillViewer, {skill:createSkill({path,sharedSources:[{path,pathOrigin:"generic",status:"direct_read"}]}), initialTab:"install", onClose:vi.fn()});
+      execute("first");
+      await remove();
+      expect(await screen.findByText("无法移到废纸篓，文件仍在原处。请检查文件夹权限后重试。系统提示：first")).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(6000);
+      execute("second");
+      await remove();
+      await screen.findByText(/系统提示：second/);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(screen.getByText(/系统提示：second/)).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(screen.queryByText(/系统提示：second/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([["symlink", undefined, false], ["file", "/elsewhere/demo-skill", true]])("describes shared removal from the fresh %s preview", async (entryKind, targetPath, trash) => {
+    const user = userEvent.setup();
+    const path = "/shared/demo-skill";
+    const change = { changeKind:"delete", action:"delete_skill", skillName:"demo-skill", subject:"shared", path, entryKind };
+    apiMocks.changeSharedSource.mockResolvedValue([{ deletes:[path], changes:[change] },"rev"]);
+    render(SkillViewer, {skill:createSkill({path,sharedSources:[{path,targetPath,pathOrigin:"generic",status:"direct_read"}]}), initialTab:"install", onClose:vi.fn()});
+    await user.click(await screen.findByLabelText("更多操作"));
+    await user.click(screen.getByRole("button", { name:targetPath ? "仅移除共享链接" : "删除此来源" }));
+    expect(await screen.findByRole("button", { name:trash ? "移到废纸篓" : "确认执行" })).toBeInTheDocument();
+    expect(Boolean(screen.queryByText(/清空废纸篓前，可以在那里恢复/))).toBe(trash);
+  });
+
+  it("keeps only one source menu open and dismisses it before the viewer", async () => {
+    const codex = { id: "codex", name: "Codex", detected: true, skills_dir: "/tmp/codex-skills" };
+    setToolsForTest([{ ...codex, capabilities: [skillCapabilityWithActions(codex, ["view", "read", "save", "delete"])] }]);
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const shared = {path:"/shared/demo-skill",pathOrigin:"generic",status:"direct_read"};
+    const local = {toolId:"codex",path:"/tmp/codex-skills/demo-skill",pathOrigin:"tool",status:"variant_installed_copy"};
+    render(SkillViewer, {skill:createSkill({path:shared.path,sharedSources:[shared],tool_statuses:[local]}),initialTab:"install",onClose});
+    const [first, second] = await screen.findAllByRole("button", {name:"更多操作"});
+    const tab = first.closest(".install-tab");
+    const menu = () => tab.querySelector(".source-menu");
+    await user.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
+    await user.click(second);
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "true");
+    expect(tab.querySelectorAll(".source-menu")).toHaveLength(1);
+    await user.click(second);
+    expect(menu()).toBeNull();
+    await user.click(first);
+    await user.click(tab);
+    expect(menu()).toBeNull();
+    await user.click(second);
+    await fireEvent.scroll(tab);
+    expect(menu()).toBeNull();
+    tab.getBoundingClientRect = () => ({top: 0, bottom: 400, height: 400});
+    first.parentElement.getBoundingClientRect = () => ({top: 360, bottom: 399});
+    await user.click(first);
+    expect(menu()).toHaveClass("opens-up");
+    expect(within(menu()).getByRole("button", {name:"删除此来源"})).toHaveClass("danger");
+    await user.keyboard("{Escape}");
+    expect(menu()).toBeNull();
+    expect(first).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the draft after a save conflict and reloads the file on cancel", async () => {
+    const user = userEvent.setup();
+    apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "SKILL.md", is_dir: false }]);
+    apiMocks.readSkillContent.mockResolvedValue({ skill_md_content: "# Opened" });
+    apiMocks.writeSkillFile.mockRejectedValueOnce("configuration_changed").mockRejectedValueOnce("disk full");
+    render(SkillViewer, { props: { skill: createSkill(), initialTab: "content" } });
+
+    for (const message of [/文件已被其他程序修改或移除/, /保存失败：disk full/]) {
+      await user.click(await screen.findByRole("button", { name: "编辑" }));
+      const editor = /** @type {HTMLElement} */ (document.querySelector(".cm-content"));
+      await user.click(editor);
+      await user.keyboard("draft ");
+      await user.click(screen.getByRole("button", { name: "保存" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(document.querySelector(".cm-content")).toHaveTextContent("draft");
+      apiMocks.readSkillContent.mockResolvedValue({ skill_md_content: "# External" });
+      await user.click(screen.getByRole("button", { name: "取消" }));
+      await user.click(await screen.findByRole("button", { name: "放弃" }));
+      expect(await screen.findByRole("heading", { name: "External" })).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+    expect(apiMocks.writeSkillFile.mock.calls.map(call => call[3])).toEqual(["# Opened", "# External"]);
+  });
+
+  it("compares two independent sources without writing either", async () => {
+    const user = userEvent.setup();
+    const shared = {path:"/shared/demo-skill",pathOrigin:"generic",status:"direct_read"};
+    const local = {toolId:"codex",path:"/tmp/codex-skills/demo-skill",pathOrigin:"tool",status:"variant_installed_copy"};
+    apiMocks.listSkillFiles.mockResolvedValue(["SKILL.md", ".DS_Store", "data/.DS_Store", ".rules"]
+      .map(relative_path => ({relative_path, is_dir:false})));
+    apiMocks.readSkillFile.mockImplementation(async path => path === shared.path ? "first" : "second");
+    apiMocks.diffSkillText.mockResolvedValue("-first\n+second");
+    render(SkillViewer, {skill:createSkill({path:shared.path,sharedSources:[shared],tool_statuses:[local]}),initialTab:"install",onClose:vi.fn()});
+    await user.click(await screen.findByRole("button",{name:"对比来源"}));
+    expect(await screen.findByText("+second")).toBeVisible();
+    const dialog = screen.getByRole("dialog", {name:"对比来源"});
+    const compare = within(dialog);
+    expect(compare.getByRole("combobox", {name:"左侧来源"})).toHaveAttribute("title", shared.path);
+    expect(compare.getByRole("combobox", {name:"右侧来源"})).toHaveAttribute("title", local.path);
+    expect(compare.queryByText(/\.DS_Store/)).toBeNull();
+    expect(compare.getByText(".rules")).toBeVisible();
+    expect(apiMocks.readSkillFile).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining(".DS_Store"));
+    await user.click(compare.getByRole("button", {name:"关闭 (Esc)"}));
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"对比来源"})).toBeVisible();
+    expect(apiMocks.diffSkillText).toHaveBeenCalledWith("first","second");
+    expect(apiMocks.writeSkillFile).not.toHaveBeenCalled();
   });
 });

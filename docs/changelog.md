@@ -1,9 +1,5 @@
 # Modus Changelog
 
-- Status: active
-- Source-of-Truth: false
-- Type: note
-
 ## 1.0.13 - 2026-12-14
 
 - System translation now checks whether the English and Simplified Chinese language packs are ready. If either is missing, you can start the download from Settings. Modus explains why both packs are needed, shows the current step in Chinese or English, and tests translation once the packs are ready.

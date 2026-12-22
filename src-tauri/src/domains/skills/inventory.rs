@@ -7,7 +7,7 @@ pub(crate) fn resolved_detected_tool_skills_dir(tool: &DetectedTool) -> Option<P
         .and_then(|projection| capability_declared_source_path(&projection.evidence))
 }
 
-fn detected_tool_skill_projections(tool: &DetectedTool) -> Vec<ToolCapabilityProjection> {
+pub(super) fn detected_tool_skill_projections(tool: &DetectedTool) -> Vec<ToolCapabilityProjection> {
     project_capabilities(&tool.id, ToolCapabilityModule::Skills, &tool.capabilities)
 }
 
@@ -99,6 +99,25 @@ pub(crate) fn resolved_detected_tool_skills_dir_for_action(
         .and_then(|projection| capability_declared_source_path(&projection.evidence))
 }
 
+pub(crate) fn tool_skill_roots(
+    tool: &DetectedTool,
+    actions: &[ToolCapabilityAction],
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for projection in detected_tool_skill_projections(tool) {
+        if is_tool_skill_source_role(&projection.source_role)
+            && actions.iter().any(|action| projection.allows(action))
+        {
+            if let Some(path) = capability_declared_source_path(&projection.evidence) {
+                if !roots.contains(&path) {
+                    roots.push(path);
+                }
+            }
+        }
+    }
+    roots
+}
+
 fn is_tool_skill_source_role(role: &ToolCapabilitySourceRole) -> bool {
     matches!(
         role,
@@ -179,14 +198,6 @@ pub(crate) fn resolved_adapter_shared_skill_link_dir(adapter: &dyn ToolAdapter) 
         .and_then(|projection| capability_declared_source_path(&projection.evidence))
 }
 
-pub(crate) fn registry_can_read_shared_skills(registry: &ToolRegistry) -> bool {
-    registry
-        .detect_all()
-        .into_iter()
-        .filter(|tool| tool.detected)
-        .any(|tool| detected_tool_can_read_shared_skills(&tool))
-}
-
 pub(crate) fn list_skills_domain(registry: &ToolRegistry, tool_id: String) -> Vec<SkillInfo> {
     let tool_id = canonical_skill_tool_id(&tool_id);
     let Some(tool) = registry
@@ -196,20 +207,14 @@ pub(crate) fn list_skills_domain(registry: &ToolRegistry, tool_id: String) -> Ve
     else {
         return vec![];
     };
-    let mut result = resolved_detected_tool_skills_dir(&tool)
-        .map(|dir| scan_skills_dir(&dir, &tool_id))
-        .unwrap_or_default();
+    let mut result: Vec<_> = tool_skill_roots(&tool, &[ToolCapabilityAction::View])
+        .into_iter()
+        .flat_map(|dir| scan_skills_dir(&dir, &tool_id))
+        .collect();
     if detected_tool_can_read_shared_skills(&tool) {
         let agents_dir = crate::platform::env::generic_skills_dir();
         let generic = scan_skills_dir(&agents_dir, "generic");
-        // Only add generic skills that aren't already in the tool's own directory (by name)
-        let existing_names: std::collections::HashSet<String> =
-            result.iter().map(|s| s.name.clone()).collect();
-        for skill in generic {
-            if !existing_names.contains(&skill.name) {
-                result.push(skill);
-            }
-        }
+        result.extend(generic);
     }
     result
 }
@@ -221,21 +226,15 @@ pub(crate) fn list_all_skills_domain(registry: &ToolRegistry) -> Vec<SkillInfo> 
         if !tool.detected {
             continue;
         }
-        if let Some(dir) = resolved_detected_tool_skills_dir(tool) {
+        for dir in tool_skill_roots(tool, &[ToolCapabilityAction::View]) {
             all_skills.extend(scan_skills_dir(&dir, &tool.id));
         }
     }
-    if registry_can_read_shared_skills(registry) {
-        let agents_dir = crate::platform::env::generic_skills_dir();
-        all_skills.extend(scan_skills_dir(&agents_dir, "generic"));
-    }
+    all_skills.extend(list_generic_skills_domain(registry));
     all_skills
 }
 
-pub(crate) fn list_generic_skills_domain(registry: &ToolRegistry) -> Vec<SkillInfo> {
-    if !registry_can_read_shared_skills(registry) {
-        return vec![];
-    }
+pub(crate) fn list_generic_skills_domain(_registry: &ToolRegistry) -> Vec<SkillInfo> {
     let agents_dir = crate::platform::env::generic_skills_dir();
     scan_skills_dir(&agents_dir, "generic")
 }
@@ -270,7 +269,7 @@ fn collect_skill_paths_recursive(dir: &Path, paths: &mut Vec<PathBuf>) {
     }
 }
 
-fn list_skill_paths_in_dir(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn list_skill_paths_in_dir(dir: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     collect_skill_paths_recursive(dir, &mut paths);
     paths.sort();
@@ -425,6 +424,7 @@ pub(crate) fn derive_tool_skill_status(
         path_origin: "tool".to_string(),
         updated_at: None,
         content_hash: None,
+        raw_link_target: None,
         symlink_target: None,
         sources: Vec::new(),
         abnormal_state: None,
@@ -451,6 +451,9 @@ pub(crate) fn derive_tool_skill_status(
                     })
                     .unwrap_or(false)
             {
+                // Keep the literal link for display even when two paths resolve to
+                // the same content and are grouped under the shared entry.
+                result.raw_link_target = result.symlink_target.take();
                 result.symlink_target = Some(generic_skill_dir.to_string_lossy().to_string());
             }
             if !tool_path.exists() {
@@ -463,7 +466,6 @@ pub(crate) fn derive_tool_skill_status(
         }
 
         if meta.is_dir() {
-            result.content_hash = Some(crate::platform::config::compute_skill_hash(&tool_path));
             if metadata_skill_names.is_some() && !metadata_has_skill {
                 result.status = SkillStatus::VariantDrifted;
                 return Ok(result);
@@ -481,7 +483,7 @@ pub(crate) fn derive_tool_skill_status(
 
     if supports_generic {
         if generic_skill_dir.exists() {
-            result.status = SkillStatus::VariantInstalledCopy;
+            result.status = SkillStatus::DirectRead;
             result.path = Some(generic_skill_dir.to_string_lossy().to_string());
             result.path_origin = "generic".to_string();
             if let Ok(meta) = fs::metadata(&generic_skill_dir) {
@@ -525,6 +527,7 @@ fn source_entry_from_status(status: &ToolSkillStatus) -> Option<SkillSourceEntry
         path_origin: status.path_origin.clone(),
         updated_at: status.updated_at.clone(),
         content_hash: status.content_hash.clone(),
+        raw_link_target: status.raw_link_target.clone(),
         symlink_target: status.symlink_target.clone(),
     })
 }
@@ -537,7 +540,15 @@ fn with_source_entries(
         .iter()
         .filter_map(source_entry_from_status)
         .collect();
-    if primary.sources.len() > 1 {
+    if primary
+        .sources
+        .iter()
+        .filter(|s| s.path_origin == "tool" && matches!(s.status, SkillStatus::VariantInstalledCopy))
+        .map(|s| &s.path)
+        .collect::<HashSet<_>>()
+        .len()
+        > 1
+    {
         primary.abnormal_state = Some("duplicate_sources".to_string());
     }
     primary
@@ -565,27 +576,30 @@ fn derive_status_for_tool_path(
     )
 }
 
-fn derive_status_for_shared_path(
-    _skill_name: &str,
-    tool: &DetectedTool,
-    generic_skill_path: &Path,
-) -> Result<ToolSkillStatus, String> {
+fn shared_status(generic_skill_path: &Path) -> ToolSkillStatus {
     let mut status = ToolSkillStatus {
-        tool_id: tool.id.clone(),
-        tool_name: tool.name.clone(),
-        status: SkillStatus::VariantInstalledCopy,
+        tool_id: "generic".into(),
+        tool_name: String::new(),
+        status: if generic_skill_path.exists() {
+            SkillStatus::DirectRead
+        } else {
+            SkillStatus::BrokenSymlink
+        },
         path: Some(generic_skill_path.to_string_lossy().to_string()),
         path_origin: "generic".to_string(),
         updated_at: None,
         content_hash: None,
-        symlink_target: None,
+        raw_link_target: None,
+        symlink_target: fs::read_link(generic_skill_path)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned()),
         sources: Vec::new(),
         abnormal_state: None,
     };
     if let Ok(meta) = fs::metadata(generic_skill_path) {
         status.updated_at = modified_time_to_rfc3339(meta.modified().ok());
     }
-    Ok(status)
+    status
 }
 
 fn modified_time_to_rfc3339(time: Option<std::time::SystemTime>) -> Option<String> {
@@ -636,15 +650,8 @@ fn build_skill_inventory_for_config_with_generic_dir(
     config: &crate::platform::config::AppConfig,
 ) -> Result<SkillInventory, String> {
     let detected_tools = inventory_detected_tools_for_config(registry, config);
-    let can_read_shared_skills = detected_tools
-        .iter()
-        .any(|tool| detected_tool_can_read_shared_skills(tool));
     let mut all_names: HashSet<String> = HashSet::new();
-    let generic_skill_paths = if can_read_shared_skills {
-        list_skill_paths_in_dir(generic_dir)
-    } else {
-        Vec::new()
-    };
+    let generic_skill_paths = list_skill_paths_in_dir(generic_dir);
     let generic_skill_paths_by_name = sorted_paths_by_name(generic_skill_paths.clone());
 
     for path in &generic_skill_paths {
@@ -657,7 +664,7 @@ fn build_skill_inventory_for_config_with_generic_dir(
     }
 
     let metadata_names_by_tool = metadata_names_by_detected_tool(&detected_tools);
-    let skill_paths_by_tool = skill_paths_by_detected_tool(&detected_tools);
+    let skill_paths_by_tool = skill_paths_by_detected_tool(&detected_tools, None);
 
     for tool in &detected_tools {
         let Some(paths_by_name) = skill_paths_by_tool.get(&tool.id) else {
@@ -692,7 +699,7 @@ fn build_skill_inventory_for_config_with_generic_dir(
     Ok(SkillInventory { skills })
 }
 
-fn inventory_detected_tools_for_config(
+pub(super) fn inventory_detected_tools_for_config(
     registry: &ToolRegistry,
     config: &crate::platform::config::AppConfig,
 ) -> Vec<DetectedTool> {
@@ -725,34 +732,22 @@ fn metadata_names_by_detected_tool(
 
 fn skill_paths_by_detected_tool(
     detected_tools: &[DetectedTool],
+    skill_name: Option<&str>,
 ) -> HashMap<String, HashMap<String, Vec<PathBuf>>> {
     detected_tools
         .iter()
-        .filter_map(|tool| {
-            resolved_detected_tool_skills_dir(tool).map(|dir| {
-                let paths = list_skill_paths_in_dir(&dir);
-                (tool.id.clone(), sorted_paths_by_name(paths))
-            })
-        })
-        .collect()
-}
-
-fn targeted_skill_paths_by_detected_tool(
-    detected_tools: &[DetectedTool],
-    skill_name: &str,
-) -> HashMap<String, HashMap<String, Vec<PathBuf>>> {
-    detected_tools
-        .iter()
-        .filter_map(|tool| {
-            resolved_detected_tool_skills_dir(tool).map(|dir| {
-                let paths = list_skill_paths_in_dir_for_name(&dir, skill_name);
-                let by_name = if paths.is_empty() {
-                    HashMap::new()
-                } else {
-                    sorted_paths_by_name(paths)
+        .map(|tool| {
+            let mut by_name = HashMap::new();
+            for root in tool_skill_roots(tool, &[ToolCapabilityAction::View]) {
+                let paths = match skill_name {
+                    Some(name) => list_skill_paths_in_dir_for_name(&root, name),
+                    None => list_skill_paths_in_dir(&root),
                 };
-                (tool.id.clone(), by_name)
-            })
+                for path in paths {
+                    push_path_by_name(&mut by_name, path);
+                }
+            }
+            (tool.id.clone(), by_name)
         })
         .collect()
 }
@@ -792,16 +787,9 @@ fn build_skill_inventory_entry_for_config_with_generic_dir(
 ) -> Result<SkillEntry, String> {
     let skill_name = normalize_inventory_entry_skill_name(skill_name)?;
     let detected_tools = inventory_detected_tools_for_config(registry, config);
-    let can_read_shared_skills = detected_tools
-        .iter()
-        .any(|tool| detected_tool_can_read_shared_skills(tool));
-    let generic_skills = if can_read_shared_skills {
-        list_skill_paths_in_dir_for_name(generic_dir, &skill_name)
-    } else {
-        Vec::new()
-    };
+    let generic_skills = list_skill_paths_in_dir_for_name(generic_dir, &skill_name);
     let metadata_names_by_tool = metadata_names_by_detected_tool(&detected_tools);
-    let skill_paths_by_tool = targeted_skill_paths_by_detected_tool(&detected_tools, &skill_name);
+    let skill_paths_by_tool = skill_paths_by_detected_tool(&detected_tools, Some(&skill_name));
     build_skill_entry_from_sources(
         &skill_name,
         &detected_tools,
@@ -820,6 +808,7 @@ fn build_skill_entry_from_sources(
     skill_paths_by_tool: &HashMap<String, HashMap<String, Vec<PathBuf>>>,
     metadata_names_by_tool: &HashMap<String, HashSet<String>>,
 ) -> Result<SkillEntry, String> {
+    let shared = generic_skills.iter().map(|p| shared_status(p)).collect::<Vec<_>>();
     let generic_skill = generic_skills.first();
     let (display_name, description) = if let Some(generic_skill) = generic_skill {
         read_skill_display_info(generic_skill, skill_name)
@@ -850,11 +839,6 @@ fn build_skill_entry_from_sources(
             .and_then(|paths_by_name| paths_by_name.get(skill_name))
             .cloned()
             .unwrap_or_default();
-        let shared_paths = if detected_tool_can_read_shared_skills(tool) {
-            generic_skills.clone()
-        } else {
-            Vec::new()
-        };
         let metadata_names = metadata_names_by_tool.get(&tool.id);
         let mut source_statuses = Vec::new();
         for tool_path in &tool_skill_paths {
@@ -867,12 +851,13 @@ fn build_skill_entry_from_sources(
                 metadata_names,
             )?);
         }
-        for shared_path in &shared_paths {
-            source_statuses.push(derive_status_for_shared_path(
-                skill_name,
-                tool,
-                shared_path,
-            )?);
+        if detected_tool_can_read_shared_skills(tool) {
+            for entry in &shared {
+                let mut direct = entry.clone();
+                direct.tool_id = tool.id.clone();
+                direct.tool_name = tool.name.clone();
+                source_statuses.push(direct);
+            }
         }
 
         if let Some(primary) = source_statuses.first().cloned() {
@@ -910,14 +895,44 @@ fn build_skill_entry_from_sources(
         })
     };
 
-    Ok(SkillEntry {
+    let mut entry = SkillEntry {
         name: skill_name.to_string(),
         display_name,
         description,
         path,
+        shared_sources: shared.iter().filter_map(source_entry_from_status).collect(),
         tool_statuses,
         package,
-    })
+    };
+    hash_comparable_sources(&mut entry);
+    Ok(entry)
+}
+
+// Direct readers repeat the shared path. Only independent directories can
+// contribute different content, and tool links must never be followed here.
+fn hash_comparable_sources(entry: &mut SkillEntry) {
+    let paths: HashSet<_> = entry.shared_sources.iter()
+        .chain(entry.tool_statuses.iter().flat_map(|tool| &tool.sources))
+        .filter(|source| source.symlink_target.is_none() && matches!(source.status,
+            SkillStatus::DirectRead | SkillStatus::VariantInstalledCopy | SkillStatus::VariantDrifted))
+        .map(|source| source.path.as_str())
+        .collect();
+    if paths.len() < 2 {
+        return;
+    }
+    let hashes: HashMap<_, _> = paths.into_iter().filter_map(|path| {
+        crate::platform::config::compute_skill_hash(Path::new(path)).ok()
+            .map(|hash| (path.to_owned(), hash))
+    }).collect();
+    for source in &mut entry.shared_sources {
+        source.content_hash = hashes.get(&source.path).cloned();
+    }
+    for tool in &mut entry.tool_statuses {
+        tool.content_hash = tool.path.as_ref().and_then(|path| hashes.get(path)).cloned();
+        for source in &mut tool.sources {
+            source.content_hash = hashes.get(&source.path).cloned();
+        }
+    }
 }
 
 fn status_is_usable(status: &SkillStatus) -> bool {
@@ -933,7 +948,7 @@ fn overview_presence_from_status(status: &ToolSkillStatus) -> Option<SkillPresen
         .iter()
         .find(|source| status_is_usable(&source.status))
     {
-        let mode = if source.symlink_target.is_some()
+        let mode = if source.path_origin == "generic" { "direct".to_string() } else if source.symlink_target.is_some()
             || matches!(source.status, SkillStatus::VariantInstalledSymlink)
         {
             "symlink".to_string()
@@ -952,7 +967,7 @@ fn overview_presence_from_status(status: &ToolSkillStatus) -> Option<SkillPresen
         return None;
     }
     let path = status.path.clone()?;
-    let mode = if status.symlink_target.is_some()
+    let mode = if status.path_origin == "generic" { "direct".to_string() } else if status.symlink_target.is_some()
         || matches!(status.status, SkillStatus::VariantInstalledSymlink)
     {
         "symlink".to_string()
@@ -1326,9 +1341,11 @@ mod tests {
         assert_eq!(demo.tool_statuses.len(), 1);
         assert_eq!(
             demo.tool_statuses[0].status,
-            SkillStatus::VariantInstalledCopy
+            SkillStatus::DirectRead
         );
         assert_eq!(demo.tool_statuses[0].path_origin, "generic");
+        assert!(demo.shared_sources[0].content_hash.is_none());
+        assert!(demo.tool_statuses[0].content_hash.is_none());
         let expected_path = shared_skill.to_string_lossy().to_string();
         assert_eq!(
             demo.tool_statuses[0].path.as_deref(),
@@ -1469,7 +1486,7 @@ mod tests {
         config.managed_tools = vec!["tool-a".to_string()];
 
         let inventory =
-            build_skill_inventory_for_config_with_generic_dir(&registry, tmp.path(), &config)
+            build_skill_inventory_for_config_with_generic_dir(&registry, &tmp.path().join("shared"), &config)
                 .unwrap();
         let names: HashSet<_> = inventory
             .skills
@@ -1504,10 +1521,18 @@ mod tests {
         config.managed_tools = vec!["tool-a".to_string()];
 
         let inventory =
-            build_skill_inventory_for_config_with_generic_dir(&registry, tmp.path(), &config)
+            build_skill_inventory_for_config_with_generic_dir(&registry, &tmp.path().join("shared"), &config)
                 .unwrap();
 
         assert!(inventory.skills.is_empty());
+        let shared = tmp.path().join("shared");
+        fs::create_dir_all(shared.join("unused")).unwrap();
+        fs::write(shared.join("unused/SKILL.md"), "# unused").unwrap();
+        let entries = build_skill_inventory_for_config_with_generic_dir(&registry,&shared,&config).unwrap().skills;
+        assert_eq!(entries.len(),1);
+        assert_eq!(entries[0].name,"unused");
+        assert_eq!(entries[0].shared_sources.len(),1);
+        assert!(entries[0].tool_statuses.is_empty());
         assert_eq!(config.managed_tools, vec!["tool-a".to_string()]);
     }
 
@@ -1656,6 +1681,236 @@ mod tests {
             .ends_with("devops/webhook-subscriptions"));
     }
 
+    // Runtime paths are cached process-wide. Run the real scan and mutation commands
+    // with a private HOME without changing the environment of parallel tests.
+    fn in_managed_skill_home(test: impl Fn(), tool_id: &str) -> bool {
+        use crate::platform::config;
+        const CHILD: &str = "MODUS_INVENTORY_TEST_HOME";
+        if let Some(home) = std::env::var_os(CHILD) {
+            assert_eq!(crate::platform::env::home_dir(), PathBuf::from(home));
+            let config = config::load_config();
+            assert!(config.initialized);
+            assert_eq!(config.managed_tools, [tool_id]);
+            return true;
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let mut config = config::default_config();
+        config.initialized = true;
+        config.managed_tools = vec![tool_id.into()];
+        config::save_config_to(&config, &home.path().join(".modus-dev/config.json")).unwrap();
+
+        let full_name = std::any::type_name_of_val(&test);
+        let (_, name) = full_name.split_once("::").unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env("HOME", home.path())
+            .env("MODUS_RUNTIME", "development-sandbox")
+            .env(CHILD, home.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        false
+    }
+
+    #[test]
+    fn antigravity_cli_skills_are_distinct_from_each_other_and_the_app() {
+        if !in_managed_skill_home(
+            antigravity_cli_skills_are_distinct_from_each_other_and_the_app,
+            "antigravity-2",
+        ) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let registry =
+            ToolRegistry::for_config_test(crate::adapters::antigravity_2::create(tmp.path()), true);
+        let roots = ["config", "antigravity-cli", ""].map(|part| {
+            tmp.path()
+                .join(".gemini")
+                .join(part)
+                .join("skills/agy-test")
+        });
+        for path in &roots {
+            std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.join("SKILL.md"), "original").unwrap();
+        }
+        let row = scan_skill_inventory_entry_domain(&registry, "agy-test".into()).unwrap();
+        assert_eq!(row.tool_statuses[0].sources.len(), 3);
+        let inventory = build_skill_inventory(&registry).unwrap();
+        let entry = inventory
+            .skills
+            .iter()
+            .find(|s| s.name == "agy-test")
+            .unwrap();
+        assert_eq!(entry.tool_statuses[0].sources.len(), 3);
+        let delete = |source| {
+            delete_skill_from_tool_v2_domain(
+                &registry,
+                "agy-test".into(),
+                "antigravity-2".into(),
+                source,
+                false,
+                &remove_skill_path,
+            )
+        };
+        assert!(delete(None).is_err());
+        let shared = roots[2].to_string_lossy().to_string();
+        assert!(delete(Some(shared.clone())).is_err());
+        assert!(write_skill_file_domain(
+            &registry,
+            shared.clone(),
+            "SKILL.md".into(),
+            "bad".into(),
+            "original".into(),
+        )
+        .is_err());
+        assert!(crate::domains::skills::rename_skill_source_domain(
+            &registry,
+            "agy-test".into(),
+            shared.clone(),
+            "other".into(),
+            false,
+        )
+        .is_err());
+        for path in &roots[1..2] {
+            let source = path.to_string_lossy().to_string();
+            write_skill_file_domain(
+                &registry,
+                source.clone(),
+                "SKILL.md".into(),
+                "edited".into(),
+                "original".into(),
+            )
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(path.join("SKILL.md")).unwrap(),
+                "edited"
+            );
+            delete(Some(source)).unwrap();
+            assert!(!path.exists());
+        }
+        assert!(crate::domains::skills::copy_skill_to_tool_domain(
+            &registry,
+            "agy-test".into(),
+            "antigravity-2".into(),
+            shared,
+            false,
+        )
+        .unwrap_err()
+        .contains("另一个客户端已有同名技能"));
+        assert_eq!(
+            std::fs::read_to_string(roots[0].join("SKILL.md")).unwrap(),
+            "original"
+        );
+        crate::domains::skills::delete_skill_v2_domain(
+            &registry,
+            "agy-test".into(),
+            false,
+            Some(false),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(roots[2].join("SKILL.md")).unwrap(),
+            "original"
+        );
+    }
+
+    #[test]
+    fn grok_skill_roots_keep_same_name_sources_and_target_only_the_selected_copy() {
+        if !in_managed_skill_home(
+            grok_skill_roots_keep_same_name_sources_and_target_only_the_selected_copy,
+            "cursor",
+        ) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let desktop = tmp.path().join(".cursor/skills/grok-probe");
+        let tui = tmp.path().join(".grok/skills/grok-probe");
+        for path in [&desktop, &tui] {
+            std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.join("SKILL.md"), "old").unwrap();
+        }
+        let registry =
+            ToolRegistry::for_config_test(crate::adapters::cursor::create(tmp.path()), true);
+        let inventory = build_skill_inventory(&registry).unwrap();
+        let entry = inventory
+            .skills
+            .iter()
+            .find(|e| e.name == "grok-probe")
+            .unwrap();
+        assert_eq!(entry.tool_statuses[0].sources.len(), 2);
+        let query = scan_skill_inventory_entry_domain(&registry, "grok-probe".into()).unwrap();
+        assert_eq!(query.tool_statuses[0].sources.len(), 2);
+        let delete = |source| {
+            delete_skill_from_tool_v2_domain(
+                &registry,
+                "grok-probe".into(),
+                "cursor".into(),
+                source,
+                false,
+                &remove_skill_path,
+            )
+        };
+        assert!(delete(None).is_err());
+        assert!(delete(Some(tmp.path().join("elsewhere").to_string_lossy().into())).is_err());
+        write_skill_file_domain(
+            &registry,
+            tui.to_string_lossy().into(),
+            "SKILL.md".into(),
+            "changed".into(),
+            "old".into(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(tui.join("SKILL.md")).unwrap(),
+            "changed"
+        );
+        delete(Some(tui.to_string_lossy().into())).unwrap();
+        assert!(!tui.exists());
+        assert_eq!(
+            std::fs::read_to_string(desktop.join("SKILL.md")).unwrap(),
+            "old"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn multiple_tool_links_to_one_shared_link_are_not_duplicate_copies() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let shared = tmp.path().join("shared");
+        let tools = tmp.path().join("tools");
+        let real = tmp.path().join("external");
+        for dir in [&shared, &tools, &real] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(real.join("SKILL.md"), "# demo").unwrap();
+        symlink(&real, shared.join("demo")).unwrap();
+        for client in ["app", "cli"] {
+            fs::create_dir_all(tools.join(client)).unwrap();
+            let target = if client == "app" { real.clone() } else { shared.join("demo") };
+            symlink(target, tools.join(client).join("demo")).unwrap();
+        }
+        let registry = ToolRegistry::from_adapters_for_tests(vec![Box::new(SkillCapabilityTestAdapter {
+            access: ToolCapabilityAccess::Readable,
+            dir: tools,
+            metadata_path: None,
+        })]);
+        let inventory = build_skill_inventory_with_generic_dir(&registry, &shared).unwrap();
+        let status = &inventory.skills[0].tool_statuses[0];
+        assert_eq!(status.sources.iter().filter(|s| matches!(s.status, SkillStatus::VariantInstalledSymlink)).count(), 2);
+        let app = status.sources.iter().find(|s| s.path.ends_with("/app/demo")).unwrap();
+        assert!(status.sources.iter().all(|source| source.content_hash.is_none()));
+        assert_eq!(app.raw_link_target.as_deref(), real.to_str());
+        assert_eq!(app.symlink_target.as_deref(), shared.join("demo").to_str());
+        assert!(status.abnormal_state.is_none());
+    }
+
     #[test]
     fn build_skill_inventory_marks_same_tool_duplicate_sources() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1778,8 +2033,16 @@ mod tests {
             .expect("skill should be listed once");
         let status = &skill.tool_statuses[0];
 
-        assert_eq!(status.abnormal_state.as_deref(), Some("duplicate_sources"));
+        assert!(status.abnormal_state.is_none());
+        assert_eq!(skill.shared_sources.len(), 1);
         assert_eq!(status.sources.len(), 2);
+        let shared_hash = skill.shared_sources[0].content_hash.as_ref().unwrap();
+        let tool_hash = status.content_hash.as_ref().unwrap();
+        assert_ne!(shared_hash, tool_hash);
+        for source in &status.sources {
+            let expected = if source.path_origin == "generic" { shared_hash } else { tool_hash };
+            assert_eq!(source.content_hash.as_ref(), Some(expected));
+        }
         assert!(status
             .sources
             .iter()
@@ -1866,6 +2129,7 @@ mod tests {
             path_origin: "tool".to_string(),
             updated_at: None,
             content_hash: None,
+            raw_link_target: None,
             symlink_target: Some("/shared/missing-demo".to_string()),
         };
         let valid_shared_source = SkillSourceEntry {
@@ -1876,6 +2140,7 @@ mod tests {
             path_origin: "generic".to_string(),
             updated_at: None,
             content_hash: None,
+            raw_link_target: None,
             symlink_target: None,
         };
         let broken_status = |sources| ToolSkillStatus {
@@ -1886,6 +2151,7 @@ mod tests {
             path_origin: "tool".to_string(),
             updated_at: None,
             content_hash: None,
+            raw_link_target: None,
             symlink_target: Some("/shared/missing-demo".to_string()),
             sources,
             abnormal_state: None,
@@ -1897,6 +2163,7 @@ mod tests {
                     display_name: "Broken only".to_string(),
                     description: String::new(),
                     path: Some("/tools/codebuddy/skills/demo".to_string()),
+                    shared_sources: vec![],
                     tool_statuses: vec![broken_status(vec![broken_source.clone()])],
                     package: None,
                 },
@@ -1905,6 +2172,7 @@ mod tests {
                     display_name: "Broken with shared".to_string(),
                     description: String::new(),
                     path: Some("/shared/demo".to_string()),
+                    shared_sources: vec![],
                     tool_statuses: vec![broken_status(vec![broken_source, valid_shared_source])],
                     package: None,
                 },
@@ -1925,7 +2193,7 @@ mod tests {
             .unwrap();
         assert_eq!(mixed.installed_in.len(), 1);
         assert_eq!(mixed.installed_in[0].tool_id, "codebuddy");
-        assert_eq!(mixed.installed_in[0].mode, "copy");
+        assert_eq!(mixed.installed_in[0].mode, "direct");
         assert_eq!(mixed.installed_in[0].path, "/shared/demo");
         assert_eq!(mixed.path, "/shared/demo");
     }
@@ -1953,7 +2221,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(status.status, SkillStatus::VariantInstalledCopy);
+        assert_eq!(status.status, SkillStatus::DirectRead);
         assert_eq!(status.path_origin, "generic");
         let expected_path = nested_source.to_string_lossy().to_string();
         assert_eq!(status.path.as_deref(), Some(expected_path.as_str()));

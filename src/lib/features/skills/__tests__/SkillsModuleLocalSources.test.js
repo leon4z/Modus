@@ -38,15 +38,11 @@ vi.mock("$lib/features/skills/components/SkillViewer.svelte", async () => {
   const mod = await import("../../../../test/stubs/SkillViewerStub.svelte");
   return { default: mod.default };
 });
-vi.mock("$lib/shared/components/BaseCard.svelte", async () => {
-  const mod = await import("../../../../test/stubs/BaseCardStub.svelte");
-  return { default: mod.default };
-});
 vi.mock("$lib/shared/components/ConfirmDialog.svelte", async () => {
   const mod = await import("../../../../test/stubs/ConfirmDialogStub.svelte");
   return { default: mod.default };
 });
-vi.mock("$lib/features/tools/index.js", async () => {
+vi.mock("$lib/features/tools/index.js", async (importOriginal) => {
   const { derived, writable } = await import("svelte/store");
   const tools = writable([{ id: "codex", name: "Codex", detected: true }]);
   const managedToolIds = writable(["codex"]);
@@ -60,6 +56,7 @@ vi.mock("$lib/features/tools/index.js", async () => {
   });
   const pendingSubTab = writable(null);
   return {
+    clientLabelsForPaths: (await importOriginal()).clientLabelsForPaths,
     loadTools: toolStoreMocks.loadTools,
     activeTool,
     activeToolId,
@@ -117,6 +114,37 @@ describe("SkillsModule local-source behavior", () => {
     cleanup();
     vi.clearAllMocks();
     vi.useRealTimers();
+  });
+
+  it("renders only present tool icons in local, link, direct order", async () => {
+    const local = { path: "/codex/demo", status: "variant_installed_copy", path_origin: "tool" };
+    const direct = { path: "/shared/demo", status: "direct_read", path_origin: "generic" };
+    inventoryMocks.getSkillInventory.mockResolvedValue({ skills: [{
+      name: "demo", tool_statuses: [{ ...local, tool_id: "codex", sources: [direct, local] }],
+    }] });
+    skillApiMocks.listSkills.mockResolvedValue([{ name: "demo", tool_id: "codex", path: local.path }]);
+    render(SkillsModule);
+    await screen.findByRole("button", { name: /demo/ });
+    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    const card = await screen.findByRole("button", { name: /demo Local copy · Direct access/ });
+    expect([...card.querySelectorAll("[data-mode]")].map(node => node.dataset.mode)).toEqual(["local", "direct"]);
+  });
+
+  it("keeps differences next to the title and the description below both counts", async () => {
+    const sources = ["one", "two"].map(name => ({
+      path: "/" + name, status: "variant_installed_copy", path_origin: "tool", content_hash: name,
+    }));
+    inventoryMocks.getSkillInventory.mockResolvedValueOnce({ skills: [{
+      name: "compare-demo", description: "Full width description",
+      tool_statuses: [{ ...sources[0], tool_id: "codex", sources }],
+    }] });
+    render(SkillsModule);
+    const card = await screen.findByRole("button", { name: /compare-demo/ });
+    const heading = card.querySelector(".card-heading");
+    expect(heading.querySelector('[data-mode="different"]')).toBeInTheDocument();
+    expect(heading.querySelector(".card-indicators [data-mode]")).toBeNull();
+    expect([...heading.querySelectorAll(".count")].map(node => node.textContent.trim())).toEqual(["2", "1"]);
+    expect(heading.nextElementSibling).toHaveTextContent("Full width description");
   });
 
   it("shows retained single-skill flow without update or batch entry points", async () => {
@@ -299,7 +327,8 @@ describe("SkillsModule local-source behavior", () => {
     render(SkillsModule);
 
     const card = await screen.findByRole("button", { name: /Same Name Skill/ });
-    expect(card).toHaveTextContent("Cursor");
+    expect(card).toHaveAccessibleName(/1 source/);
+    expect(card.querySelector('[role="tooltip"]')).toHaveTextContent("1 source");
     expect(card).not.toHaveTextContent("Codex");
 
     await fireEvent.click(card);
@@ -388,6 +417,21 @@ describe("SkillsModule local-source behavior", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(inventoryMocks.getSkillInventory).toHaveBeenCalledTimes(2);
     expect(inventoryMocks.getSkillInventory).toHaveBeenLastCalledWith({ force: true });
+  });
+
+  it("refreshes the visible inventory on focus only when the snapshot is stale", async () => {
+    vi.useFakeTimers();
+    const cached = { skills: [] };
+    inventoryMocks.getCachedSkillInventory.mockReturnValue(cached);
+    const { component } = render(SkillsModule);
+    await tick();
+    await component.refreshIfStale();
+    expect(inventoryMocks.getSkillInventory).not.toHaveBeenCalled();
+    inventoryMocks.getCachedSkillInventory.mockImplementation(options => options?.ttl ? null : cached);
+    inventoryMocks.getSkillInventory.mockResolvedValue(cached);
+    await component.refreshIfStale();
+    await vi.advanceTimersByTimeAsync(301);
+    expect(inventoryMocks.getSkillInventory).toHaveBeenCalledTimes(1);
   });
 
   it("renders an expired inventory snapshot immediately while refreshing inventory in the background", async () => {
@@ -671,6 +715,28 @@ describe("SkillsModule local-source behavior", () => {
       name: "This tool's symlink for this skill is broken. Click for details.",
     })).toBeInTheDocument();
     expect(screen.queryByText("Shared Directory")).not.toBeInTheDocument();
+  });
+
+  it("keeps client labels off tool cards even when two Antigravity roots contain the same skill", async () => {
+    const id = "antigravity-2";
+    const all = "/home/.gemini/config/skills";
+    const cli = "/home/.gemini/antigravity-cli/skills";
+    tools.set([{ id, name: "Antigravity", detected: true, capabilities: [
+      { kind: "skill", format: "skill_directory", id: "skills", source_path: all },
+      { kind: "skill", format: "skill_directory", id: "cli-skills", source_path: cli },
+    ] }]);
+    managedToolIds.set([id]);
+    const shared = { name: "helper", path: all + "/helper", tool_id: id };
+    inventoryMocks.getSkillInventory.mockResolvedValue({ skills: [] });
+    skillApiMocks.listSkills.mockResolvedValue([
+      shared, { ...shared, path: cli + "/helper" }, { name: "shell", path: cli + "/shell", tool_id: id },
+      { name: "generic", path: "/home/.agents/skills/generic", tool_id: "generic" },
+    ]);
+    render(SkillsModule);
+    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    expect(await screen.findAllByRole("button", { name: "helper" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "shell" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "generic Direct access" })).toBeVisible();
   });
 
   it("collapses duplicate tool entries and surfaces same-name source warnings", async () => {

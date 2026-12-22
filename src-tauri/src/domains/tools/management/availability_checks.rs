@@ -168,7 +168,8 @@ fn builtin_tool_policy_pauses_and_restores_windsurf_without_touching_user_data()
                 &registry,
                 "windsurf".into(),
                 rule_file.to_string_lossy().into_owned(),
-                "changed".into()
+                "changed".into(),
+                None,
             )
             .is_err());
         });
@@ -255,7 +256,9 @@ fn builtin_tool_policy_blocks_config_reads_and_saves_for_an_installed_adapter() 
             &registry,
             "codex".into(),
             id,
-            "model = \"blocked\"".into()
+            "model = \"blocked\"".into(),
+            None,
+            &app_config::AppConfig::default(),
         )
         .is_err());
     });

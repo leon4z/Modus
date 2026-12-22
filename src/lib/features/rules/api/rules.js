@@ -1,22 +1,30 @@
 // Purpose: Keep Rules command wrappers in one frontend domain API.
 import { invoke } from "$lib/shared/api/invoke.js";
 
-/**
- * @param {string} toolId
- * @param {string} path
- * @param {string} content
- */
-export async function writeRule(toolId, path, content) {
-  return invoke("write_rule", { toolId, path, content });
+/** @param {string} toolId @param {string} path @param {string} operation @param {string} [content] */
+export function previewRuleChange(toolId, path, operation, content = "") {
+  return invoke("preview_rule_change", { toolId, path, operation, content });
 }
 
 /**
  * @param {string} toolId
  * @param {string} path
  * @param {string} content
+ * @param {string} expectedContent
+ * @param {string} revision
  */
-export async function createRuleFile(toolId, path, content = "") {
-  return invoke("create_rule_file", { toolId, path, content });
+export async function writeRule(toolId, path, content, expectedContent, revision) {
+  return invoke("write_rule", { toolId, path, content, expectedContent, revision });
+}
+
+/**
+ * @param {string} toolId
+ * @param {string} path
+ * @param {string} content
+ * @param {string} revision
+ */
+export async function createRuleFile(toolId, path, content, revision) {
+  return invoke("create_rule_file", { toolId, path, content, revision });
 }
 
 /**
@@ -31,18 +39,20 @@ export async function createRuleDirectory(toolId, path) {
  * @param {string} toolId
  * @param {string} path
  * @param {boolean} dryRun
+ * @param {string} [revision]
  */
-export async function deleteRuleEntry(toolId, path, dryRun = true) {
-  return invoke("delete_rule_entry", { toolId, path, dryRun });
+export async function deleteRuleEntry(toolId, path, dryRun = true, revision) {
+  return invoke("delete_rule_entry", { toolId, path, dryRun, revision });
 }
 
 /**
  * @param {string} toolId
  * @param {string} path
  * @param {string} newName
+ * @param {string} revision
  */
-export async function renameRuleEntry(toolId, path, newName) {
-  return invoke("rename_rule_entry", { toolId, path, newName });
+export async function renameRuleEntry(toolId, path, newName, revision) {
+  return invoke("rename_rule_entry", { toolId, path, newName, revision });
 }
 
 /**
@@ -58,9 +68,10 @@ export async function readRuleContent(path) {
  * @param {string} targetPath
  * @param {string} content
  * @param {boolean} append
+ * @param {string} revision
  */
-export async function copyRule(sourceToolId, targetToolId, targetPath, content, append) {
-  return invoke("copy_rule", { sourceToolId, targetToolId, targetPath, content, append });
+export async function copyRule(sourceToolId, targetToolId, targetPath, content, append, revision) {
+  return invoke("copy_rule", { sourceToolId, targetToolId, targetPath, content, append, revision });
 }
 
 /**
@@ -104,9 +115,11 @@ export async function deleteDefaultRule(ruleId) {
 
 /**
  * @param {string} toolId
+ * @param {string} expectedPath
+ * @param {string} revision
  */
-export async function injectDefaultRules(toolId) {
-  return invoke("inject_default_rules", { toolId });
+export async function injectDefaultRules(toolId, expectedPath, revision) {
+  return invoke("inject_default_rules", { toolId, expectedPath, revision });
 }
 
 export async function getManagedRulesState() {
@@ -131,7 +144,7 @@ export async function syncManagedRuleTargets(toolIds) {
 /**
  * @param {string} ruleId
  * @param {string[]} toolIds
- * @param {{ removeManagedBlock?: boolean, dryRun?: boolean }} [options]
+ * @param {{ removeManagedBlock?: boolean, dryRun?: boolean, revision?: string, expectedPath?: string }} [options]
  */
 export async function leaveRuleManagementTargets(ruleId, toolIds, options = {}) {
   return invoke("leave_rule_management_targets", {
@@ -139,5 +152,7 @@ export async function leaveRuleManagementTargets(ruleId, toolIds, options = {}) 
     toolIds,
     removeManagedBlock: Boolean(options.removeManagedBlock),
     dryRun: Boolean(options.dryRun),
+    revision: options.revision,
+    expectedPath: options.expectedPath,
   });
 }

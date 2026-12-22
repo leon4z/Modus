@@ -1,249 +1,169 @@
 #!/usr/bin/env node
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+// Check the documents developers and readers can actually reach, including in the public mirror.
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { marked } from 'marked';
 
-const REPO_ROOT = path.resolve(import.meta.dirname, '..');
-const DOC_ROOTS = ['docs', 'internal/docs'].filter(root => existsPath(root));
-const EXCLUDED_PREFIXES = ['internal/docs/archive/'];
+const mirror = existsSync(new URL('../internal/', import.meta.url))
+  ? await import('../internal/scripts/public-mirror.js')
+  : null;
 
-const VALID_TYPES = ['index', 'rule', 'product', 'design', 'plan', 'runbook', 'note'];
-const VALID_STATUS = ['active', 'draft', 'archived'];
-
-// Strict binding: a file under these prefixes MUST declare the matching Type.
-const INTERNAL_DIR_TYPE = [
-  ['internal/docs/rules/', 'rule'],
-  ['internal/docs/designs/', 'design'],
-  ['internal/docs/plans/', 'plan'],
-  ['internal/docs/runbooks/', 'runbook'],
-  ['internal/docs/notes/', 'note'],
-];
-
-const INDEX_FILES = new Set(['docs/README.md', 'internal/docs/README.md']);
-const NAME_WHITELIST = new Set(['README.md', 'AGENTS.md', 'CHANGELOG.md']);
-const KEBAB_RE = /^[a-z0-9-]+\.md$/;
-const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}-/;
-// Type suffix is forbidden only under internal/docs/ (docs/ allows mixed Types per directory).
-// Note: `-rule` is omitted because "rule" is a common domain word (e.g. "all-sources-rule").
-const TYPE_SUFFIX_RE = /-(plan|product|design|runbook|note|index)\.md$/;
-
-function walkMarkdownFiles(dir, acc = []) {
-  for (const entry of readdirSync(dir)) {
-    const abs = path.join(dir, entry);
-    const rel = path.relative(REPO_ROOT, abs).replaceAll(path.sep, '/');
-    const stat = statSync(abs);
-    if (stat.isDirectory()) {
-      walkMarkdownFiles(abs, acc);
-      continue;
-    }
-    if (!rel.endsWith('.md')) continue;
-    acc.push(rel);
-  }
-  return acc;
+function filesUnder(dir, suffix = '') {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith(suffix))
+    .map(entry => path.join(entry.parentPath, entry.name)).sort();
 }
 
-function existsPath(relPath) {
-  try {
-    statSync(path.join(REPO_ROOT, relPath));
-    return true;
-  } catch {
-    return false;
-  }
+function parseDocument(file) {
+  const tokens = marked.lexer(readFileSync(file, 'utf8'));
+  const anchors = new Set();
+  const links = [];
+  marked.walkTokens(tokens, token => {
+    if (token.type === 'link' || token.type === 'image') links.push(token);
+    if (token.type !== 'heading') return;
+    const title = token.text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+    const base = title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replaceAll(' ', '-');
+    let slug = base;
+    for (let n = 1; anchors.has(slug); n++) slug = base + '-' + n;
+    anchors.add(slug);
+  });
+  return { tokens, anchors, links };
 }
 
-function isGovernedDoc(relPath) {
-  if (!relPath.endsWith('.md')) return false;
-  if (!DOC_ROOTS.some(root => relPath === root || relPath.startsWith(`${root}/`))) return false;
-  return !EXCLUDED_PREFIXES.some(prefix => relPath.startsWith(prefix));
-}
-
-function parseHeader(content, relPath) {
+export function checkDocs(project) {
+  const root = realpathSync(project);
+  const internal = existsSync(path.join(root, 'internal'));
   const errors = [];
-  const lines = content.split('\n');
-  let i = 0;
-  while (i < lines.length && lines[i].trim() === '') i += 1;
-  if (i >= lines.length || !lines[i].startsWith('# ')) {
-    return { errors: [`${relPath}: first non-empty line must be a level-1 heading`], fields: new Map() };
-  }
-  i += 1;
-  while (i < lines.length && lines[i].trim() === '') i += 1;
+  const documents = new Map();
+  const images = [];
+  const publicAssets = new Set();
+  const read = file => {
+    if (!documents.has(file)) documents.set(file, parseDocument(file));
+    return documents.get(file);
+  };
 
-  const headerLines = [];
-  while (i < lines.length && lines[i].startsWith('- ')) {
-    headerLines.push(lines[i]);
-    i += 1;
-  }
-  if (headerLines.length === 0) {
-    return { errors: [`${relPath}: missing document header block after title`], fields: new Map() };
-  }
-
-  const fields = new Map();
-  for (const line of headerLines) {
-    const match = line.match(/^- ([^:]+):\s*(.+)$/);
-    if (!match) {
-      errors.push(`${relPath}: invalid header line "${line}"`);
-      continue;
+  function checkLink(file, href, isPublic) {
+    const fail = message => { errors.push(path.relative(root, file) + ': ' + message + ' ' + href); };
+    if (/^file:|^[/\\]|^[A-Za-z]:[\\/]/i.test(href)) return fail('use a relative path for');
+    if (/^[a-z][\w+.-]*:/i.test(href)) return;
+    const [route, fragment] = href.split('#', 2);
+    let target, anchor;
+    try {
+      const local = decodeURIComponent(route.split('?')[0]);
+      target = local ? path.resolve(path.dirname(file), local) : file;
+      anchor = decodeURIComponent(fragment || '').toLowerCase();
+    } catch {
+      return fail('malformed link');
     }
-    const [, key, value] = match;
-    if (!['Status', 'Source-of-Truth', 'Type'].includes(key)) {
-      errors.push(`${relPath}: unsupported header field "${key}"`);
-      continue;
+    const inside = name => name === root || name.startsWith(root + path.sep);
+    if (!inside(target) || !existsSync(target) || !inside(realpathSync(target))) return fail('missing or outside project');
+    const rel = path.relative(root, realpathSync(target)).replaceAll(path.sep, '/');
+    if (/^(local|tmp|temp|node_modules|\.git)(\/|$)/.test(rel)) return fail('temporary or private target');
+    if (isPublic && internal && mirror) {
+      const routePath = path.relative(root, target).replaceAll(path.sep, '/');
+      if (!mirror.isPublicPath(routePath) || !mirror.isPublicPath(rel)) return fail('private target');
     }
-    fields.set(key, value.trim());
-  }
-
-  if (!fields.has('Status')) {
-    errors.push(`${relPath}: missing header field "Status"`);
-  } else if (!VALID_STATUS.includes(fields.get('Status'))) {
-    errors.push(`${relPath}: invalid Status "${fields.get('Status')}"`);
-  }
-  if (!fields.has('Source-of-Truth')) {
-    errors.push(`${relPath}: missing header field "Source-of-Truth"`);
-  } else if (!['true', 'false'].includes(fields.get('Source-of-Truth'))) {
-    errors.push(`${relPath}: invalid Source-of-Truth "${fields.get('Source-of-Truth')}"`);
-  }
-  if (!fields.has('Type')) {
-    errors.push(`${relPath}: missing header field "Type"`);
-  } else if (!VALID_TYPES.includes(fields.get('Type'))) {
-    errors.push(`${relPath}: invalid Type "${fields.get('Type')}" (must be one of ${VALID_TYPES.join('|')})`);
-  }
-
-  if (fields.size !== 3) {
-    errors.push(`${relPath}: header must contain exactly Status, Source-of-Truth and Type`);
-  }
-
-  return { errors, fields };
-}
-
-function checkForbiddenRefs(content, relPath) {
-  const errors = [];
-  if (/\[[^\]]+\]\((file:\/\/[^)]+)\)/.test(content)) {
-    errors.push(`${relPath}: contains forbidden file:// link target`);
-  }
-  if (/\[[^\]]+\]\((\/Users\/[^)]+)\)/.test(content)) {
-    errors.push(`${relPath}: contains forbidden absolute /Users/ link target`);
-  }
-  return errors;
-}
-
-function checkDirTypeBinding(relPath, type) {
-  const errors = [];
-  if (INDEX_FILES.has(relPath)) {
-    if (type !== 'index') {
-      errors.push(`${relPath}: index file must declare Type: index (got "${type}")`);
+    if (anchor && target.endsWith('.md') && statSync(target).isFile() && !read(target).anchors.has(anchor)) {
+      return fail('missing heading');
     }
-    return errors;
+    if (isPublic && rel.startsWith('docs/assets/')) publicAssets.add(rel);
+    return target;
   }
-  for (const [prefix, expected] of INTERNAL_DIR_TYPE) {
-    if (relPath.startsWith(prefix)) {
-      if (type !== expected) {
-        errors.push(`${relPath}: directory "${prefix}" requires Type: ${expected} (got "${type}")`);
-      }
-      return errors;
-    }
-  }
-  // Files directly under internal/docs/ (not inside rules/designs/plans/runbooks/notes/archive)
-  // are only allowed for README.md. Any other direct child is a misplacement.
-  if (relPath.startsWith('internal/docs/')) {
-    const rest = relPath.slice('internal/docs/'.length);
-    if (!rest.includes('/') && relPath !== 'internal/docs/README.md') {
-      errors.push(`${relPath}: files directly under internal/docs/ are not allowed; move into rules/ designs/ plans/ runbooks/ notes/ archive/`);
-    }
-  }
-  return errors;
-}
 
-function checkFileName(relPath) {
-  const errors = [];
-  const name = path.basename(relPath);
-  if (NAME_WHITELIST.has(name)) return errors;
-
-  if (!KEBAB_RE.test(name)) {
-    errors.push(`${relPath}: file name must be lowercase kebab-case (^[a-z0-9-]+\\.md$)`);
-  }
-  if (relPath.startsWith('internal/docs/plans/') && !DATE_PREFIX_RE.test(name)) {
-    errors.push(`${relPath}: plan files must start with YYYY-MM-DD- prefix`);
-  }
-  if (relPath.startsWith('internal/docs/designs/') && DATE_PREFIX_RE.test(name)) {
-    errors.push(`${relPath}: design files must not start with YYYY-MM-DD- prefix; use a stable semantic name or move historical material to internal/docs/archive/`);
-  }
-  if (relPath.startsWith('internal/docs/') && TYPE_SUFFIX_RE.test(name)) {
-    errors.push(`${relPath}: file name must not end with Type-suffix (-plan/-design/-runbook/-note/-index); directory already conveys Type`);
-  }
-  return errors;
-}
-
-function collectStructureErrors(content, relPath, type, status) {
-  const errs = [];
-  if (type === 'plan' && status === 'active') {
-    if (!/^#{2,}\s*(Next Steps|后续步骤|下一步|后续任务)/m.test(content)) {
-      errs.push(`${relPath}: active plan must contain a "Next Steps" section (see internal/docs/rules/standard.md §4)`);
+  function inspect(file, isPublic) {
+    const { tokens, links } = read(file);
+    const rel = path.relative(root, file).replaceAll(path.sep, '/');
+    if (/^(internal\/)?docs\//.test(rel) && tokens[0]?.depth !== 1) {
+      errors.push(rel + ': start with a level-1 title');
     }
-  }
-  if (type === 'runbook') {
-    const req = ['前置条件', '步骤', '失败处理', '相关文档'];
-    const missing = req.filter(s => !new RegExp(`^#{2,}\\s*${s}`, 'm').test(content));
-    if (missing.length > 0) {
-      errs.push(`${relPath}: runbook must contain ## sections: ${missing.join(' / ')} (see internal/docs/rules/standard.md §4)`);
-    }
-  }
-  return errs;
-}
-
-function checkIndexCoverage(files) {
-  const errors = [];
-  const publicIndex = readFileSync(path.join(REPO_ROOT, 'docs/README.md'), 'utf8');
-  const internalIndexPath = path.join(REPO_ROOT, 'internal/docs/README.md');
-  const internalIndex = existsPath('internal/docs/README.md') ? readFileSync(internalIndexPath, 'utf8') : '';
-
-  for (const relPath of files) {
-    if (INDEX_FILES.has(relPath)) continue;
-    if (relPath.startsWith('docs/')) {
-      const expectedLink = `./${relPath.slice('docs/'.length)}`;
-      if (!publicIndex.includes(expectedLink)) {
-        errors.push(`docs/README.md: missing index entry for ${relPath}`);
-      }
-      continue;
-    }
-    if (relPath.startsWith('internal/docs/')) {
-      const expectedLink = `./${relPath.slice('internal/docs/'.length)}`;
-      if (internalIndex && !internalIndex.includes(expectedLink)) {
-        errors.push(`internal/docs/README.md: missing index entry for ${relPath}`);
+    if (rel.startsWith('internal/docs/runbooks/')) {
+      const sections = tokens.filter(t => t.type === 'heading' && t.depth === 2).map(t => t.text);
+      for (const section of ['前置条件', '步骤', '失败处理', '相关文档']) {
+        if (!sections.includes(section)) errors.push(rel + ': missing section ' + section);
       }
     }
+    const navigation = [];
+    for (const { type, href } of links) {
+      const target = checkLink(file, href, isPublic);
+      if (target && type === 'link') navigation.push(target);
+    }
+    return navigation;
   }
-  return errors;
+
+  function checkCodeMap(source, page) {
+    const base = path.join(root, source);
+    if (!existsSync(base)) return;
+    const rel = `internal/docs/designs/${page}.md`;
+    const file = path.join(root, rel);
+    const maps = documents.get(file)?.tokens.filter(token => {
+      const link = token.type === 'table' && token.header[0].tokens[0];
+      return link?.type === 'link' && path.resolve(path.dirname(file), link.href) === base;
+    }) ?? [];
+    if (maps.length !== 1) {
+      errors.push(`${rel}: ${maps.length ? 'duplicate' : 'missing'} code map for ${source} (link the first column header to it)`);
+      return;
+    }
+    const missing = new Set(readdirSync(base, { withFileTypes: true })
+      .filter(entry => entry.isDirectory()).map(entry => entry.name));
+    for (const [cell, purpose] of maps[0].rows) {
+      const name = cell.text.replace(/^`(.+)`$/, '$1');
+      if (!missing.delete(name)) errors.push(`${rel}: stale or duplicate row for ${source}/${name}`);
+      if (!purpose?.text.trim()) errors.push(`${rel}: describe the responsibility of ${source}/${name}`);
+    }
+    for (const name of missing) errors.push(`${rel}: add a row for ${source}/${name}`);
+  }
+
+  for (const dir of internal ? ['docs', 'internal/docs'] : ['docs']) {
+    const base = path.join(root, dir);
+    const index = path.join(base, 'README.md');
+    if (!existsSync(index)) {
+      errors.push(dir + '/README.md: missing documentation index');
+      continue;
+    }
+    const graph = new Map();
+    for (const file of filesUnder(base)) {
+      const rel = path.relative(root, file).replaceAll(path.sep, '/');
+      if (/\/(?:archives?|tasks?|plans?|handoffs?)(?:\/|\.md$)/i.test(rel)) {
+        errors.push(rel + ': keep task notes in PRs or commits and use Git for history');
+      }
+      if (/\.(?:png|jpe?g|webp|gif|avif|heic|bmp|tiff?)$/i.test(file)) images.push(rel);
+      if (file.endsWith('.md')) graph.set(file, inspect(file, dir === 'docs'));
+    }
+    // A reference from an orphan or a code sample does not make a page discoverable.
+    const reachable = new Set([index]);
+    for (const file of reachable) {
+      for (const link of graph.get(file) || []) if (graph.has(link)) reachable.add(link);
+    }
+    for (const file of graph.keys()) {
+      if (!reachable.has(file)) errors.push(path.relative(root, file) + ': unreachable from ' + dir + '/README.md');
+    }
+  }
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const isPublic = entry.name.startsWith('README');
+    if (isPublic || internal) inspect(path.join(root, entry.name), isPublic);
+  }
+  for (const image of images) {
+    if (!publicAssets.has(image)) errors.push(image + ': keep only images in docs/assets linked from public guides or READMEs');
+  }
+  if (internal) {
+    checkCodeMap('src/lib/features', 'frontend-design-system');
+    checkCodeMap('src-tauri/src/domains', 'backend');
+    for (const dir of ['.agents', '.github', '.codex/skills', 'tests/scenarios']) {
+      const base = path.join(root, dir);
+      if (existsSync(base)) for (const file of filesUnder(base, '.md')) inspect(file, false);
+    }
+  }
+  return { errors, count: documents.size };
 }
 
-function main() {
-  const allMarkdown = DOC_ROOTS.flatMap(root => walkMarkdownFiles(path.join(REPO_ROOT, root)));
-  const governedFiles = allMarkdown.filter(isGovernedDoc).sort();
-  const errors = [];
-
-  for (const relPath of governedFiles) {
-    const content = readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
-    const { errors: headerErrors, fields } = parseHeader(content, relPath);
-    errors.push(...headerErrors);
-    errors.push(...checkFileName(relPath));
-    if (fields.has('Type')) {
-      errors.push(...checkDirTypeBinding(relPath, fields.get('Type')));
-    }
-    if (fields.get('Status') === 'active') {
-      errors.push(...checkForbiddenRefs(content, relPath));
-    }
-    if (fields.has('Type') && fields.has('Status')) {
-      errors.push(...collectStructureErrors(content, relPath, fields.get('Type'), fields.get('Status')));
-    }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { errors, count } = checkDocs(path.resolve(import.meta.dirname, '..'));
+  if (errors.length) {
+    console.error(errors.join('\n'));
+    process.exitCode = 1;
+  } else {
+    console.log('Documentation checks passed for ' + count + ' Markdown files.');
   }
-
-  errors.push(...checkIndexCoverage(governedFiles));
-
-  if (errors.length > 0) {
-    console.error('Documentation checks failed:\n');
-    for (const error of errors) console.error(`- ${error}`);
-    process.exit(1);
-  }
-
-  console.log(`Documentation checks passed for ${governedFiles.length} governed docs.`);
 }
-
-main();

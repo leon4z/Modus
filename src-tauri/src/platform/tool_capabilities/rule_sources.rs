@@ -41,6 +41,9 @@ pub struct RuleDiscoveryPolicy {
     pub source: PathBuf,
     pub source_kind: RuleDiscoverySourceKind,
     pub recursive: bool,
+    pub max_directory_depth: Option<usize>,
+    pub case_sensitive_extensions: bool,
+    pub skip_memory_files: bool,
     pub eligible_extensions: Vec<&'static str>,
     pub exclude_roots: Vec<PathBuf>,
     pub root_group: String,
@@ -185,18 +188,32 @@ fn rule_policies_for_adapter(
                 .filter(|root| !source.starts_with(root))
                 .cloned()
                 .collect();
-            let root_group =
-                if source_kind == RuleDiscoverySourceKind::Directory && directory_count > 1 {
-                    source
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                };
+            let grouped_grok_sources = adapter_id == "cursor"
+                && matches!(
+                    capability.id.as_str(),
+                    "cursor-user-rules" | "grok-user-rules"
+                );
+            let grok_rules = adapter_id == "cursor" && capability.id == "grok-user-rules";
+            let trae_rules =
+                matches!(adapter_id, "trae" | "trae-cn") && capability.id == "user-rules";
+            let kiro_rules = adapter_id == "kiro" && capability.id == "global-steering";
+            let root_group = if grouped_grok_sources {
+                capability.label.clone()
+            } else if source_kind == RuleDiscoverySourceKind::Directory && directory_count > 1 {
+                source
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             RuleDiscoveryPolicy {
                 eligible_extensions: eligible_extensions(&capability),
-                recursive: !(adapter_id == "antigravity-2" && capability.id == "direct-rule-files"),
+                recursive: !grok_rules
+                    && !(adapter_id == "antigravity-2" && capability.id == "direct-rule-files"),
+                max_directory_depth: trae_rules.then_some(3),
+                case_sensitive_extensions: trae_rules || kiro_rules,
+                skip_memory_files: adapter_id == "openclaw",
                 capability,
                 source,
                 source_kind,
@@ -230,12 +247,13 @@ pub fn rule_capabilities_matching_path_for_adapter(
     capabilities: &[ToolCapability],
     path: &Path,
 ) -> Vec<ToolCapability> {
-    rule_file_capabilities_matching_path_for_adapter_action(
-        adapter_id,
-        capabilities,
-        path,
-        &ToolCapabilityAction::Create,
-    )
+    // An existing fixed file can be editable without permission to recreate it.
+    let action = if path.is_file() {
+        ToolCapabilityAction::Save
+    } else {
+        ToolCapabilityAction::Create
+    };
+    rule_file_capabilities_matching_path_for_adapter_action(adapter_id, capabilities, path, &action)
 }
 
 pub fn rule_file_capabilities_matching_path_for_adapter_action(
@@ -331,6 +349,14 @@ fn non_rule_exclusion_roots(capabilities: &[ToolCapability]) -> Vec<PathBuf> {
 
 fn eligible_extensions(capability: &ToolCapability) -> Vec<&'static str> {
     match capability.format {
+        ToolCapabilityFormat::Mdc
+            if matches!(
+                capability.id.as_str(),
+                "cursor-user-rules" | "user-rules-directory" | "qoder-user-rules"
+            ) =>
+        {
+            vec!["mdc", "md"]
+        }
         ToolCapabilityFormat::Mdc => vec!["mdc"],
         ToolCapabilityFormat::Markdown
         | ToolCapabilityFormat::InstructionsMarkdown
@@ -345,7 +371,8 @@ fn policy_matches_path(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
         RuleDiscoverySourceKind::Directory => {
             path.starts_with(&policy.source)
                 && (policy.recursive || path.parent() == Some(policy.source.as_path()))
-                && is_eligible_policy_file(policy, path)
+                && policy_allows_file_depth(policy, path)
+                && is_eligible_policy_file_for_action(policy, path)
                 && !is_excluded(policy, path)
         }
     }
@@ -353,8 +380,33 @@ fn policy_matches_path(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
 
 fn directory_policy_matches_path(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
     policy.source_kind == RuleDiscoverySourceKind::Directory
+        && (policy.recursive || path == policy.source)
         && path.starts_with(&policy.source)
+        && policy_allows_directory_depth(policy, path)
         && !is_excluded(policy, path)
+}
+
+fn policy_allows_directory_depth(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
+    let Some(max_depth) = policy.max_directory_depth else {
+        return true;
+    };
+    let Ok(relative) = path.strip_prefix(&policy.source) else {
+        return false;
+    };
+    relative.components().count() <= max_depth
+}
+
+fn policy_allows_file_depth(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
+    let Some(max_depth) = policy.max_directory_depth else {
+        return true;
+    };
+    let Ok(relative) = path.strip_prefix(&policy.source) else {
+        return false;
+    };
+    relative
+        .parent()
+        .map_or(0, |parent| parent.components().count())
+        <= max_depth
 }
 
 fn is_excluded(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
@@ -372,11 +424,22 @@ fn discover_directory(
     discovery: &mut RuleSourceDiscovery,
     protected: &crate::platform::tool_catalog::availability::ProtectedSources,
 ) -> Result<(), String> {
-    if protected.blocks(dir, false) || !dir.exists() {
+    if protected.blocks(dir, false)
+        || !dir.exists()
+        || !crate::platform::config_writeback::Snapshot::is_direct(dir)
+    {
         return Ok(());
     }
     if !dir.is_dir() {
-        discover_file(policy, dir, &policy.root_group, true, seen, discovery, protected);
+        discover_file(
+            policy,
+            dir,
+            &policy.root_group,
+            true,
+            seen,
+            discovery,
+            protected,
+        );
         return Ok(());
     }
     if is_excluded(policy, &normalized_path(dir)) {
@@ -395,10 +458,12 @@ fn discover_directory(
     paths.sort();
 
     for path in paths {
-        if protected.blocks(&path, false) {
+        if protected.blocks(&path, false) || path.is_symlink() {
             continue;
         }
         if path.is_dir() {
+            // Keep existing, out-of-range user files visible for diagnosis.
+            // Depth and case limits are enforced separately for mutations.
             if policy.recursive {
                 push_directory_source(policy, root, &path, seen, discovery);
                 discover_directory(policy, root, &path, seen, discovery, protected)?;
@@ -553,6 +618,26 @@ fn push_unreadable_source(
 }
 
 fn is_eligible_policy_file(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
+    is_eligible_policy_file_with_case(policy, path, false)
+}
+
+fn is_eligible_policy_file_for_action(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
+    is_eligible_policy_file_with_case(policy, path, policy.case_sensitive_extensions)
+}
+
+fn is_eligible_policy_file_with_case(
+    policy: &RuleDiscoveryPolicy,
+    path: &Path,
+    case_sensitive: bool,
+) -> bool {
+    if policy.skip_memory_files
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("MEMORY.md"))
+    {
+        return false;
+    }
     if matches!(
         policy.capability.format,
         ToolCapabilityFormat::InstructionsMarkdown
@@ -567,10 +652,13 @@ fn is_eligible_policy_file(policy: &RuleDiscoveryPolicy, path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
         return false;
     };
-    policy
-        .eligible_extensions
-        .iter()
-        .any(|eligible| ext.eq_ignore_ascii_case(eligible))
+    policy.eligible_extensions.iter().any(|eligible| {
+        if case_sensitive {
+            ext == *eligible
+        } else {
+            ext.eq_ignore_ascii_case(eligible)
+        }
+    })
 }
 
 #[cfg(test)]

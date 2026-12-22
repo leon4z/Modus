@@ -1,5 +1,6 @@
 <script>
   // RulesModule owns the Rules page behavior while the main page remains the section shell.
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
@@ -12,13 +13,19 @@
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import SourceReadModeToggle from "$lib/shared/components/SourceReadModeToggle.svelte";
+  import StopRuleSyncDialog from "./StopRuleSyncDialog.svelte";
+  import { confirmImpact, impactLines } from "../domain/rulePreview.js";
+  import { ruleFileTree, ruleTreeEntry } from "../domain/ruleFileTree.js";
   import CopyModal from "$lib/features/rules/components/CopyModal.svelte";
-  import { Plus, RefreshCw, Search, X, ArrowDownToLine, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, Unlink, FilePlus, FolderPlus, Trash2, FileCheck2 } from "lucide-svelte";
+  import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderPlus, Trash2, FileCheck2 } from "lucide-svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { get } from "svelte/store";
-  import { activeRulesTab, activeTool, activeToolId, managedTools, pendingSubTab, getToolName, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setToolCapabilityOverrides, summarizeEffectiveToolCapabilities } from "$lib/features/tools/index.js";
+  import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
+  import { activeView, activeRulesTab, activeTool, activeToolId, clientLabelsForPaths, uniqueSourceFiles, managedTools, pendingSubTab, getToolName, isWorkBuddy, workBuddyToolIds, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setToolCapabilityOverrides, summarizeEffectiveToolCapabilities } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { formatPath } from "$lib/shared/utils/utils.js";
   import {
+    previewRuleChange,
     listDefaultRules,
     getDefaultRuleInjectionBaselines,
     setDefaultRuleInjectionBaselines,
@@ -33,6 +40,7 @@
     readRuleContent,
     getManagedRulesState,
     leaveRuleManagementTargets,
+    adoptRuleManagementTargets,
     diffRules,
   } from "$lib/features/rules/api/rules.js";
   import { logAppEvent } from "$lib/shared/logging/appLogger.js";
@@ -102,6 +110,8 @@
   /** @param {any} rule */
   async function openToolRuleDetail(rule) {
     const run = startRulesRun("open-tool-rule");
+    const requestTool = currentTool?.id;
+    const request = ++openRequest;
     if (!rule) {
       finishAndRecordModulePerformanceRun(run, "partial");
       return;
@@ -117,9 +127,14 @@
     }
     selectedToolRule = { ...rule, content: typeof rule.content === "string" ? rule.content : "" };
     try {
-      const freshContent = await trackModulePerformanceRequest(run, "tool-rule-read", () => readRuleContent(rule.path));
-      if (typeof freshContent === "string") {
-        const freshRule = { ...rule, content: freshContent };
+      const opened = await trackModulePerformanceRequest(run, "tool-rule-read", () => readRuleContent(rule.path));
+      if (request !== openRequest || currentTool?.id !== requestTool || activeToolRule?.path !== rule.path || isSingleToolRuleDirty) {
+        finishAndRecordModulePerformanceRun(run, "partial");
+        return;
+      }
+      if (typeof opened?.content === "string") {
+        const freshContent = opened.content;
+        const freshRule = { ...rule, content: freshContent, identity: opened.identity };
         selectedToolRule = freshRule;
         syncLoadedToolRuleContent(freshRule, freshContent);
       }
@@ -136,7 +151,7 @@
         targetPath: rule.path,
       });
     } catch {
-      selectedToolRule = rule; // fallback to cached
+      if (request === openRequest && currentTool?.id === requestTool && activeToolRule?.path === rule.path) selectedToolRule = rule;
       markModulePerformance(run, "tool-rule-fallback", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       finishAndRecordModulePerformanceRun(run, "partial");
       await logAppEvent({
@@ -163,7 +178,9 @@
   let autoSelectToolRuleKey = $state("");
   let toolRuleContextKey = $state("");
 
-  // Folder-backed rule groups should expose the useful files by default.
+  let openRequest = 0;
+  let conflict = $state(false);
+
   let collapsedGroups = $state(new Set());
   /** @param {string} group */
   function toggleGroup(group) {
@@ -181,140 +198,31 @@
     return !isCollapsed(group);
   }
 
+  let toolRuleEntries = $derived.by(() => {
+    const rules = Array.isArray(currentTool?.rule_sources) ? currentTool.rule_sources : [];
+    const created = selectedToolRule;
+    const entries = created?.isNewlyCreated && created.path && created.toolId === currentTool?.id
+      && !rules.some((/** @type {any} */ rule) => rule.path === created.path) ? [...rules, created] : rules;
+    return uniqueSourceFiles(entries).map(ruleTreeEntry);
+  });
+  let toolRuleFiles = $derived(toolRuleEntries.filter((/** @type {any} */ rule) => !isRuleDirectoryPlaceholder(rule)));
+  let ruleClientLabels = $derived(clientLabelsForPaths(currentTool, "rule", toolRuleFiles.map(rule => rule.path)));
+  let readableToolRules = $derived(toolRuleFiles.filter((/** @type {any} */ rule) => !isRuleUnreadable(rule)));
+
   let toolRuleTreeRows = $derived.by(() => {
     if (!currentTool) return [];
-    let rules = currentTool.rule_sources || [];
-    if (selectedToolRule?.isNewlyCreated && selectedToolRule.toolId === currentTool.id && selectedToolRule.path) {
-      const createdRule = {
-        ...selectedToolRule,
-        label: selectedToolRule.label || baseName(selectedToolRule.path),
-      };
-      if (!rules.some((/** @type {any} */ rule) => rule.path === createdRule.path)) {
-        rules = [...rules, createdRule];
-      }
-    }
+    const rules = toolRuleEntries;
     const localDirectories = localToolRuleDirectoriesByTool[currentTool.id] || [];
     if (!rules.some((/** @type {any} */ rule) => !isRuleUnreadable(rule) || isRuleDirectoryPlaceholder(rule)) && localDirectories.length === 0) return [];
-    /** @type {Map<string, { id: string, label: string, path: string, depth: number, files: any[], children: string[], count: number }>} */
-    const directories = new Map();
-    /** @type {any[]} */
-    const rootFiles = [];
-    /** @param {string} id @param {string} [path] */
-    const ensureDirectory = (id, path = "") => {
-      if (directories.has(id)) {
-        const existing = directories.get(id);
-        if (existing && path && !existing.path) existing.path = path;
-        return existing;
-      }
-      const segments = id.split("/").filter(Boolean);
-      const parent = segments.length > 1 ? segments.slice(0, -1).join("/") : "";
-      const node = {
-        id,
-        label: segments.at(-1) || id,
-        path,
-        depth: Math.max(0, segments.length - 1),
-        files: [],
-        children: [],
-        count: 0,
-      };
-      directories.set(id, node);
-      if (parent) {
-        const parentPath = path ? ancestorDir(path, segments.length - parent.split("/").filter(Boolean).length) : "";
-        const parentNode = ensureDirectory(parent, parentPath);
-        if (parentNode && !parentNode.children.includes(id)) parentNode.children.push(id);
-      }
-      return node;
-    };
-
-    for (const rule of rules) {
-      if (isRuleDirectoryPlaceholder(rule)) {
-        const key = rule.group || baseName(rule.path || "");
-        const segments = key.split("/").filter(Boolean);
-        if (!segments.length) continue;
-        const directoryPath = withoutTrailingSlash(rule.path || "");
-        for (let index = 1; index <= segments.length; index += 1) {
-          const id = segments.slice(0, index).join("/");
-          ensureDirectory(id, directoryPath ? ancestorDir(directoryPath, segments.length - index) : "");
-        }
-        continue;
-      }
-      const key = rule.group || "";
-      const segments = key.split("/").filter(Boolean);
-      if (!segments.length) {
-        rootFiles.push(rule);
-        continue;
-      }
-      const fileDir = dirName(rule.path || "");
-      for (let index = 1; index <= segments.length; index += 1) {
-        const id = segments.slice(0, index).join("/");
-        ensureDirectory(id, fileDir ? ancestorDir(fileDir, segments.length - index) : "");
-      }
-      ensureDirectory(key)?.files.push(rule);
-    }
-    for (const entry of localDirectories) {
-      const segments = String(entry.id || "").split("/").filter(Boolean);
-      for (let index = 1; index <= segments.length; index += 1) {
-        const id = segments.slice(0, index).join("/");
-        ensureDirectory(id, ancestorDir(entry.path, segments.length - index));
-      }
-    }
-    const sortRules = (/** @type {any[]} */ entries) => entries.sort((a, b) => String(a.label || "").localeCompare(String(b.label || "")) || String(a.path || "").localeCompare(String(b.path || "")));
-    for (const node of directories.values()) {
-      node.files = sortRules(node.files);
-      node.children.sort((a, b) => (directories.get(a)?.label || a).localeCompare(directories.get(b)?.label || b));
-    }
-    /** @param {string} id */
-    const countFiles = (id) => {
-      const node = directories.get(id);
-      if (!node) return 0;
-      node.count = node.files.length + node.children.reduce((total, childId) => total + countFiles(childId), 0);
-      return node.count;
-    };
-    for (const id of Array.from(directories.keys()).filter((id) => !id.includes("/"))) {
-      countFiles(id);
-    }
-    /** @type {any[]} */
-    const rows = sortRules(rootFiles).map((rule) => ({ type: "file", rule, depth: 0 }));
-    /** @param {string} id */
-    const appendDirectory = (id) => {
-      const node = directories.get(id);
-      if (!node) return;
-      rows.push({ type: "directory", ...node });
-      if (!isToolRuleDirectoryExpanded(id)) return;
-      for (const file of node.files) {
-        rows.push({ type: "file", rule: file, depth: node.depth + 1 });
-      }
-      for (const childId of node.children) appendDirectory(childId);
-    };
-    for (const id of Array.from(directories.keys()).filter((id) => !id.includes("/")).sort((a, b) => (directories.get(a)?.label || a).localeCompare(directories.get(b)?.label || b))) {
-      appendDirectory(id);
-    }
-    return rows;
+    return ruleFileTree(currentTool, rules, localDirectories, getCertifiedGlobalRuleTarget(currentTool), $t, isToolRuleDirectoryExpanded);
   });
-  let unfilteredToolRules = $derived.by(() => {
-    let rules = (Array.isArray(currentTool?.rule_sources) ? currentTool.rule_sources : [])
-      .filter((/** @type {any} */ rule) => !isRuleDirectoryPlaceholder(rule));
-    if (selectedToolRule?.isNewlyCreated && selectedToolRule.toolId === currentTool?.id && selectedToolRule.path) {
-      const createdRule = {
-        ...selectedToolRule,
-        label: selectedToolRule.label || baseName(selectedToolRule.path),
-      };
-      if (!rules.some((/** @type {any} */ rule) => rule.path === createdRule.path)) {
-        rules = [...rules, createdRule];
-      }
-    }
-    return rules;
-  });
-  let filteredToolRules = $derived.by(() => {
-    const rules = unfilteredToolRules;
-    return rules;
-  });
-  let readableToolRules = $derived(filteredToolRules.filter((/** @type {any} */ rule) => !isRuleUnreadable(rule)));
   let ruleCreateDialogOpen = $state(false);
   let ruleCreateDialogToolId = $state("");
   let ruleCreateDialogLocationId = $state("");
   let ruleCreateDialogFileName = $state("");
   let ruleCreateDialogUseChildDir = $state(false);
+  let childDirInput = $state(/** @type {HTMLInputElement | undefined} */ (undefined));
+  let addChildDirButton = $state(/** @type {HTMLButtonElement | undefined} */ (undefined));
   let ruleCreateDialogChildDirName = $state("");
   let toolRuleCreateMsg = $state("");
   let toolRuleCreateMsgTimer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
@@ -343,6 +251,7 @@
     }
     const rule = row.rule;
     const injectionTarget = isEffectiveGlobalRuleTargetPath(rule.path || "");
+    const client = ruleClientLabels.get(rule.path) || "";
     return {
       id: `file:${rule.path || rule.label}`,
       kind: "file",
@@ -351,9 +260,11 @@
       depth: row.depth,
       selected: Boolean(activeToolRule?.path && activeToolRule.path === rule.path),
       abnormal: isRuleUnreadable(rule),
-      meta: injectionTarget ? $t("rules.tool.injection_target_marker") : "",
+      title: rule.path,
+      meta: [client, injectionTarget ? $t("rules.tool.injection_target_marker") : ""].filter(Boolean).join(" · "),
       ariaLabel: [
         rule.label,
+        client,
         isRuleUnreadable(rule) ? $t("rules.tool.unreadable") : "",
         injectionTarget ? $t("rules.tool.injection_target_marker") : "",
       ].filter(Boolean).join(" "),
@@ -377,10 +288,15 @@
   let toolRuleSearchAutoOpenKey = $state("");
   let ruleSearchInput = $state(/** @type {HTMLInputElement | undefined} */ (undefined));
   let toolRuleSearchAnchor = $state(/** @type {HTMLDivElement | undefined} */ (undefined));
+  let singleToolRuleReadOnly = $derived(Boolean(
+    activeToolRule?.path && !activeToolRule.isNewlyCreated
+    && toolRulePathAllowsAction(currentTool, activeToolRule.path, "view")
+    && !toolRulePathAllowsAction(currentTool, activeToolRule.path, "save")
+  ));
   let isSingleToolRuleMarkdown = $derived(Boolean(activeToolRule?.path?.toLowerCase().endsWith(".md")));
   let isSingleToolRuleDirty = $derived(String(singleToolRuleContent ?? "") !== String(singleToolRuleOriginal ?? ""));
   let singleToolRuleLineCount = $derived(String(singleToolRuleContent ?? "").split("\n").length);
-  let toolRuleSearchFiles = $derived(unfilteredToolRules.map((/** @type {any} */ rule) => ({
+  let toolRuleSearchFiles = $derived(toolRuleFiles.map((/** @type {any} */ rule) => ({
     id: rule.path || rule.label,
     label: rule.label || baseName(rule.path || ""),
     path: rule.path || "",
@@ -455,14 +371,9 @@
 
   /** @param {any} rule */
   function expandToolRuleForRule(rule) {
-    const group = String(rule?.group || "").trim();
-    if (!group) return;
-    const parts = group.split("/").filter(Boolean);
-    if (parts.length === 0) return;
     const next = new Set(collapsedGroups);
-    const toolId = currentTool?.id || "";
-    for (let index = 1; index <= parts.length; index += 1) {
-      next.delete(`${toolId}:${parts.slice(0, index).join("/")}`);
+    for (let dir = dirName(rule.path); dir; dir = dirName(dir)) {
+      next.delete(`${currentTool?.id || ""}:${dir}`);
     }
     collapsedGroups = next;
   }
@@ -528,14 +439,6 @@
     return parent.startsWith(`${root}/`) ? parent.slice(root.length + 1) : "";
   }
 
-  /** @param {string} path @param {number} levels */
-  function ancestorDir(path, levels) {
-    let current = stripCapabilityPath(path).replace(/\/+$/, "");
-    for (let index = 0; index < levels; index += 1) {
-      current = dirName(current);
-    }
-    return current;
-  }
 
   /** @param {string} path */
   function withoutTrailingSlash(path) {
@@ -616,14 +519,14 @@
   }
 
   /** @param {any} capability */
+  function isFlatRuleDirectory(capability) {
+    return ["direct-rule-files", "grok-user-rules"].includes(capability.id);
+  }
+
+  /** @param {any} capability */
   function ruleFileDefaultSuffix(capability) {
     if (capability?.format === "mdc") return ".mdc";
     return capability?.format === "instructions_markdown" ? ".instructions.md" : ".md";
-  }
-
-  /** @param {string} suffix */
-  function ruleFilePlaceholderForSuffix(suffix) {
-    return $t("rules.tool.create_name_placeholder");
   }
 
   /** @param {string} name */
@@ -719,6 +622,13 @@
     const projection = projectCapability(tool?.id || "", "rules", capability);
     const sourcePath = stripCapabilityPath(projection?.evidence?.source_path || capability?.source_path || "");
     const sourceIsDirectory = capability?.format === "directory" || looksLikeDirectory(sourcePath);
+    if (action !== "view" && sourceIsDirectory && ["user-rules", "global-steering"].includes(capability.id) && ["trae", "trae-cn", "kiro"].includes(tool?.id) && !directoryTarget && !path.endsWith(".md")) return false;
+    if (action !== "view" && sourceIsDirectory && capability.id === "user-rules" && ["trae", "trae-cn"].includes(tool?.id)) {
+      const root = sourcePathSuffix(sourcePath) || sourcePath;
+      const start = path.indexOf(root + "/");
+      const depth = start < 0 ? 0 : path.slice(start + root.length).split("/").filter(Boolean).length;
+      if (depth > (directoryTarget ? 3 : 4)) return false;
+    }
     return isToolRuleSourceProjection(projection)
       && projectionAllowsAction(projection, action)
       && Boolean(sourcePath)
@@ -769,6 +679,8 @@
     const path = rule?.path || "";
     if (!path || isRuleUnreadable(rule)) return false;
     if (isEffectiveGlobalRuleTargetPath(path)) return false;
+    if (currentTool.id === "pi-agent" && ["APPEND_SYSTEM.md", "SYSTEM.md"].includes(baseName(path))) return false;
+    if (currentTool.id === "openclaw" && baseName(path) === "MEMORY.md") return false;
     if (isDeclaredFixedToolRuleFile(path) && !isCertifiedGlobalRuleTargetPath(path)) return false;
     return toolRulePathAllowsAction(currentTool, path, "save", false);
   }
@@ -813,7 +725,7 @@
 
   let hasToolRuleSourceRoot = $derived.by(() => {
     if (!currentTool) return false;
-    if (unfilteredToolRules.length > 0) return true;
+    if (toolRuleFiles.length > 0) return true;
     return (currentTool.capabilities || []).some((/** @type {any} */ capability) => isToolRuleSourceCapability(currentTool, capability));
   });
 
@@ -835,6 +747,7 @@
           label: capability.label || filename || $t("rules.tool.create_rule_file"),
           path,
           filename: isDirectory ? "" : filename,
+          flat: isFlatRuleDirectory(capability),
           fileSuffix: ruleFileDefaultSuffix(capability),
         };
       })
@@ -867,27 +780,20 @@
     const label = $t(key);
     return label === key ? $t("rules.tool.prompt_no_rule_source") : label;
   }
-  let ruleCreateToolTargets = $derived.by(() => {
-    return ($managedTools || [])
-      .map((/** @type {any} */ tool) => ({ tool, options: getToolRuleCreateOptions(tool) }))
-      .filter((/** @type {any} */ entry) => entry.options.length > 0)
-      .sort((a, b) => String(a.tool?.name || a.tool?.id || "").localeCompare(String(b.tool?.name || b.tool?.id || "")));
-  });
-  let toolRuleEmptyDescription = $derived.by(() => {
-    return rulePromptText(currentToolRulePromptDecision);
-  });
-  let selectedRuleCreateToolTarget = $derived(
-    ruleCreateToolTargets.find((/** @type {any} */ entry) => entry.tool?.id === ruleCreateDialogToolId) || ruleCreateToolTargets[0] || null
-  );
-  let ruleCreateLocationOptions = $derived(selectedRuleCreateToolTarget?.options || []);
+  let accountUnknown = $derived(currentTool && isWorkBuddy(currentTool.id) && !effectiveGlobalRuleTargetPath(currentTool));
+  let needsRulePath = $derived(currentTool && currentToolRulePromptDecision.reason === "no_rule_source"
+    && !effectiveGlobalRuleTargetPath(currentTool));
   let selectedToolRuleCreateOption = $derived(
-    ruleCreateLocationOptions.find((/** @type {any} */ option) => option.id === ruleCreateDialogLocationId) || ruleCreateLocationOptions[0] || null
+    toolRuleCreateOptions.find((/** @type {any} */ option) => option.id === ruleCreateDialogLocationId)
   );
-  let ruleCreateNamePlaceholder = $derived(ruleFilePlaceholderForSuffix(selectedToolRuleCreateOption?.fileSuffix || ".md"));
-  /** @param {any} option */
-  function toolRuleCreateLocationLabel(option) {
-    return option?.path || "";
+
+  function openRuleSettings() {
+    if (!currentTool) return;
+    activeSettingsTab.set("tools");
+    focusedSettingsToolId.set(currentTool.id);
+    activeView.set("settings");
   }
+
   let ruleCreateResolvedFileName = $derived.by(() => {
     if (!selectedToolRuleCreateOption) return "";
     return selectedToolRuleCreateOption.kind === "directory"
@@ -907,14 +813,14 @@
     return joinRulePath(parent, ruleCreateResolvedFileName);
   });
   let ruleCreateTargetExists = $derived.by(() => {
-    if (!selectedRuleCreateToolTarget?.tool || !ruleCreateDraftPath) return false;
-    return toolRulePathKnownForTool(selectedRuleCreateToolTarget.tool, ruleCreateDraftPath, { caseInsensitive: true });
+    if (!currentTool || !ruleCreateDraftPath) return false;
+    return toolRulePathKnownForTool(currentTool, ruleCreateDraftPath, { caseInsensitive: true });
   });
   let ruleCreateValidationMessage = $derived.by(() => {
-    if (!selectedRuleCreateToolTarget?.tool) return "";
+    if (!currentTool) return "";
     if (!selectedToolRuleCreateOption) return $t("rules.tool.create_dialog_no_location");
-    if (selectedToolRuleCreateOption.kind === "directory" && !ruleCreateResolvedFileName) return $t("rules.tool.create_dialog_file_required");
-    if (ruleCreateDialogUseChildDir && !ruleCreateResolvedChildDir) return $t("rules.tool.create_dialog_folder_required");
+    if (selectedToolRuleCreateOption.kind === "directory" && ruleCreateDialogFileName && !ruleCreateResolvedFileName) return $t("rules.tool.create_dialog_file_required");
+    if (ruleCreateDialogUseChildDir && ruleCreateDialogChildDirName && !ruleCreateResolvedChildDir) return $t("rules.tool.create_dialog_folder_required");
     if (ruleCreateTargetExists) return $t("rules.tool.create_dialog_file_exists");
     return "";
   });
@@ -956,6 +862,7 @@
     const key = `${rulesTab}:${currentTool?.id || ""}`;
     if (key === toolRuleContextKey) return;
     toolRuleContextKey = key;
+    autoSelectToolRuleKey = "";
     if (!(rulesTab === "tool" && selectedToolRule?.isNewlyCreated && selectedToolRule?.toolId === currentTool?.id)) {
       if (activeToolRule?.isNewlyCreated) {
         activeToolRule.isNewlyCreated = false;
@@ -966,15 +873,44 @@
     ruleCreateDialogOpen = false;
   });
 
+  // A focus refresh may switch accounts without changing the active tool.
+  // Follow the previous target only when the user was viewing it, never a draft.
+  /** @type {Map<string, string>} */
+  const previousWorkBuddyTargets = new Map();
+  $effect(() => {
+    let changed = false;
+    for (const id of workBuddyToolIds) {
+      const target = effectiveGlobalRuleTargetPath($managedTools.find(tool => tool.id === id));
+      const previous = previousWorkBuddyTargets.get(id);
+      previousWorkBuddyTargets.set(id, target);
+      if (previous === undefined || previous === target) continue;
+      changed = true;
+      untrack(() => {
+        const viewing = rulesTab === "tool" && currentTool?.id === id;
+        if (!previous || !target || (viewing && isSingleToolRuleEditing)) return;
+        if (selectedToolRulePathByTool[id] !== previous) return;
+        selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [id]: target };
+        if (viewing && selectedToolRule?.path === previous && readableToolRules.some(rule => rule.path === target)) {
+          selectedToolRule = null;
+          autoSelectToolRuleKey = "";
+        }
+      });
+    }
+    if (changed && rulesTab === "global") untrack(() => void refreshManagedRulesState());
+  });
+
   $effect(() => {
     if (rulesTab !== "tool" || !currentTool?.id || ruleCreateDialogOpen || activeToolRule?.isNewlyCreated) return;
+    if (isSingleToolRuleEditing && isSingleToolRuleDirty) return;
     if (readableToolRules.length === 0) {
       if (selectedToolRule && !selectedToolRule.isNewlyCreated) selectedToolRule = null;
       return;
     }
     if (selectedToolRule && readableToolRules.some((/** @type {any} */ rule) => rule.path === selectedToolRule.path)) return;
     const rememberedPath = selectedToolRulePathByTool[currentTool.id];
-    const nextRule = readableToolRules.find((/** @type {any} */ rule) => rule.path === rememberedPath) || readableToolRules[0];
+    const nextRule = readableToolRules.find((/** @type {any} */ rule) => rule.path === rememberedPath)
+      || readableToolRules.find((/** @type {any} */ rule) => isEffectiveGlobalRuleTargetPath(rule.path))
+      || readableToolRules[0];
     if (!nextRule) return;
     const key = `${currentTool.id}:${globalSearchQuery.trim()}:${nextRule.path || ""}`;
     if (key === autoSelectToolRuleKey) return;
@@ -986,6 +922,7 @@
     const key = activeToolRule ? `${currentTool?.id || ""}:${activeToolRule.path || ""}` : "";
     if (key === singleToolRuleKey) return;
     singleToolRuleKey = key;
+    conflict = false;
     singleToolRuleContent = activeToolRule?.content || "";
     singleToolRuleOriginal = activeToolRule?.content || "";
     singleToolRuleMsg = "";
@@ -996,19 +933,30 @@
   function cancelSingleToolRuleEdit() {
     isSingleToolRuleEditing = false;
     singleToolRuleContent = singleToolRuleOriginal;
+    conflict = false;
     singleToolRuleMsg = "";
   }
 
   async function saveSingleToolRule() {
-    if (!activeToolRule?.path || !currentTool?.id) return;
+    if (singleToolRuleSaving || !activeToolRule?.path || !currentTool?.id || singleToolRuleReadOnly) return;
     singleToolRuleSaving = true;
     singleToolRuleMsg = "";
     const wasNewlyCreated = Boolean(activeToolRule.isNewlyCreated);
     const savedToolId = currentTool.id;
     const savedRulePath = activeToolRule.path;
     try {
-      await writeRule(currentTool.id, activeToolRule.path, singleToolRuleContent);
-      activeToolRule.content = singleToolRuleContent;
+      const draft = singleToolRuleContent, original = singleToolRuleOriginal;
+      const identity = activeToolRule.identity;
+      const preview = await previewRuleChange(savedToolId, savedRulePath, "save", draft);
+      if (!(await confirmImpact($t, ruleFileConfirmDialog, preview, { identity }))) return;
+      if (activeToolRule?.path !== savedRulePath || currentTool?.id !== savedToolId || singleToolRuleContent !== draft) return;
+      const savedIdentity = await writeRule(savedToolId, savedRulePath, draft, original, preview.revision);
+      if (activeToolRule?.path !== savedRulePath || currentTool?.id !== savedToolId) return;
+      activeToolRule.content = draft;
+      activeToolRule.identity = savedIdentity;
+      conflict = false;
+      singleToolRuleOriginal = draft;
+      if (singleToolRuleContent !== draft) return;
       activeToolRule.isNewlyCreated = false;
       singleToolRuleOriginal = singleToolRuleContent;
       isSingleToolRuleEditing = false;
@@ -1019,7 +967,7 @@
           : null;
         const createdRule = (refreshedTool?.rule_sources || []).find((/** @type {any} */ rule) => rule.path === savedRulePath);
         if (createdRule) {
-          selectedToolRule = { ...createdRule, content: createdRule.content ?? singleToolRuleContent };
+          selectedToolRule = { ...createdRule, content: draft, identity: savedIdentity };
           selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [savedToolId]: savedRulePath };
         } else if ((refreshedTool?.rule_sources || []).length > 1) {
           selectedToolRule = null;
@@ -1035,7 +983,8 @@
         targetPath: savedRulePath,
       });
     } catch (e) {
-      singleToolRuleMsg = String(e);
+      conflict = String(e) === "configuration_changed";
+      singleToolRuleMsg = String(e) === "configuration_changed" ? $t("rules.msg.source_changed") : String(e);
       await logAppEvent({
         level: "error",
         category: "rules",
@@ -1053,17 +1002,8 @@
 
   $effect(() => {
     if (!ruleCreateDialogOpen) return;
-    if (!selectedRuleCreateToolTarget?.tool) {
-      ruleCreateDialogToolId = "";
-      ruleCreateDialogLocationId = "";
-      return;
-    }
-    if (ruleCreateDialogToolId !== selectedRuleCreateToolTarget.tool.id) {
-      ruleCreateDialogToolId = selectedRuleCreateToolTarget.tool.id;
-    }
-    if (!selectedToolRuleCreateOption && ruleCreateLocationOptions[0]) {
-      selectToolRuleCreateOption(ruleCreateLocationOptions[0].id);
-    }
+    // A refresh can change the active account or remove a creation target.
+    if (currentTool?.id !== ruleCreateDialogToolId || !selectedToolRuleCreateOption) closeRuleCreateDialog();
   });
 
   function resetRuleCreateFileFields(/** @type {any} */ option = selectedToolRuleCreateOption) {
@@ -1072,17 +1012,21 @@
     ruleCreateDialogChildDirName = "";
   }
 
+  /** @param {boolean} expanded */
+  async function toggleRuleChildDir(expanded) {
+    ruleCreateDialogUseChildDir = expanded;
+    if (!expanded) ruleCreateDialogChildDirName = "";
+    await tick();
+    (expanded ? childDirInput : addChildDirButton)?.focus();
+  }
+
   function openToolRuleCreate() {
-    if (rulesTab !== "tool" || ruleCreateToolTargets.length === 0) return;
+    if (!currentTool || rulesTab !== "tool" || toolRuleCreateOptions.length === 0) return;
     showToolRuleCreateMsg("");
     selectedToolRule = null;
     isSingleToolRuleEditing = false;
-    const currentTarget = currentTool?.id
-      ? ruleCreateToolTargets.find((/** @type {any} */ entry) => entry.tool?.id === currentTool.id)
-      : null;
-    const target = currentTarget || ruleCreateToolTargets[0];
-    ruleCreateDialogToolId = target?.tool?.id || "";
-    const option = target?.options?.[0] || null;
+    ruleCreateDialogToolId = currentTool.id;
+    const option = toolRuleCreateOptions[0];
     ruleCreateDialogLocationId = option?.id || "";
     resetRuleCreateFileFields(option);
     ruleCreateDialogOpen = true;
@@ -1092,25 +1036,24 @@
     ruleCreateDialogOpen = false;
   }
 
-  /** @param {string} toolId */
-  function selectRuleCreateTool(toolId) {
-    const target = ruleCreateToolTargets.find((/** @type {any} */ entry) => entry.tool?.id === toolId) || ruleCreateToolTargets[0] || null;
-    ruleCreateDialogToolId = target?.tool?.id || "";
-    const option = target?.options?.[0] || null;
-    ruleCreateDialogLocationId = option?.id || "";
-    resetRuleCreateFileFields(option);
-  }
-
   /** @param {string} optionId */
   function selectToolRuleCreateOption(optionId) {
-    const option = ruleCreateLocationOptions.find((/** @type {any} */ item) => item.id === optionId) || ruleCreateLocationOptions[0] || null;
+    const option = toolRuleCreateOptions.find((/** @type {any} */ item) => item.id === optionId) || toolRuleCreateOptions[0] || null;
     ruleCreateDialogLocationId = option?.id || "";
     resetRuleCreateFileFields(option);
   }
 
   async function createSelectedToolRule() {
-    if (!selectedRuleCreateToolTarget?.tool || !selectedToolRuleCreateOption || !canCreateSelectedToolRuleDraft) return;
-    await createToolRuleFromOption(selectedRuleCreateToolTarget.tool, selectedToolRuleCreateOption, ruleCreateDraftPath);
+    if (!currentTool || currentTool.id !== ruleCreateDialogToolId || !selectedToolRuleCreateOption || !canCreateSelectedToolRuleDraft) return;
+    await createToolRuleFromOption(currentTool, selectedToolRuleCreateOption, ruleCreateDraftPath);
+  }
+
+  /** @param {any} tool @param {string} path */
+  function newRuleContent(tool, path) {
+    const root = tool.capabilities?.find((/** @type {any} */ c) => c.id === "cursor-user-rules" && c.source_confidence !== "user_configured");
+    return root && path.startsWith(root.source_path + "/") && path.endsWith(".mdc")
+      ? "---\nalwaysApply: true\n---\n\n"
+      : "";
   }
 
   /** @param {any} tool @param {{ kind: string, path: string, filename?: string }} option @param {string} path */
@@ -1118,19 +1061,23 @@
     if (!tool?.id || !option || !path) return;
     showToolRuleCreateMsg("");
     try {
-      await createRuleFile(tool.id, path, "");
+      const initial = newRuleContent(tool, path);
+      const review = await previewRuleChange(tool.id, path, "create", initial);
+      if (!await confirmImpact($t, ruleFileConfirmDialog, review)) return;
+      const identity = await createRuleFile(tool.id, path, initial, review.revision);
       await loadTools();
       selectedToolRule = {
         label: baseName(path),
         path,
         group: option.kind === "directory" ? ruleGroupFromCreateRoot(option.path, path) : "",
-        content: "",
+        content: initial,
+        identity,
         isNewlyCreated: true,
         toolId: tool.id,
       };
       selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [tool.id]: path };
-      singleToolRuleContent = "";
-      singleToolRuleOriginal = "";
+      singleToolRuleContent = initial;
+      singleToolRuleOriginal = initial;
       singleToolRuleMsg = "";
       ruleCreateDialogOpen = false;
       setRulesTab("tool");
@@ -1171,11 +1118,17 @@
     if (!item || isSingleToolRuleEditing || ruleTreeActionBusy) return false;
     const actions = [];
     if (item.kind !== "file" && canCreateInToolRuleDirectory(item)) {
-      actions.push("new_file", "new_directory");
+      actions.push("new_file");
+      const flat = currentTool?.capabilities?.some((/** @type {any} */ c) =>
+        isFlatRuleDirectory(c)
+          && c.source_path === item.raw?.path);
+      if (!flat && toolRulePathAllowsAction(currentTool, joinRulePath(item.raw.path, "child"), "create", true)) actions.push("new_directory");
     }
     if (canSetToolRuleItemAsGlobalRuleFile(item)) actions.push("set_global_rule_file");
-    if (canRenameToolRuleItem(item)) actions.push("rename");
-    if (canDeleteToolRuleItem(item)) actions.push("delete");
+    if (!item.raw?.sourceRoot) {
+      if (canRenameToolRuleItem(item)) actions.push("rename");
+      if (canDeleteToolRuleItem(item)) actions.push("delete");
+    }
     if (actions.length === 0) return false;
     window.dispatchEvent(new CustomEvent(APP_CONTEXT_MENU_OPEN_EVENT, { detail: { source: "rules" } }));
     ruleTreeContextMenu = {
@@ -1232,7 +1185,7 @@
     if (!currentTool?.id || !item?.rule?.path || !canSetToolRuleItemAsGlobalRuleFile(item) || ruleTreeActionBusy) return;
     const toolId = currentTool.id;
     const targetPath = item.rule.path;
-    const customGlobalRuleTarget = isCertifiedGlobalRuleTargetPath(targetPath) ? null : targetPath;
+    const customGlobalRuleTarget = !isWorkBuddy(toolId) && isCertifiedGlobalRuleTargetPath(targetPath) ? null : targetPath;
     ruleTreeActionBusy = true;
     showToolRuleCreateMsg("");
     try {
@@ -1286,16 +1239,6 @@
       ruleTreeNameDialogValue,
       ruleFileDefaultSuffixForPath(currentTool, ruleTreeNameDialog.parentPath),
     );
-  });
-  let ruleTreeNameDialogFilePlaceholder = $derived.by(() => {
-    if (!ruleTreeNameDialog) return $t("rules.tool.create_name_placeholder");
-    if (ruleTreeNameDialog.mode === "rename" && ruleTreeNameDialog.item?.kind === "file") {
-      return ruleFilePlaceholderForSuffix(ruleFileSuffixForPath(ruleTreeNameDialog.currentPath));
-    }
-    if (ruleTreeNameDialog.mode === "new_file") {
-      return ruleFilePlaceholderForSuffix(ruleFileDefaultSuffixForPath(currentTool, ruleTreeNameDialog.parentPath));
-    }
-    return $t("rules.tool.create_name_placeholder");
   });
   let ruleTreeNameDialogTargetPath = $derived.by(() => {
     if (!ruleTreeNameDialog || !ruleTreeNameDialogCleanName) return "";
@@ -1357,19 +1300,23 @@
     const targetPath = ruleTreeNameDialogTargetPath;
     try {
       if (dialog.mode === "new_file") {
-        await createRuleFile(currentTool.id, targetPath, "");
+        const initial = newRuleContent(currentTool, targetPath);
+        const review = await previewRuleChange(currentTool.id, targetPath, "create", initial);
+        if (!await confirmImpact($t, ruleFileConfirmDialog, review)) return;
+        const identity = await createRuleFile(currentTool.id, targetPath, initial, review.revision);
         await loadTools();
         selectedToolRule = {
           label: baseName(targetPath),
           path: targetPath,
-          group: dialog.item?.raw?.id || "",
-          content: "",
+          group: "",
+          content: initial,
+          identity,
           isNewlyCreated: true,
           toolId: currentTool.id,
         };
         selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [currentTool.id]: targetPath };
-        singleToolRuleContent = "";
-        singleToolRuleOriginal = "";
+        singleToolRuleContent = initial;
+        singleToolRuleOriginal = initial;
         singleToolRuleMsg = "";
         ruleTreeNameDialog = null;
         void tick().then(() => {
@@ -1387,7 +1334,9 @@
         ruleTreeNameDialog = null;
         return;
       }
-      const renamedPath = await renameRuleEntry(currentTool.id, dialog.currentPath, ruleTreeNameDialogCleanName);
+      const review = await previewRuleChange(currentTool.id, dialog.currentPath, "rename", ruleTreeNameDialogCleanName);
+      if (!await confirmImpact($t, ruleFileConfirmDialog, review)) return;
+      const renamedPath = await renameRuleEntry(currentTool.id, dialog.currentPath, ruleTreeNameDialogCleanName, review.revision);
       const oldPath = dialog.currentPath;
       const newPath = String(renamedPath || targetPath);
       if (dialog.item?.kind === "file") {
@@ -1421,7 +1370,9 @@
     if (!path) return;
     ruleTreeActionBusy = true;
     try {
+      const review = await previewRuleChange(currentTool.id, path, "delete");
       const preview = await deleteRuleEntry(currentTool.id, path, true);
+      preview.operationGuide = impactLines($t, review);
       const ok = await ruleFileConfirmDialog.show({
         title: item.kind === "file" ? $t("rules.tool.context_delete_file_title") : $t("rules.tool.context_delete_directory_title"),
         preview,
@@ -1429,7 +1380,7 @@
         confirmLabel: $t("rules.tool.context_delete_confirm"),
       });
       if (!ok) return;
-      await deleteRuleEntry(currentTool.id, path, false);
+      await deleteRuleEntry(currentTool.id, path, false, review.revision);
       const cleanPath = withoutTrailingSlash(path);
       if (activeToolRule?.path) {
         const selectedPath = withoutTrailingSlash(activeToolRule.path);
@@ -1589,13 +1540,11 @@
   });
   let customRuleMsg = $state("");
   let rulesInjectStatusMsg = $state("");
-  let linkedPendingBannerDismissed = $state(false);
   let showRulesInjectPreview = $state(false);
   let rulesInjectPreviewBusy = $state(false);
   let rulesInjectPreview = $state({
-    changes: /** @type {Array<{ toolId: string, toolName: string, path: string, willCreate?: boolean }>} */ ([]),
+    changes: /** @type {Array<{ toolId: string, toolName: string, path: string, willCreate?: boolean, preview: any, selected: boolean }>} */ ([]),
     exceptions: /** @type {Array<{ toolId: string, toolName: string, path: string, reason: string, dismissKey?: string }>} */ ([]),
-    feedbackTarget: /** @type {"global" | "custom"} */ ("global"),
   });
   /** @type {ReturnType<typeof setTimeout> | null} */
   let rulesInjectStatusTimer = null;
@@ -1607,6 +1556,23 @@
   /** @type {any} */
   let managedRulesState = $state(null);
   let managedRulesBusy = $state(false);
+  let showTargets = $state(false);
+
+  /** @param {string} toolId */
+  async function resumeManagement(toolId) {
+    managedRulesBusy = true;
+    try {
+      const result = await adoptRuleManagementTargets("common_rule", [toolId]);
+      if (result.failed?.length) throw result.failed[0].message;
+      await refreshDefaultRules();
+      managedRulesMsg = $t("rules.preview.resumed");
+    } catch (error) {
+      managedRulesMsg = $t("rules.managed.load_failed", { err: error });
+    } finally {
+      managedRulesBusy = false;
+      showTargets = false;
+    }
+  }
   let managedRulesMsg = $state("");
   let ruleIssueDetailsOpen = $state(false);
   let dismissedRuleIssueTargetKeys = $state(new Set());
@@ -1638,18 +1604,36 @@
 
   /** @param {any} target */
   function isDismissedRuleIssueTarget(target) {
-    return target?.classification === "unresolved"
+    return isRuleIssueException(target)
       && dismissedRuleIssueTargetKeys.has(ruleIssueDismissalKey(target?.tool_id, target?.reason, target?.target_path));
   }
 
-  let managedAffectedTargets = $derived.by(() => {
-    const targets = managedRulesState?.targets || [];
-    return targets.filter((/** @type {any} */ target) =>
-      ["requires_sync", "drifted", "unresolved"].includes(target.classification)
-      && !isDismissedRuleIssueTarget(target)
-    );
+  /** @param {any} target */
+  function isRuleIssueException(target) {
+    return target.classification === "unresolved" || target.can_write === false;
+  }
+
+  // The scan compares the managed section for each tool, including shared files.
+  // A different source fingerprint alone cannot tell us which files need a write.
+  let ruleIssues = $derived.by(() => {
+    const changes = [];
+    const creates = [];
+    const exceptions = [];
+    for (const target of managedRulesState?.targets || []) {
+      if (!["requires_sync", "drifted", "unresolved"].includes(target.classification)) continue;
+      if (isDismissedRuleIssueTarget(target)) continue;
+      if (isRuleIssueException(target)) exceptions.push(target);
+      else if (target.reason === "file_missing") creates.push(target);
+      else changes.push(target);
+    }
+    return { changes, creates, exceptions };
   });
-  let managedStateVisible = $derived.by(() => managedAffectedTargets.length > 0);
+  let ruleIssueDetailTargets = $derived([...ruleIssues.changes, ...ruleIssues.creates, ...ruleIssues.exceptions]);
+  let ruleIssueVisible = $derived(ruleIssueDetailTargets.length > 0);
+  let ruleStatusBandVisible = $derived(rulesTab !== "tool" && (ruleIssueVisible || rulesInjectStatusMsg || managedRulesMsg));
+  let ruleIssueApplyDisabled = $derived(
+    managedRulesBusy || rulesInjectPreviewBusy || commonRuleSaving || isCommonRuleDirty
+  );
 
   /** @param {any} target */
   function ruleIssueTargetKey(target) {
@@ -1672,7 +1656,7 @@
     const changedIndexes = lines
       .map((/** @type {any} */ line, index) => line?.tag !== "equal" ? index : -1)
       .filter((index) => index >= 0);
-    if (changedIndexes.length === 0) return lines;
+    if (changedIndexes.length === 0) return [];
 
     const context = 2;
     const visible = new Set();
@@ -1702,17 +1686,19 @@
 
   /** @param {any} target */
   function shouldShowRuleIssueDiff(target) {
-    return ["managed_block_drift", "missing_managed_block", "stale_managed_block", "pending_source"].includes(target?.reason)
+    return !isRuleIssueException(target)
+      && ["managed_block_drift", "missing_managed_block", "stale_managed_block", "pending_source"].includes(target?.reason)
       && Boolean(target?.expected_block || target?.current_block);
   }
 
   /** @param {any} target */
   function isRuleIssueTargetExpandable(target) {
-    return shouldShowRuleIssueDiff(target) || target?.classification === "unresolved" || Boolean(target?.message);
+    return shouldShowRuleIssueDiff(target) || isRuleIssueException(target) || target?.reason === "file_missing" || Boolean(target?.message);
   }
 
   /** @param {any} target */
   function targetDetailText(target) {
+    if (target?.reason === "file_missing" && target.can_write) return $t("rules.managed.detail.file_missing_create");
     const key = `rules.managed.detail.${target?.reason || "unknown"}`;
     const text = $t(key);
     if (text !== key) return text;
@@ -1742,42 +1728,36 @@
         $t("rules.managed.inspect_source"),
       );
       if (revision !== ruleIssueDiffRevision) return;
-      ruleIssueDiffs = { ...ruleIssueDiffs, [key]: { status: "loaded", diff } };
-    } catch {
-      if (revision !== ruleIssueDiffRevision) return;
       ruleIssueDiffs = {
         ...ruleIssueDiffs,
-        [key]: {
-          status: "failed",
-          diff: {
-            left_label: $t("rules.managed.inspect_source"),
-            right_label: $t("rules.managed.inspect_target", { tool: target?.tool_name || target?.tool_id || "" }),
-            changes: [],
-          },
-        },
+        [key]: { status: "loaded", diff: compactRuleIssueDiffLines(diff.changes) },
       };
+    } catch {
+      if (revision !== ruleIssueDiffRevision) return;
+      ruleIssueDiffs = { ...ruleIssueDiffs, [key]: { status: "failed", diff: null } };
     }
   }
 
+  function toggleRuleIssueDetails() {
+    ruleIssueDetailsOpen = !ruleIssueDetailsOpen;
+    if (!ruleIssueDetailsOpen) return;
+    const first = ruleIssueDetailTargets.find(isRuleIssueTargetExpandable);
+    ruleIssueExpandedTargets = new Set(first ? [ruleIssueTargetKey(first)] : []);
+  }
+
   /** @param {any} target */
-  async function toggleRuleIssueTarget(target) {
+  function toggleRuleIssueTarget(target) {
     if (!isRuleIssueTargetExpandable(target)) return;
     const key = ruleIssueTargetKey(target);
-    if (!key) return;
     const next = new Set(ruleIssueExpandedTargets);
-    const opening = !next.has(key);
-    if (opening) {
-      next.add(key);
-    } else {
+    if (next.has(key)) {
       next.delete(key);
+    } else {
+      next.add(key);
     }
     ruleIssueExpandedTargets = next;
-    if (opening) {
-      if (shouldShowRuleIssueDiff(target)) {
-        await loadRuleIssueTargetDiff(target);
-      }
-    }
   }
+
   /**
    * 规则页三标签共享的注入状态提示文案（用于跨页保持反馈一致）
    * @param {string} msg
@@ -1797,10 +1777,15 @@
     }
   }
 
+  let managedStateRequest = 0;
   /** @param {any | null} [run] */
   async function refreshManagedRulesState(run = null) {
+    const request = ++managedStateRequest;
     try {
-      managedRulesState = await trackModulePerformanceRequest(run, "managed-rules-state", () => getManagedRulesState());
+      const state = await trackModulePerformanceRequest(run, "managed-rules-state", () => getManagedRulesState());
+      if (request !== managedStateRequest) return;
+      managedRulesState = state;
+      managedRulesMsg = "";
       invalidateRuleIssueDiffs();
       await logAppEvent({
         level: "debug",
@@ -1810,6 +1795,9 @@
         message: `targets=${managedRulesState?.summary?.managed_targets || 0}`,
       });
     } catch (e) {
+      if (request !== managedStateRequest) return;
+      managedRulesState = null;
+      invalidateRuleIssueDiffs();
       managedRulesMsg = $t("rules.managed.load_failed", { err: e });
       await logAppEvent({
         level: "warn",
@@ -1853,6 +1841,18 @@
     }
   }
 
+  async function compareRuleDraft() {
+    if (!activeToolRule?.path) return;
+    try {
+      const path = activeToolRule.path;
+      const { content: disk, identity } = await readRuleContent(path);
+      const diff = await diffRules(disk, path, singleToolRuleContent, $t("rules.editor.unsaved"));
+      if (path !== activeToolRule?.path) return;
+      inspectManagedTarget = { draft: true, tool_name: path, identity, disk };
+      inspectManagedDiff = diff;
+    } catch { singleToolRuleMsg = $t("rules.preview.stale"); }
+  }
+
   function closeManagedInspect() {
     inspectManagedTarget = null;
     inspectManagedDiff = null;
@@ -1872,13 +1872,20 @@
   }
 
   /** @param {any} target */
-  function openLeaveManaged(target) {
-    const ruleId = target?.rule_set_ids?.[0] || "common_rule";
+  async function openLeaveManaged(target) {
+    const ruleId = "common_rule";
     leaveManagedContext = {
       ruleId,
       toolIds: [target.tool_id],
       target,
+      preview: null,
     };
+    const context = leaveManagedContext;
+    try {
+      context.preview = await previewRuleChange(target.tool_id, target.target_path, "remove");
+    } catch {
+      context.preview = { blocked: "blocked" };
+    }
   }
 
   function closeLeaveManaged() {
@@ -1888,7 +1895,8 @@
 
   /** @param {boolean} removeManagedBlock */
   async function confirmLeaveManaged(removeManagedBlock) {
-    if (!leaveManagedContext || leaveManagedBusy) return;
+    if (!leaveManagedContext?.preview || leaveManagedBusy) return;
+    if (removeManagedBlock && (!leaveManagedContext.preview.revision || leaveManagedContext.preview.blocked)) return;
     leaveManagedBusy = true;
     managedRulesMsg = $t("rules.managed.leaving");
     await logAppEvent({
@@ -1902,7 +1910,7 @@
       const result = await leaveRuleManagementTargets(
         leaveManagedContext.ruleId,
         leaveManagedContext.toolIds,
-        { removeManagedBlock },
+        { removeManagedBlock, revision: leaveManagedContext.preview?.revision, expectedPath: leaveManagedContext.target?.target_path },
       );
       managedRulesState = result.state;
       await refreshDefaultRules();
@@ -1920,6 +1928,8 @@
       leaveManagedContext = null;
     } catch (e) {
       managedRulesMsg = $t("rules.managed.leave_failed", { err: e });
+      await openLeaveManaged(leaveManagedContext.target);
+      if (leaveManagedContext) leaveManagedContext.error = $t("rules.preview.review");
       await logAppEvent({
         level: "error",
         category: "rules",
@@ -1929,6 +1939,7 @@
       });
     } finally {
       leaveManagedBusy = false;
+      showTargets = false;
     }
   }
 
@@ -1938,7 +1949,7 @@
   async function refreshDefaultRules(options = {}) {
     const run = options.run || startRulesRun(options.reason || "entry");
     const ownsRun = !options.run;
-    await logAppEvent({ level: "debug", category: "rules", action: "refresh_default_rules", result: "started" });
+    void logAppEvent({ level: "debug", category: "rules", action: "refresh_default_rules", result: "started" });
     try {
       const [rules, rawBaselines] = await Promise.all([
         trackModulePerformanceRequest(run, "default-rule-list", () => listDefaultRules()),
@@ -2020,14 +2031,14 @@
     finishAndRecordModulePerformanceRun(run, "success");
   }
 
-  /** @param {string[]} toolIds */
-  async function injectToToolIds(toolIds) {
+  /** @param {Array<{ toolId: string, path: string, preview: any }>} changes */
+  async function injectToTools(changes) {
     let ok = 0, fail = 0;
     /** @type {string[]} */
     const succeeded = [];
     /** @type {string[]} */
     const failed = [];
-    for (const toolId of toolIds) {
+    for (const { toolId, path, preview } of changes) {
       try {
         await logAppEvent({
           level: "info",
@@ -2037,7 +2048,7 @@
           toolId,
           targetRole: "tool_rule",
         });
-        await injectDefaultRules(toolId);
+        await injectDefaultRules(toolId, path, preview.revision);
         await logAppEvent({
           level: "info",
           category: "rules",
@@ -2046,8 +2057,8 @@
           toolId,
           targetRole: "tool_rule",
         });
-        ok++;
-        succeeded.push(toolId);
+        ok += preview.tools.length;
+        succeeded.push(...preview.tools);
       } catch (e) {
         await logAppEvent({
           level: "error",
@@ -2058,8 +2069,8 @@
           targetRole: "tool_rule",
           error: String(e),
         });
-        fail++;
-        failed.push(toolId);
+        fail += preview.tools.length;
+        failed.push(...preview.tools);
       }
     }
     return { ok, fail, succeeded, failed };
@@ -2072,47 +2083,15 @@
     return (managedRulesState?.targets || []).find((/** @type {any} */ target) => String(target.tool_id) === String(toolId));
   }
 
-  /**
-   * @param {string} toolId
-   * @param {Record<string,string>} injectionTargets
-   */
-  function resolveRuleInjectionPath(toolId, injectionTargets) {
-    const managedTarget = findManagedRuleTarget(toolId);
-    if (managedTarget?.target_path) return managedTarget.target_path;
-    if (injectionTargets?.[toolId]) return injectionTargets[toolId];
-    return "";
-  }
-
-  /**
-   * @param {string} toolId
-   */
-  function resolveRuleInjectionException(toolId) {
-    const managedTarget = findManagedRuleTarget(toolId);
-    if (!managedTarget) return "";
-    if (managedTarget.can_write === false) return $t("rules.inject.preview_error_readonly");
-    return "";
-  }
-
-  /**
-   * @param {string[]} toolIds
-   * @param {{ feedbackTarget?: "global" | "custom" }} [options]
-   */
-  async function openRulesInjectPreview(toolIds, options = {}) {
-    if (options.feedbackTarget === "custom") return;
-    const uniqueToolIds = [...new Set(toolIds.map(String))].filter(Boolean);
-    let injectionTargets = /** @type {Record<string,string>} */ ({});
-    try {
-      injectionTargets = await getInjectionTargets();
-    } catch {
-      injectionTargets = /** @type {Record<string,string>} */ ({});
-    }
-    const changes = [];
+  /** @param {any[]} targets */
+  async function openRulesInjectPreview(targets) {
+    const changes = /** @type {typeof rulesInjectPreview.changes} */ ([]);
     const exceptions = [];
-    for (const toolId of uniqueToolIds) {
-      const managedTarget = findManagedRuleTarget(toolId);
-      const path = resolveRuleInjectionPath(toolId, injectionTargets);
+    for (const target of targets) {
+      const toolId = ruleIssueTargetKey(target);
+      const path = target.target_path;
       const toolName = formatToolLabel(toolId);
-      const dismissKey = ruleIssueDismissalKey(toolId, managedTarget?.reason || "unconfigured_target", managedTarget?.target_path || "");
+      const dismissKey = ruleIssueDismissalKey(toolId, target.reason || "unconfigured_target", path);
       if (!path) {
         exceptions.push({
           toolId,
@@ -2123,22 +2102,32 @@
         });
         continue;
       }
-      const reason = resolveRuleInjectionException(toolId);
-      if (reason) {
+      if (isRuleIssueException(target)) {
+        const reason = target.classification === "unresolved"
+          ? targetDetailText(target)
+          : $t("rules.inject.preview_error_readonly");
         exceptions.push({ toolId, toolName, path, reason, dismissKey });
         continue;
       }
-      changes.push({
-        toolId,
-        toolName,
-        path,
-        willCreate: managedTarget?.reason === "file_missing" && managedTarget?.can_write !== false,
-      });
+      if (changes.some((c) => c.preview.tools.includes(toolId))) continue;
+      try {
+        const preview = await previewRuleChange(toolId, path, "inject");
+        if (preview.blocked || !preview.revision) {
+          exceptions.push({ toolId, toolName, path, reason: $t("rules.preview." + (preview.blocked || "blocked")), dismissKey });
+          continue;
+        }
+        changes.push({
+          toolId, toolName: preview.tools.map(formatToolLabel).join(" / "), path,
+          willCreate: preview.missing ?? (target.reason === "file_missing"),
+          preview, selected: !preview.warnings?.length,
+        });
+      } catch {
+        exceptions.push({ toolId, toolName, path, reason: $t("rules.preview.blocked"), dismissKey });
+      }
     }
     rulesInjectPreview = {
       changes,
       exceptions,
-      feedbackTarget: "global",
     };
     showRulesInjectPreview = true;
   }
@@ -2150,8 +2139,9 @@
 
   async function confirmRulesInjectPreview() {
     if (rulesInjectPreviewBusy) return;
-    const targetIds = rulesInjectPreview.changes.map((item) => item.toolId);
-    if (targetIds.length === 0 && rulesInjectPreview.exceptions.length === 0) return;
+    const selected = rulesInjectPreview.changes.filter((item) => item.selected);
+    const targetIds = selected.flatMap((item) => item.preview.tools);
+    if (!targetIds.length && (rulesInjectPreview.changes.length || !rulesInjectPreview.exceptions.length)) return;
     const hadPreviewExceptions = rulesInjectPreview.exceptions.length > 0;
     rulesInjectPreviewBusy = true;
     managedRulesBusy = true;
@@ -2168,13 +2158,13 @@
       commonRuleMsg = "";
       customRuleMsg = "";
       const commonWasPending = commonRulePendingInject;
-      const { ok, fail, succeeded } = await injectToToolIds(targetIds);
+      const { ok, fail, succeeded } = await injectToTools(selected);
       const succeededSet = new Set(succeeded.map(String));
       const previewTargetsCovered = targetIds.every((toolId) => succeededSet.has(String(toolId)));
       await loadTools();
       if (succeeded.length > 0) {
         await persistCustomInjectedBaselinesForTargets(succeeded);
-        const commonTargetsCovered = !commonWasPending || previewTargetsCovered;
+        const commonTargetsCovered = (!commonWasPending || previewTargetsCovered) && selected.length === rulesInjectPreview.changes.length;
         if (commonTargetsCovered && shouldPersistCommonBaselineAfterCustomInject(succeeded)) {
           const withCommon = persistInjectedBaselinesState(defaultRulesList, defaultRuleBaselines, {
             includeCommon: true,
@@ -2195,7 +2185,7 @@
       const resultMessage = targetIds.length === 0
         ? $t("rules.inject.result_acknowledged")
         : buildLinkedInjectResultMessage(ok, fail);
-      showRulesInjectStatus(resultMessage, 4000);
+      showRulesInjectStatus(fail ? resultMessage + " " + $t("rules.preview.review") : resultMessage, 4000);
       showRulesInjectPreview = false;
       isCommonRuleEditing = false;
       commonRuleEditSnapshot = commonRuleContent;
@@ -2334,10 +2324,6 @@
   });
   let customPendingRuleIds = $derived.by(() => getCustomPendingRuleIds(defaultRulesList));
   let customPendingRuleIdSet = $derived.by(() => new Set(customPendingRuleIds));
-  let commonRuleTargetIdSet = $derived.by(() => {
-    const rule = defaultRulesList.find((/** @type {any} */ item) => item.id === "common_rule");
-    return new Set(getRuleTargetIds(rule || null).map(String));
-  });
   /** @param {any} tool */
   function toolHasWritableGlobalRuleFile(tool) {
     return (tool?.capabilities || []).some((/** @type {any} */ capability) => isInjectableGlobalRuleFileCapability(tool, capability));
@@ -2360,75 +2346,6 @@
   function isInjectableRuleTool(toolId) {
     return injectableRuleToolIds.has(String(toolId));
   }
-  let linkedPendingToolIds = $derived.by(() => {
-    const ids = new Set();
-    if (commonRulePendingInject) {
-      for (const tool of $managedTools) {
-        if (commonRuleTargetIdSet.has(String(tool.id)) && isInjectableRuleTool(tool.id)) ids.add(String(tool.id));
-      }
-    }
-    return Array.from(ids);
-  });
-  let linkedPendingSourceKey = $derived.by(() => {
-    if (linkedPendingToolIds.length === 0) return "none";
-    if (commonRulePendingInject) return "global";
-    return "none";
-  });
-  let linkedHasPendingInject = $derived.by(() => linkedPendingSourceKey !== "none");
-  let linkedPendingBannerVisible = $derived(
-    linkedHasPendingInject && !linkedPendingBannerDismissed && !showRulesInjectPreview
-  );
-  let linkedInjectButtonDisabled = $derived.by(() =>
-    commonRuleSaving || (rulesTab === "global" && commonRuleContent !== commonRuleOriginal)
-  );
-  let ruleIssueToolIds = $derived.by(() => {
-    const ids = new Set();
-    if (linkedPendingBannerVisible) {
-      for (const toolId of linkedPendingToolIds) ids.add(String(toolId));
-    }
-    for (const target of managedAffectedTargets) ids.add(String(target.tool_id));
-    return Array.from(ids);
-  });
-  let ruleIssueVisible = $derived.by(() => managedStateVisible || linkedPendingBannerVisible);
-  let ruleStatusBandVisible = $derived(rulesTab !== "tool" && (ruleIssueVisible || rulesInjectStatusMsg || managedRulesMsg));
-  let ruleIssueDetailTargets = $derived.by(() => {
-    const byId = new Map();
-    for (const target of managedAffectedTargets) {
-      byId.set(String(target.tool_id), target);
-    }
-    if (linkedPendingBannerVisible) {
-      for (const toolId of linkedPendingToolIds) {
-        const id = String(toolId);
-        if (!byId.has(id)) {
-          byId.set(id, {
-            tool_id: id,
-            tool_name: formatToolLabel(id),
-            target_path: "",
-            rule_set_ids: [],
-            rule_set_names: [],
-            classification: "requires_sync",
-            reason: "pending_source",
-            can_read: true,
-            can_write: true,
-            source_pending: true,
-            has_managed_block: false,
-            expected_block: "",
-            current_block: "",
-          });
-        }
-      }
-    }
-    return Array.from(byId.values());
-  });
-  let ruleIssueApplyDisabled = $derived.by(() =>
-    managedRulesBusy || rulesInjectPreviewBusy || ruleIssueToolIds.length === 0 || (linkedPendingBannerVisible ? linkedInjectButtonDisabled : false)
-  );
-
-  $effect(() => {
-    if (!linkedHasPendingInject) {
-      linkedPendingBannerDismissed = false;
-    }
-  });
 
   $effect(() => {
     if (ruleIssueVisible) {
@@ -2456,13 +2373,17 @@
     }
   });
 
-  async function triggerLinkedPendingInject() {
-    if (!linkedHasPendingInject) return;
-    await openRulesInjectPreview(linkedPendingToolIds, { feedbackTarget: "global" });
-  }
-
   async function applyRuleIssueToTools() {
-    await openRulesInjectPreview(ruleIssueToolIds, { feedbackTarget: "global" });
+    if (ruleIssueApplyDisabled) return;
+    const requested = new Set(ruleIssueDetailTargets.map(ruleIssueTargetKey));
+    managedRulesBusy = true;
+    try {
+      await refreshManagedRulesState();
+      const remaining = ruleIssueDetailTargets.filter((target) => requested.has(ruleIssueTargetKey(target)));
+      if (remaining.length) await openRulesInjectPreview(remaining);
+    } finally {
+      managedRulesBusy = false;
+    }
   }
 
   let visualInjectPreviewOpened = $state(false);
@@ -2471,8 +2392,10 @@
     if (visualRulesState !== "inject-confirm") return;
     if ($managedTools.length === 0) return;
     visualInjectPreviewOpened = true;
-    const targetIds = $managedTools.map((/** @type {any} */ tool) => tool.id);
-    void openRulesInjectPreview(targetIds, { feedbackTarget: "global" });
+    const tools = $managedTools;
+    void getInjectionTargets().then((paths) => openRulesInjectPreview(
+      tools.map((/** @type {any} */ tool) => ({ tool_id: tool.id, target_path: paths[tool.id] })),
+    ));
   });
 
   $effect(() => {
@@ -2500,7 +2423,6 @@
       commonRuleOriginal = commonRuleContent;
       commonRuleEditSnapshot = commonRuleContent;
       isCommonRuleEditing = false;
-      linkedPendingBannerDismissed = false;
       dismissedRuleIssueTargetKeys = new Set();
       await refreshDefaultRules();
     } catch (e) {
@@ -2710,6 +2632,22 @@
               data-tauri-drag-region
             >
               <h2 class="management-header-title" data-tauri-drag-region>{$t("rules.title")}</h2>
+              <div use:slidingPill class="content-tabs" aria-label={$t("rules.title")}>
+                <button
+                  type="button"
+                  class="content-tab"
+                  class:active={rulesTab === "global"}
+                  aria-current={rulesTab === "global" ? "page" : undefined}
+                  onclick={() => { setRulesTab("global"); }}
+                >{$t("rules.tab.global")}</button>
+                <button
+                  type="button"
+                  class="content-tab"
+                  class:active={rulesTab === "tool"}
+                  aria-current={rulesTab === "tool" ? "page" : undefined}
+                  onclick={() => { setRulesTab("tool"); }}
+                >{$t("rules.tab.tool")}</button>
+              </div>
               <div class="header-actions management-header-actions">
                 {#if searchOpen}
                   <div class="workspace-search-anchor" bind:this={toolRuleSearchAnchor}>
@@ -2771,7 +2709,7 @@
                     <Search size={14} strokeWidth={1.8} />
                   </button>
                 {/if}
-                {#if rulesTab === "tool" && ruleCreateToolTargets.length > 0}
+                {#if rulesTab === "tool" && toolRuleCreateOptions.length > 0}
                   <Tooltip label={$t("rules.tool.create_rule_file")} placement="bottom-end" maxWidth="240px">
                     <button
                       type="button"
@@ -2784,19 +2722,6 @@
                     </button>
                   </Tooltip>
                 {/if}
-                {#if linkedHasPendingInject && linkedPendingBannerDismissed}
-                  <Tooltip label={$t("rules.inject.header_inject_tooltip")} placement="bottom-end" maxWidth="240px">
-                    <button
-                      type="button"
-                      class="refresh-btn management-header-inject-icon"
-                      onclick={triggerLinkedPendingInject}
-                      disabled={linkedInjectButtonDisabled}
-                      aria-label={$t("rules.inject.header_inject_tooltip")}
-                    >
-                      <ArrowDownToLine size={14} strokeWidth={1.8} />
-                    </button>
-                  </Tooltip>
-                {/if}
                 <button
                   type="button"
                   class="refresh-btn"
@@ -2806,24 +2731,6 @@
                 >
                   <RefreshCw size={14} strokeWidth={1.8} class={refreshing ? "spin" : ""} />
                 </button>
-              </div>
-            </div>
-            <div class="content-tab-row">
-              <div class="content-tabs" aria-label={$t("rules.title")}>
-                <button
-                  type="button"
-                  class="content-tab"
-                  class:active={rulesTab === "global"}
-                  aria-current={rulesTab === "global" ? "page" : undefined}
-                  onclick={() => { setRulesTab("global"); }}
-                >{$t("rules.tab.global")}</button>
-                <button
-                  type="button"
-                  class="content-tab"
-                  class:active={rulesTab === "tool"}
-                  aria-current={rulesTab === "tool" ? "page" : undefined}
-                  onclick={() => { setRulesTab("tool"); }}
-                >{$t("rules.tab.tool")}</button>
               </div>
             </div>
           </div>
@@ -2845,14 +2752,22 @@
                         <div class="pending-inject-inline__left">
                           <div class="pending-inject-hint managed-state-hint">
                             <AlertTriangle size={14} />
-                            <span>{$t("rules.issue.status_label")}</span>
+                            {#if ruleIssues.changes.length}
+                              <span>{$t(ruleIssues.changes.length === 1 ? "rules.issue.summary_one_tool" : "rules.issue.summary_tools", { count: ruleIssues.changes.length })}</span>
+                            {/if}
+                            {#if ruleIssues.creates.length}
+                              <span>{$t(ruleIssues.creates.length === 1 ? "rules.issue.create_one_tool" : "rules.issue.create_tools", { count: ruleIssues.creates.length })}</span>
+                            {/if}
+                            {#if ruleIssues.exceptions.length}
+                              <span>{$t(ruleIssues.exceptions.length === 1 ? "rules.issue.attention_one_tool" : "rules.issue.attention_tools", { count: ruleIssues.exceptions.length })}</span>
+                            {/if}
                           </div>
                         </div>
                         <div class="pending-inject-inline__actions">
                           <button
                             type="button"
                             class="btn btn-secondary btn-sm pending-inject-inline__btn"
-                            onclick={() => (ruleIssueDetailsOpen = !ruleIssueDetailsOpen)}
+                            onclick={toggleRuleIssueDetails}
                             aria-expanded={ruleIssueDetailsOpen}
                           >
                             <Eye size={14} strokeWidth={1.8} />
@@ -2903,9 +2818,11 @@
                                     {@const diffEntry = getRuleIssueDiffEntry(target)}
                                     {#if diffEntry?.status === "loaded" || diffEntry?.status === "failed"}
                                       <div class="diff-content rule-issue-diff-content">
-                                        {#if diffEntry.diff.changes?.length}
+                                        {#if diffEntry.status === "failed"}
+                                          <div class="rule-issue-diff-empty">{$t("rules.issue.diff_failed")}</div>
+                                        {:else if diffEntry.diff.length}
                                           <div class="diff-lines rule-issue-diff-lines">
-                                            {#each compactRuleIssueDiffLines(diffEntry.diff.changes) as line}
+                                            {#each diffEntry.diff as line}
                                               <div class="diff-line {line.tag}" class:diff-fold={line.tag === "fold"}>
                                                 <span class="diff-sign">{line.tag === "delete" ? "-" : line.tag === "insert" ? "+" : line.tag === "fold" ? "" : " "}</span>
                                                 <span class="diff-text">{line.content}</span>
@@ -2969,6 +2886,11 @@
                           {commonRuleSaving ? $t("rules.global.saving") : $t("rules.global.save")}
                         </button>
                       {:else}
+                        {#if managedRulesState && defaultRulesList.some((item) => item.id === "common_rule")}
+                          <button class="file-viewer-btn" type="button" onclick={() => showTargets = true}>
+                            {$t("rules.preview.targets")}
+                          </button>
+                        {/if}
                         <SourceReadModeToggle
                           bind:preview={commonRuleMdPreview}
                           editing={isCommonRuleEditing}
@@ -3176,7 +3098,6 @@
                     {#each filteredAdditionalRules as rule}
                       <BaseCard
                         icon={ScrollText}
-                        accentColor="rgba(167,139,250,0.10)"
                         title={rule.name}
                         description={rule.content?.length
                           ? `${rule.content.slice(0, 160)}${rule.content.length > 160 ? "..." : ""}`
@@ -3199,18 +3120,24 @@
               {:else if !currentTool}
                 <div class="empty">{$t("settings.tools.status_missing")}</div>
               {:else}
+                {#if accountUnknown && (activeToolRule || toolRuleTreeRows.length > 0)}
+                  <div class="rule-account-notice" role="status">{$t("rules.tool.account_unknown")}</div>
+                {/if}
                 {#if toolRuleCreateMsg}
                   <div class="inject-msg">{toolRuleCreateMsg}</div>
                 {/if}
                 {#if activeToolRule}
                   <div class="tool-rule-single-card">
                     {#if singleToolRuleMsg}
-                      <div class="inject-msg">{singleToolRuleMsg}</div>
+                      <div class="inject-msg">{singleToolRuleMsg}
+                        {#if conflict}<button class="btn btn-secondary btn-sm" onclick={compareRuleDraft}>{$t("rules.preview.compare")}</button>{/if}
+                      </div>
                     {/if}
                     <FileViewerShell
                       variant="navigation-backed"
-                      title={activeToolRule.label}
+                      title={baseName(activeToolRule.path) || activeToolRule.label}
                       subtitle={activeToolRule.path}
+                      badge={ruleClientLabels.get(activeToolRule.path) || ""}
                       modeLabel={isSingleToolRuleEditing ? $t("rules.editor.editing") : ""}
                       navigationVisible={toolRuleNavigationItems.length > 0}
                       navigationCollapsible={toolRuleNavigationItems.length > 0}
@@ -3252,9 +3179,11 @@
                               readLabel={$t("rules.editor.mode_read")}
                             />
                           {/if}
-                          <button type="button" class="file-viewer-btn" onclick={() => (isSingleToolRuleEditing = true)}>
-                            <Pencil size={14} strokeWidth={1.8} /> {$t("rules.editor.edit")}
-                          </button>
+                          {#if !singleToolRuleReadOnly}
+                            <button type="button" class="file-viewer-btn" onclick={() => (isSingleToolRuleEditing = true)}>
+                              <Pencil size={14} strokeWidth={1.8} /> {$t("rules.editor.edit")}
+                            </button>
+                          {/if}
                         {/if}
                       {/snippet}
 
@@ -3287,7 +3216,7 @@
                           externalSearchQuery={activeToolRuleExternalSearchQuery}
                           externalSearchMatchIndex={activeToolRuleExternalSearchMatchIndex}
                           externalSearchVersion={activeToolRuleExternalSearchVersion}
-                          onEdit={() => (isSingleToolRuleEditing = true)}
+                          onEdit={() => { if (!singleToolRuleReadOnly) isSingleToolRuleEditing = true; }}
                           onCancel={cancelSingleToolRuleEdit}
                           onSave={saveSingleToolRule}
                         />
@@ -3296,11 +3225,28 @@
                   </div>
                 {:else if toolRuleTreeRows.length === 0}
                   <div class="tool-rule-empty">
-                    <div class="tool-rule-empty__title">{$t("rules.tool.empty_title")}</div>
-                    {#if toolRuleEmptyDescription}
-                      <div class="tool-rule-empty__desc">
-                        {toolRuleEmptyDescription}
+                    {#if accountUnknown || needsRulePath}
+                      <div class="tool-rule-empty__title" role="status">
+                        {$t(accountUnknown ? "rules.tool.location_unknown" : "rules.tool.path_missing")}
                       </div>
+                      {#if accountUnknown}
+                        <div class="tool-rule-empty__desc">{$t("rules.tool.account_detail", { tool: currentTool.name })}</div>
+                      {/if}
+                      <div class="tool-rule-empty__actions">
+                        {#if accountUnknown}
+                          <button class="file-viewer-btn" onclick={refreshRulesPage} disabled={refreshing}>
+                            <RefreshCw size={13} class={refreshing ? "spin" : ""} />{$t("global.action.refresh")}
+                          </button>
+                        {/if}
+                        <button class="file-viewer-primary-btn" onclick={openRuleSettings}>{$t("rules.tool.open_settings")}</button>
+                      </div>
+                    {:else if toolRuleCreateOptions.length}
+                      <div class="tool-rule-empty__title">{$t("rules.tool.empty_title")}</div>
+                      <button class="file-viewer-primary-btn" onclick={openToolRuleCreate} disabled={ruleCreateDialogOpen}>
+                        <Plus size={14} />{$t("rules.tool.new_rule")}
+                      </button>
+                    {:else}
+                      <div class="tool-rule-empty__title">{rulePromptText(currentToolRulePromptDecision) || $t("rules.tool.empty_title")}</div>
                     {/if}
                   </div>
                 {:else}
@@ -3409,7 +3355,7 @@
           </span>
           <input
             bind:value={ruleTreeNameDialogValue}
-            placeholder={ruleTreeNameDialog.mode === "new_file" || ruleTreeNameDialog.item?.kind === "file" ? ruleTreeNameDialogFilePlaceholder : $t("rules.tool.create_dialog_folder_placeholder")}
+            placeholder={ruleTreeNameDialog.mode === "new_file" || ruleTreeNameDialog.item?.kind === "file" ? $t("rules.tool.create_name_placeholder") : $t("rules.tool.create_dialog_folder_placeholder")}
             aria-label={$t(ruleTreeNameDialog.mode === "new_file" || ruleTreeNameDialog.item?.kind === "file" ? "rules.tool.context_file_name" : "rules.tool.context_directory_name")}
             onkeydown={(event) => { if (event.key === "Enter" && canConfirmRuleTreeNameDialog) confirmRuleTreeNameDialog(); }}
           />
@@ -3433,6 +3379,7 @@
   </div>
 {/if}
 {#if ruleCreateDialogOpen}
+  {@const location = selectedToolRuleCreateOption}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="overlay" onmousedown={(e) => { if (e.target === e.currentTarget) closeRuleCreateDialog(); }}>
     <div
@@ -3450,72 +3397,78 @@
         </button>
       </div>
       <div class="modal-body rule-create-body">
-        <label class="rule-create-field">
-          <span class="rule-create-label">{$t("rules.tool.create_dialog_tool")}</span>
+        <div class="rule-create-tool">
+          <ToolIcon toolId={ruleCreateDialogToolId} size={22} />
+          <strong>{currentTool?.name || ruleCreateDialogToolId}</strong>
+        </div>
+        {#if toolRuleCreateOptions.length > 1}
           <select
-            value={ruleCreateDialogToolId}
-            onchange={(event) => selectRuleCreateTool(event.currentTarget.value)}
-            aria-label={$t("rules.tool.create_dialog_tool")}
-          >
-            {#each ruleCreateToolTargets as entry}
-              <option value={entry.tool.id}>{entry.tool.name || entry.tool.id}</option>
-            {/each}
-          </select>
-        </label>
-
-        <label class="rule-create-field">
-          <span class="rule-create-label">{$t("rules.tool.create_target")}</span>
-          <select
+            class="select-field"
             value={ruleCreateDialogLocationId}
             onchange={(event) => selectToolRuleCreateOption(event.currentTarget.value)}
             aria-label={$t("rules.tool.create_target")}
-            disabled={ruleCreateLocationOptions.length <= 1}
           >
-            {#each ruleCreateLocationOptions as option}
-              <option value={option.id}>{toolRuleCreateLocationLabel(option)}</option>
+            {#each toolRuleCreateOptions as option}
+              <option value={option.id}>{formatPath(option.path)}</option>
             {/each}
           </select>
-        </label>
-
-        <div class="rule-create-field">
-          <span class="rule-create-label">{$t("rules.tool.create_dialog_file")}</span>
-          {#if selectedToolRuleCreateOption?.kind === "directory"}
-            <input
-              bind:value={ruleCreateDialogFileName}
-              placeholder={ruleCreateNamePlaceholder}
-              aria-label={$t("rules.tool.create_name")}
-            />
-          {:else if selectedToolRuleCreateOption}
-            <div class="rule-create-static">
-              {baseName(selectedToolRuleCreateOption.path)}
-            </div>
-          {:else}
-            <div class="rule-create-static">{$t("rules.tool.create_dialog_no_location")}</div>
-          {/if}
-        </div>
-
-        {#if selectedToolRuleCreateOption?.kind === "directory"}
-          <label class="rule-create-checkbox">
-            <input type="checkbox" bind:checked={ruleCreateDialogUseChildDir} />
-            <span>{$t("rules.tool.create_dialog_child_dir")}</span>
-          </label>
-          {#if ruleCreateDialogUseChildDir}
-            <label class="rule-create-field">
-              <span class="rule-create-label">{$t("rules.tool.create_dialog_folder_name")}</span>
-              <input
-                bind:value={ruleCreateDialogChildDirName}
-                placeholder={$t("rules.tool.create_dialog_folder_placeholder")}
-                aria-label={$t("rules.tool.create_dialog_folder_name")}
-              />
-            </label>
-          {/if}
+        {:else if location}
+          <div class="rule-create-path">{formatPath(ruleCreateDraftPath || location.path)}</div>
         {/if}
 
-        {#if ruleCreateDraftPath}
-          <div class="rule-create-target">{ruleCreateDraftPath}</div>
+        {#if location?.kind === "directory"}
+          <label class="rule-create-field">
+            <span class="rule-create-label">{$t("rules.tool.create_name")}</span>
+            <span class="rule-create-filename">
+              <input
+                bind:value={ruleCreateDialogFileName}
+                placeholder={$t("rules.tool.create_name_placeholder")}
+                aria-label={$t("rules.tool.create_name")}
+                aria-describedby="rule-create-suffix"
+                spellcheck="false"
+              />
+              <span id="rule-create-suffix" hidden={ruleCreateDialogFileName.trim().endsWith(location.fileSuffix)}>{location.fileSuffix}</span>
+            </span>
+          </label>
+          {#if !location.flat}
+            {#if ruleCreateDialogUseChildDir}
+              <div class="rule-create-field">
+                <div class="rule-folder-heading">
+                  <label class="rule-create-label" for="rule-child-dir">{$t("rules.tool.create_dialog_folder_name")}</label>
+                  <button
+                    type="button"
+                    class="rule-folder-action"
+                    aria-label={$t("rules.tool.cancel_child_dir")}
+                    onclick={() => toggleRuleChildDir(false)}
+                  >
+                    <X size={14} strokeWidth={1.8} />
+                  </button>
+                </div>
+                <input
+                  id="rule-child-dir"
+                  bind:this={childDirInput}
+                  bind:value={ruleCreateDialogChildDirName}
+                  placeholder={$t("rules.tool.create_dialog_folder_placeholder")}
+                />
+              </div>
+            {:else}
+              <button
+                type="button"
+                class="rule-folder-action"
+                bind:this={addChildDirButton}
+                onclick={() => toggleRuleChildDir(true)}
+              >
+                <FolderPlus size={15} strokeWidth={1.7} />
+                {$t("rules.tool.create_dialog_child_dir")}
+              </button>
+            {/if}
+          {/if}
+        {/if}
+        {#if toolRuleCreateOptions.length > 1 && ruleCreateDraftPath && ruleCreateDraftPath !== location?.path}
+          <div class="rule-create-path">{formatPath(ruleCreateDraftPath)}</div>
         {/if}
         {#if ruleCreateValidationMessage}
-          <div class="rule-create-validation">{ruleCreateValidationMessage}</div>
+          <div class="rule-create-error" role="alert">{ruleCreateValidationMessage}</div>
         {/if}
       </div>
       <div class="modal-footer rule-create-footer">
@@ -3552,11 +3505,19 @@
             <div class="inject-preview-list">
               {#each rulesInjectPreview.changes as item}
                 <div class="inject-preview-row">
-                  <span class="inject-preview-tool">{item.toolName}</span>
+                  <label class="inject-preview-tool">
+                    <input type="checkbox" bind:checked={item.selected} disabled={rulesInjectPreviewBusy} />
+                    {item.toolName}
+                  </label>
                   <span class="inject-preview-path">{item.path}</span>
-                  {#if item.willCreate}
-                    <span class="inject-preview-reason">{$t("rules.inject.preview_will_create")}</span>
-                  {/if}
+                  <div class="review-lines">
+                    <span>{$t(item.preview.manual ? "rules.preview.manual_source" : "rules.preview.automatic")}</span>
+                    {#if item.willCreate}<span class="inject-preview-reason">{$t("rules.inject.preview_will_create")}</span>{/if}
+                    {#each impactLines($t, item.preview) as line}<div class="inject-preview-reason">{line}</div>{/each}
+                    {#if item.preview.expected_block}
+                      <button type="button" class="btn btn-secondary btn-sm" onclick={() => openManagedInspect({ ...item.preview, tool_name: item.toolName, reason: "pending_source" })}>{$t("rules.preview.diff")}</button>
+                    {/if}
+                  </div>
                 </div>
               {/each}
             </div>
@@ -3587,7 +3548,7 @@
           type="button"
           class="btn btn-primary"
           onclick={confirmRulesInjectPreview}
-          disabled={rulesInjectPreviewBusy || (rulesInjectPreview.changes.length === 0 && rulesInjectPreview.exceptions.length === 0)}
+          disabled={rulesInjectPreviewBusy || (!rulesInjectPreview.changes.some(item => item.selected) && (rulesInjectPreview.changes.length > 0 || !rulesInjectPreview.exceptions.length))}
         >
           <Check size={14}/> {$t(rulesInjectPreviewBusy ? "global.msg.injecting" : "rules.issue.inject")}
         </button>
@@ -3604,10 +3565,10 @@
           <div class="crm-icon-box"><Eye size={18} strokeWidth={1.8} /></div>
           <div class="crm-meta">
             <div class="crm-title-row">
-              <span class="crm-title">{$t("rules.managed.inspect_title")}</span>
+              <span class="crm-title">{$t(inspectManagedTarget.draft ? "rules.preview.compare" : "rules.managed.inspect_title")}</span>
             </div>
             <div class="managed-inspect-subtitle">
-              {inspectManagedTarget.tool_name || inspectManagedTarget.tool_id} · {targetReasonLabel(inspectManagedTarget)}
+              {inspectManagedTarget.tool_name || inspectManagedTarget.tool_id} {#if !inspectManagedTarget.draft} · {targetReasonLabel(inspectManagedTarget)}{/if}
             </div>
           </div>
         </div>
@@ -3617,6 +3578,17 @@
       </div>
       <div class="managed-inspect-body">
         {#if inspectManagedDiff}
+          {#if inspectManagedTarget.draft && inspectManagedTarget.identity}
+            <button type="button" class="btn btn-secondary btn-sm" onclick={() => {
+              if (activeToolRule?.path !== inspectManagedTarget.tool_name) return;
+              singleToolRuleOriginal = inspectManagedTarget.disk;
+              activeToolRule.content = singleToolRuleOriginal;
+              activeToolRule.identity = inspectManagedTarget.identity;
+              conflict = false;
+              singleToolRuleMsg = "";
+              closeManagedInspect();
+            }}>{$t("rules.preview.rebase")}</button>
+          {/if}
           <div class="diff-content managed-diff-content">
             <div class="diff-header">
               <span class="diff-label">{inspectManagedDiff.left_label}</span>
@@ -3638,37 +3610,64 @@
     </div>
   </div>
 {/if}
-{#if leaveManagedContext}
+{#if showTargets && !leaveManagedContext && rulesTab === "global"}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="overlay" onmousedown={(e) => { if (e.target === e.currentTarget) closeLeaveManaged(); }}>
-    <div class="inject-confirm-modal" onmousedown={(e) => e.stopPropagation()}>
-      <div class="inject-confirm-icon"><Unlink size={24} /></div>
-      <div class="inject-confirm-title">{$t("rules.managed.leave_title")}</div>
-      <div class="inject-confirm-desc">
-        {$t("rules.managed.leave_desc", { tool: leaveManagedContext.target?.tool_name || leaveManagedContext.target?.tool_id || "" })}
+  <div class="overlay" onmousedown={(e) => { if (e.target === e.currentTarget && !managedRulesBusy) showTargets = false; }}>
+    <div class="modal inject-preview-modal" role="dialog" aria-modal="true" aria-labelledby="rule-targets-title">
+      <div class="modal-header inject-preview-header">
+        <div class="modal-title" id="rule-targets-title">{$t("rules.preview.targets")}</div>
+        <button type="button" class="icon-btn" aria-label={$t("rules.editor.close")} onclick={() => showTargets = false} disabled={managedRulesBusy}>
+          <X size={18} />
+        </button>
       </div>
-      {#if leaveManagedContext.target?.classification === "drifted"}
-        <div class="inject-confirm-sub">{$t("rules.managed.leave_drift_notice")}</div>
-      {/if}
-      <div class="inject-confirm-actions inject-confirm-actions--wrap">
-        <button class="btn btn-cancel" onclick={closeLeaveManaged} disabled={leaveManagedBusy}>
-          {$t("confirm.cancel")}
-        </button>
-        <button type="button" class="btn btn-secondary" onclick={() => confirmLeaveManaged(false)} disabled={leaveManagedBusy}>
-          {$t("rules.managed.keep_content")}
-        </button>
-        <button type="button" class="btn btn-primary" onclick={() => confirmLeaveManaged(true)} disabled={leaveManagedBusy}>
-          {$t("rules.managed.remove_block")}
-        </button>
+      <div class="modal-body inject-preview-body">
+        <div class="inject-preview-section-note">{$t("rules.preview.targets_hint")}</div>
+        <div class="inject-preview-list target-list">
+          {#each $managedTools as tool (tool.id)}
+            {@const target = findManagedRuleTarget(tool.id)}
+            {@const managed = target && target.classification !== "unmanaged"}
+            {#if isWorkBuddy(tool.id) && !target && !effectiveGlobalRuleTargetPath(tool)}
+              <div class="inject-preview-row target-row">
+                <span class="inject-preview-tool">{tool.name}</span>
+                <span class="inject-preview-path">{$t("rules.tool.account_unknown")}</span>
+              </div>
+            {:else if managed || isInjectableRuleTool(tool.id)}
+              <div class="inject-preview-row target-row">
+                <span class="inject-preview-tool">{tool.name}</span>
+                <span class="inject-preview-path">
+                  {managed ? $t("rules.preview.state." + target.classification) : $t("rules.preview.state.unmanaged")}
+                  {#if target?.target_path || effectiveGlobalRuleTargetPath(tool)}<br/>{formatPath(target?.target_path || effectiveGlobalRuleTargetPath(tool))}{/if}
+                </span>
+                {#if managed && target.can_write}
+                  <button type="button" class="btn btn-secondary btn-sm" disabled={managedRulesBusy} onclick={() => openLeaveManaged(target)}>{$t("rules.managed.leave")}</button>
+                {:else if !managed}
+                  <button type="button" class="btn btn-secondary btn-sm" disabled={managedRulesBusy} onclick={() => resumeManagement(tool.id)}>{$t("rules.preview.resume")}</button>
+                {:else}
+                  <span class="inject-preview-reason">{targetReasonLabel(target)}</span>
+                {/if}
+              </div>
+            {/if}
+          {/each}
+          {#if !managedRulesState?.targets?.length && !injectableRuleToolIds.size && !$managedTools.some(tool => isWorkBuddy(tool.id))}
+            <div class="inject-preview-empty">{$t("rules.inject.preview_no_changes")}</div>
+          {/if}
+        </div>
       </div>
     </div>
   </div>
 {/if}
+{#if leaveManagedContext}
+  {#key leaveManagedContext}
+    <StopRuleSyncDialog context={leaveManagedContext} busy={leaveManagedBusy}
+      onClose={closeLeaveManaged} onConfirm={confirmLeaveManaged} />
+  {/key}
+{/if}
 <svelte:window onpointerdown={handleToolRuleSearchOutsidePointerDown} onkeydown={(e) => {
   if (e.key !== "Escape") return;
-  if (showRulesInjectPreview) { closeRulesInjectPreview(); return; }
   if (inspectManagedTarget) { closeManagedInspect(); return; }
+  if (showRulesInjectPreview) { closeRulesInjectPreview(); return; }
   if (leaveManagedContext) { closeLeaveManaged(); return; }
+  if (showTargets) { if (!managedRulesBusy) showTargets = false; return; }
   if (ruleCreateDialogOpen) { closeRuleCreateDialog(); return; }
   if (rulesTab === "tool" && selectedToolRule) {
     if (isSingleToolRuleEditing) {
@@ -3739,6 +3738,12 @@
     display: flex;
     flex-direction: column;
   }
+  .rule-account-notice {
+    margin: 0 0 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+  }
   .tool-rule-single-card {
     flex: 1 1 0;
     min-height: 0;
@@ -3746,12 +3751,49 @@
     flex-direction: column;
   }
   .rule-create-modal {
-    width: min(520px, calc(100vw - 48px));
+    width: min(420px, calc(100vw - 32px));
+  }
+  .rule-create-modal .modal-header {
+    padding: 14px 20px 0;
+    border: 0;
+    background: transparent;
+  }
+  .rule-create-modal .modal-footer {
+    padding: 0 20px 18px;
+    border: 0;
+    background: transparent;
+    gap: 8px;
   }
   .rule-create-body {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
+    padding: 16px 20px 22px;
+  }
+  .rule-create-tool {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 13px;
+    color: var(--color-text-main);
+  }
+  .rule-create-tool strong {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .rule-create-path {
+    font: 11px/1.5 var(--font-mono);
+    overflow-wrap: anywhere;
+    color: var(--color-text-muted);
+  }
+  .rule-create-body .rule-create-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+  .rule-create-body .rule-create-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-text-main);
   }
   .rule-create-field {
     display: grid;
@@ -3767,8 +3809,7 @@
     line-height: 1.2;
   }
   .rule-create-field input,
-  .rule-create-field select,
-  .rule-create-static {
+  .rule-create-filename {
     width: 100%;
     height: 34px;
     min-width: 0;
@@ -3783,48 +3824,56 @@
     outline: none;
     box-shadow: none;
   }
-  .rule-create-field select {
-    appearance: none;
-    -webkit-appearance: none;
-    padding-right: 30px;
-    background-image:
-      linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
-      linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
-    background-position:
-      calc(100% - 16px) 14px,
-      calc(100% - 11px) 14px;
-    background-size: 5px 5px, 5px 5px;
-    background-repeat: no-repeat;
+  .rule-create-filename {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-text-muted);
   }
-  .rule-create-field select:disabled {
-    opacity: 0.78;
-    cursor: default;
+  .rule-create-filename input {
+    padding: 0;
+    height: 100%;
+    background: transparent;
+    border: 0;
   }
   .rule-create-field input:focus,
-  .rule-create-field select:focus {
+  .rule-create-filename:focus-within {
     border-color: var(--border-active);
   }
-  .rule-create-static,
+  .rule-create-error {
+    color: var(--color-danger);
+    font-size: 12px;
+  }
   .rule-create-target {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .rule-create-static {
-    color: var(--color-text-main);
-  }
-  .rule-create-checkbox {
+  .rule-folder-heading {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-height: 28px;
-    padding-left: 100px;
+    justify-content: space-between;
+  }
+  .rule-folder-action {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 6px;
+    min-height: 24px;
+    margin: -3px -5px;
+    padding: 0 5px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
     color: var(--color-text-muted);
     font-size: 12px;
+    cursor: pointer;
   }
-  .rule-create-checkbox input {
-    margin: 0;
+  .rule-folder-action:hover,
+  .rule-folder-action:focus-visible {
+    color: var(--color-text-main);
+    background: var(--bg-hover);
   }
   .rule-create-validation {
     box-sizing: border-box;
@@ -3834,14 +3883,13 @@
     line-height: 1.45;
   }
   .rule-create-validation {
-    color: #f59e0b;
-    background: rgba(245, 158, 11, 0.1);
-    border: 1px solid rgba(245, 158, 11, 0.24);
+    color: var(--color-warning);
+    background: color-mix(in srgb, var(--color-warning) 10%, transparent);
   }
   .rule-create-target {
     margin-left: 100px;
     color: var(--color-text-muted);
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.5;
   }
@@ -3859,17 +3907,20 @@
     justify-content: center;
     gap: 10px;
     padding: 24px;
-    border: 1px dashed var(--border-color);
-    border-radius: 10px;
+    border-radius: 12px;
     color: var(--color-text-muted);
     text-align: center;
-    background: var(--bg-card);
+    background: var(--bg-group);
     box-sizing: border-box;
   }
   .tool-rule-empty__title {
     font-size: 13px;
-    font-weight: 650;
+    font-weight: 600;
     color: var(--color-text-main);
+  }
+  .tool-rule-empty__actions {
+    display: flex;
+    gap: 8px;
   }
   .tool-rule-empty__desc {
     max-width: 360px;
@@ -3887,8 +3938,7 @@
     margin-bottom: 0;
   }
   .pending-inject-inline--band {
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
+    background: var(--bg-group);
     border-radius: 12px;
     padding: 10px 12px;
   }
@@ -3902,25 +3952,16 @@
   }
   .pending-inject-hint {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     font-size: 11px;
-    color: #f59e0b;
-    background: rgba(245, 158, 11, 0.1);
-    border: 1px solid rgba(245, 158, 11, 0.24);
-    border-radius: 8px;
-    padding: 4px 8px;
-    flex-shrink: 0;
+    color: var(--color-warning);
   }
-  .pending-inject-meta {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    color: var(--color-text-muted);
-    opacity: 0.82;
-    min-width: 0;
-    line-height: 1.35;
+  .pending-inject-hint span + span {
+    border-left: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+    margin-left: 4px;
+    padding-left: 8px;
   }
   .pending-inject-inline__btn {
     display: inline-flex;
@@ -3944,9 +3985,8 @@
   }
   .rule-issue-target {
     flex: 0 0 auto;
-    border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-group);
     overflow: hidden;
   }
   .rule-issue-target__header {
@@ -3989,7 +4029,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
   }
   .rule-issue-target__reason {
     flex-shrink: 0;
@@ -3998,20 +4038,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 11px;
-    color: #f59e0b;
+    color: var(--color-warning);
   }
   .rule-issue-target__path {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-mono);
     font-size: 11px;
     color: var(--color-text-muted);
   }
   .rule-issue-target__body {
     border-top: 1px solid var(--border-color);
-    background: var(--bg-card);
   }
   .rule-issue-target__body .rule-issue-diff-content {
     border-radius: 0;
@@ -4020,7 +4059,7 @@
     overflow: visible;
   }
   .rule-issue-target__body .rule-issue-diff-lines {
-    background: var(--bg-card);
+    background: transparent;
     border-radius: 0;
     max-height: none;
     overflow-y: visible;
@@ -4042,7 +4081,7 @@
   }
   .rule-issue-diff-lines .diff-fold {
     color: var(--color-text-muted);
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-group);
   }
   .rule-issue-diff-lines .diff-fold .diff-sign {
     display: none;
@@ -4082,7 +4121,7 @@
     width: 100%;
   }
   .managed-state-hint {
-    color: #f59e0b;
+    color: var(--color-warning);
   }
   .managed-target-list {
     display: flex;
@@ -4094,10 +4133,9 @@
     align-items: center;
     gap: 6px;
     min-height: 28px;
-    padding: 3px 6px 3px 8px;
-    border-radius: 6px;
-    border: 1px solid var(--border-color);
-    background: var(--bg-elevated-subtle);
+    padding: 3px 4px 3px 10px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
     font-size: 11px;
     color: var(--color-text-main);
   }
@@ -4112,10 +4150,10 @@
     align-items: center;
     gap: 3px;
     min-height: 22px;
-    padding: 0 6px;
-    border: 1px solid var(--border-color);
-    border-radius: 5px;
-    background: var(--bg-card);
+    padding: 0 8px;
+    border: none;
+    border-radius: 999px;
+    background: var(--bg-active);
     color: var(--color-text-main);
     cursor: pointer;
     font-size: 11px;
@@ -4124,18 +4162,11 @@
     opacity: 0.5;
     cursor: not-allowed;
   }
-  .inject-confirm-modal { max-width: 420px; width: 90%; text-align: left; }
-  .inject-confirm-header { justify-content: flex-start; }
-  .inject-confirm-body { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-  .inject-confirm-icon { width: 40px; height: 40px; border-radius: 8px; background: rgba(74,222,128,0.12); color: #4ade80; display: flex; align-items: center; justify-content: center; margin-bottom: 2px; }
-  .inject-confirm-desc { font-size: 13px; color: var(--color-text-muted); text-align: left; align-self: stretch; line-height: 1.5; }
-  .inject-confirm-sub { font-size: 12px; color: var(--color-text-muted); margin-bottom: 6px; text-align: left; align-self: stretch; line-height: 1.45; padding: 8px 10px; background: rgba(250, 204, 21, 0.08); border-radius: 8px; border: 1px solid rgba(250, 204, 21, 0.2); }
   .inject-tool-list { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; box-sizing: border-box; padding: 8px 0; }
   .inject-tool-list-title { width: 100%; text-align: left; font-size: 11px; font-weight: 600; color: var(--color-text-main); }
-  .inject-tool-chip { font-size: 11px; color: var(--color-text-main); background: var(--bg-elevated-subtle); border: 1px solid var(--border-color); border-radius: 4px; padding: 4px 8px; }
+  .inject-tool-chip { font-size: 11px; color: var(--color-text-main); background: var(--bg-group); border-radius: 999px; padding: 4px 8px; }
   .inject-tool-empty { font-size: 11px; color: var(--color-text-muted); }
   .inject-confirm-actions { display: flex; gap: 12px; justify-content: flex-end; }
-  .inject-confirm-actions--wrap { flex-wrap: wrap; }
   .inject-preview-modal {
     width: min(640px, 92vw);
     text-align: left;
@@ -4162,7 +4193,7 @@
   .inject-preview-section-title {
     flex-shrink: 0;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--color-text-main);
   }
   .inject-preview-section-note {
@@ -4176,14 +4207,12 @@
     flex-direction: column;
     gap: 0;
     padding: 10px 14px;
-    border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-group);
     overflow: hidden;
   }
   .inject-preview-list--exception {
-    background: rgba(245, 158, 11, 0.08);
-    border-color: rgba(245, 158, 11, 0.24);
+    background: color-mix(in srgb, var(--color-warning) 8%, transparent);
   }
   .inject-preview-row {
     display: grid;
@@ -4193,11 +4222,17 @@
     min-height: 30px;
     padding: 5px 0;
   }
+  .review-lines { grid-column:1 / -1; font-size:11px; line-height:1.55; color:var(--color-text-muted); overflow-wrap:anywhere; white-space:pre-line; }
+  .review-lines span + span { margin-left:8px; }
+  .review-lines button { margin-top:4px; }
+  .target-list { overflow-y:auto; max-height:60vh; }
+  .target-row { grid-template-columns:minmax(88px, 128px) minmax(0, 1fr) auto; min-height:fit-content; }
   .inject-preview-row + .inject-preview-row {
     border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
   }
-  .inject-preview-row--exception {
-    grid-template-columns: minmax(88px, 128px) minmax(0, 1fr) auto;
+  .inject-preview-row--exception .inject-preview-reason {
+    grid-column:1 / -1;
+    overflow-wrap:anywhere;
   }
   .inject-preview-tool {
     min-width: 0;
@@ -4205,40 +4240,36 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--color-text-main);
   }
   .inject-preview-path {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: "SF Mono", "Fira Code", monospace;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
     font-size: 11px;
     color: var(--color-text-muted);
   }
   .inject-preview-reason {
     flex-shrink: 0;
     font-size: 11px;
-    color: #f59e0b;
+    color: var(--color-warning);
   }
   .inject-preview-empty {
     min-height: 34px;
     display: flex;
     align-items: center;
     padding: 0 10px;
-    border: 1px solid var(--border-color);
     border-radius: 8px;
     color: var(--color-text-muted);
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-group);
     font-size: 12px;
   }
-  .inject-msg { font-size: 11px; color: #60a5fa; padding: 6px 10px; background: rgba(96,165,250,0.08); border-radius: 8px; margin-bottom: 10px; }
+  .inject-msg { font-size: 11px; color: var(--accent); padding: 6px 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; margin-bottom: 10px; }
   .inject-msg--band { margin-bottom: 0; }
   .managed-inspect-modal {
     background: var(--bg-modal);
-    border: 1px solid var(--border-modal);
-    border-radius: 16px;
+    border-radius: var(--radius-window);
     width: min(860px, 92vw);
     max-height: 82vh;
     box-shadow: var(--shadow-modal);
@@ -4261,10 +4292,10 @@
   .diff-content { background: var(--bg-card); border-radius: 8px; overflow: hidden; }
   .diff-header { display: flex; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--border-color); }
   .diff-label { font-size: 11px; color: var(--color-text-muted); }
-  .diff-lines { font-family: "SF Mono", "Fira Code", monospace; font-size: 12px; line-height: 1.6; max-height: 55vh; overflow-y: auto; }
+  .diff-lines { font-family: var(--font-mono); font-size: 12px; line-height: 1.6; max-height: 55vh; overflow-y: auto; }
   .diff-line { display: flex; padding: 1px 16px; }
-  .diff-line.delete { background: rgba(248,113,113,0.08); color: #f87171; }
-  .diff-line.insert { background: rgba(74,222,128,0.08); color: #4ade80; }
+  .diff-line.delete { background: color-mix(in srgb, var(--color-danger) 8%, transparent); color: var(--color-danger); }
+  .diff-line.insert { background: color-mix(in srgb, var(--color-success) 8%, transparent); color: var(--color-success); }
   .diff-line.equal { color: var(--color-text-muted); }
   .diff-sign { width: 16px; flex-shrink: 0; user-select: none; }
   .diff-text { white-space: pre-wrap; word-break: break-all; }
@@ -4315,10 +4346,9 @@
   .crm-meta { min-width: 0; display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
   .crm-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .crm-title {
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 600;
     color: var(--color-text-main);
-    font-family: "Space Grotesk", sans-serif;
     display: block;
     white-space: nowrap;
     overflow: hidden;
@@ -4333,16 +4363,13 @@
     border: 1px solid var(--border-color);
     border-radius: 8px;
     padding: 8px 12px;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 600;
-    font-family: "Space Grotesk", sans-serif;
     outline: none;
     transition: border-color 0.2s, box-shadow 0.2s;
   }
   .crm-title-input:focus {
     border-color: var(--border-active);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--border-color) 70%, transparent);
-    outline: none;
   }
   .file-viewer-title-input {
     max-width: 320px;
@@ -4376,8 +4403,6 @@
     min-height: 0;
     margin: 0 18px 14px;
     overflow: hidden;
-    box-shadow: none;
-    border: 0;
     border-top: 1px solid var(--border-color);
     border-radius: 0;
     background: transparent;
@@ -4400,10 +4425,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    background: var(--bg-well);
+    background: var(--bg-group);
     border-radius: 12px;
-    border: 1px solid var(--border-color);
-    box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.03);
     padding: 16px 18px;
     display: flex;
     flex-direction: column;
@@ -4434,7 +4457,7 @@
     min-height: 28px;
     padding: 0 9px;
     gap: 4px;
-    border-radius: 7px;
+    border-radius: 8px;
     font-size: 11px;
   }
 
@@ -4442,11 +4465,10 @@
     position: fixed;
     z-index: 2600;
     width: 190px;
-    padding: 6px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-card);
-    box-shadow: var(--shadow-popover, var(--shadow-soft));
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--bg-menu);
+    box-shadow: var(--shadow-popover);
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -4460,7 +4482,7 @@
     gap: 8px;
     padding: 0 8px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: transparent;
     color: var(--color-text-main);
     font-size: 12px;
@@ -4474,11 +4496,11 @@
   }
 
   .rule-tree-context-menu__item--danger {
-    color: #dc2626;
+    color: var(--color-danger);
   }
 
   .rule-tree-context-menu__item--danger:hover {
-    background: rgba(248, 113, 113, 0.1);
+    background: color-mix(in srgb, var(--color-danger) 10%, transparent);
   }
 
   .rule-tree-name-modal {

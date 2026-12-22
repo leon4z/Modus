@@ -8,7 +8,7 @@ const runtime = launchEdition(selected, args[0]);
 if (selected === "auto" && args[0] === "dev") {
   args.push("--config", "src-tauri/tauri.dev.conf.json");
 }
-const overlay = editionOverlay(runtime);
+const overlay = editionOverlay(runtime, args[0]);
 if (overlay) args.push("--config", JSON.stringify(overlay));
 const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
 const child = spawnSync(process.execPath, [cli, ...args], {

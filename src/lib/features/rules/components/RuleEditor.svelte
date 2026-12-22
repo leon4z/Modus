@@ -1,4 +1,8 @@
 <script>
+  import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
+  import { confirmImpact } from "../domain/rulePreview.js";
+  import { previewRuleChange } from "../api/rules.js";
+  let confirmDialog = $state(/** @type {any} */ (null));
   import { writeRule } from "$lib/features/rules/api/rules.js";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
@@ -28,7 +32,9 @@
   async function save() {
     saving = true; error = "";
     try { 
-      await writeRule(toolId, rule.path, content); 
+      const preview = await previewRuleChange(toolId, rule.path, "save", content);
+      if (!await confirmImpact($t, confirmDialog, preview, rule)) return;
+      rule.identity = await writeRule(toolId, rule.path, content, rule.content, preview.revision);
       await logAppEvent({
         level: "info",
         category: "rules",
@@ -44,7 +50,7 @@
     }
     catch (_e) {
       const e = /** @type {any} */ (_e);
-      error = e.toString();
+      error = String(e) === "configuration_changed" ? $t("rules.msg.source_changed") : String(e);
       await logAppEvent({
         level: "error",
         category: "rules",
@@ -85,6 +91,8 @@
     overlayClose(onClose)(event);
   }
 </script>
+
+<ConfirmDialog bind:this={confirmDialog} layer="nested" />
 
 <svelte:window onkeydown={handleKeydown} />
 
@@ -158,8 +166,8 @@
 {/if}
 
 <style>
-  .editor-modal { background: var(--bg-modal); border-radius: 16px; width: 85vw; max-width: 1000px; height: 80vh; display: flex; flex-direction: column; border: 1px solid var(--border-modal); box-shadow: var(--shadow-modal); overflow: hidden; padding: 20px; box-sizing: border-box; }
-  .error { padding: 8px 20px; font-size: 12px; color: #EF4444; background: rgba(239,68,68,0.1); border-radius: 8px; margin: 0 20px 16px 20px; }
+  .editor-modal { background: var(--bg-modal); border-radius: var(--radius-window); width: 85vw; max-width: 1000px; height: 80vh; display: flex; flex-direction: column; box-shadow: var(--shadow-modal); overflow: hidden; padding: 20px; box-sizing: border-box; }
+  .error { padding: 8px 20px; font-size: 12px; color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 10%, transparent); border-radius: 8px; margin: 0 20px 16px 20px; }
   .editor-body-container { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .file-viewer-inline-status {
     font-size: 11px;

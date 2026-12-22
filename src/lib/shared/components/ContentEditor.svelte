@@ -244,18 +244,14 @@
   .content-editor-well {
     flex: 1;
     min-height: 0;
-    background: var(--bg-well);
+    background: var(--bg-group);
     border-radius: 12px;
     display: flex;
     overflow: hidden;
-    box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.03);
-    border: 1px solid var(--border-color);
   }
   .content-editor.unframed .content-editor-well {
     background: transparent;
-    border: none;
     border-radius: 0;
-    box-shadow: none;
   }
   .source-view {
     flex: 1;
@@ -294,38 +290,36 @@
   }
   .md-rendered :global(:first-child) { margin-top: 0; }
   .md-rendered :global(h1) { font-size: 20px; font-weight: 700; margin: 20px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border-color); }
-  .md-rendered :global(h2) { font-size: 16px; font-weight: 600; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--border-color); }
-  .md-rendered :global(h3) { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
+  .md-rendered :global(h2) { font-size: 15px; font-weight: 600; margin: 18px 0 8px; }
+  .md-rendered :global(h3) { font-size: 13px; font-weight: 600; margin: 14px 0 6px; }
   .md-rendered :global(p) { margin: 8px 0; }
   .md-rendered :global(ul), .md-rendered :global(ol) { padding-left: 20px; margin: 8px 0; }
   .md-rendered :global(li) { margin: 4px 0; }
-  .md-rendered :global(code) { font-family: "SF Mono", "Fira Code", monospace; font-size: 11px; background: var(--bg-subtle); padding: 2px 5px; border-radius: 4px; }
+  .md-rendered :global(code) { font-family: var(--font-mono); font-size: 11px; background: var(--bg-subtle); padding: 2px 5px; border-radius: 4px; }
   .md-rendered :global(pre) {
-    background: var(--bg-elevated-subtle);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
+    background: var(--bg-group);
+    border-radius: 12px;
     padding: 16px;
     margin: 12px 0;
     max-width: 100%;
     box-sizing: border-box;
     overflow-x: hidden;
-    box-shadow: none;
   }
   .md-rendered :global(pre code) { display: block; background: transparent; padding: 0; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
   .md-rendered :global(blockquote) { border-left: 3px solid var(--border-active); padding-left: 14px; margin: 10px 0; color: var(--color-text-muted); }
   .md-rendered :global(hr) { border: none; border-top: 1px solid var(--border-color); margin: 16px 0; }
   .md-rendered :global(strong) { font-weight: 600; }
-  .md-rendered :global(a) { color: #60a5fa; text-decoration: none; }
+  .md-rendered :global(a) { color: var(--accent); text-decoration: none; }
   .md-rendered :global(a:hover) { text-decoration: underline; }
   .md-rendered :global(.workspace-search-highlight) {
-    border-radius: 3px;
+    border-radius: 4px;
     background: rgba(250, 204, 21, 0.34);
     color: inherit;
     padding: 0 1px;
   }
   .md-rendered :global(.workspace-search-highlight--active) {
-    background: rgba(96, 165, 250, 0.38);
-    box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.36);
+    background: color-mix(in srgb, var(--accent) 38%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
   }
   .md-rendered :global(table) { border-collapse: collapse; margin: 10px 0; width: 100%; }
   .md-rendered :global(th), .md-rendered :global(td) { border: 1px solid var(--border-color); padding: 6px 10px; font-size: 12px; text-align: left; }
@@ -345,12 +339,12 @@
     gap: 6px;
   }
   .footer-sep { opacity: 0.5; }
-  .unsaved { color: #f59e0b; }
+  .unsaved { color: var(--color-warning); }
   .footer-actions { display: flex; align-items: center; gap: 12px; }
   .btn-text {
     background: var(--bg-subtle);
     border: none;
-    color: var(--color-text-muted);
+    color: var(--color-text-main);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
@@ -365,8 +359,8 @@
   }
   .btn-text:hover { background: var(--bg-hover); color: var(--color-text-main); }
   .primary-pill-btn {
-    background: var(--color-text-main);
-    color: var(--bg-card);
+    background: var(--accent);
+    color: var(--accent-contrast);
     border: none;
     border-radius: 8px;
     min-height: var(--control-height);
@@ -385,7 +379,7 @@
   .primary-pill-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .secondary-pill-btn {
     background: var(--bg-subtle);
-    color: var(--color-text-muted);
+    color: var(--color-text-main);
     border: none;
     border-radius: 8px;
     min-height: var(--control-height);

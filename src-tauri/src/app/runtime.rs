@@ -7,7 +7,62 @@ use std::sync::Mutex;
 
 use tauri::Manager;
 #[cfg(target_os = "macos")]
-use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
+use objc2_app_kit::{NSColor, NSGlassEffectView, NSWindow};
+#[cfg(target_os = "macos")]
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+#[cfg(target_os = "macos")]
+use window_vibrancy::{
+    apply_liquid_glass, apply_vibrancy, NSGlassEffectViewStyle, NSVisualEffectMaterial,
+};
+
+/// Put the system sidebar material behind the webview. The page paints an opaque content area, so
+/// the material only shows through the sidebar.
+///
+/// macOS 26+ stacks Liquid Glass over sidebar vibrancy: glass alone samples the desktop directly
+/// and turns muddy grey over dark wallpapers. Both calls insert at the very back, so glass has to go
+/// in first. Older systems keep vibrancy alone. A cosmetic failure must never stop the app from
+/// starting, so the last resort is a plain window background.
+#[cfg(target_os = "macos")]
+fn apply_sidebar_material(window: &tauri::WebviewWindow) {
+    if apply_liquid_glass(window, NSGlassEffectViewStyle::Regular, None, None).is_ok() {
+        hide_glass_rim(window);
+    }
+    if let Err(err) = apply_vibrancy(window, NSVisualEffectMaterial::Sidebar, None, None) {
+        eprintln!("sidebar vibrancy unavailable, using a plain window background: {err}");
+        if let Some(ns_window) = native_window(window) {
+            ns_window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn native_window(window: &tauri::WebviewWindow) -> Option<&NSWindow> {
+    let ns_window = window.ns_window().ok()?;
+    // SAFETY: Tauri owns this NSWindow while `window` is alive, and setup runs on the main thread.
+    unsafe { ns_window.cast::<NSWindow>().as_ref() }
+}
+
+/// Glass draws a bright rim along its bounds. Behind an edge-to-edge sidebar that rim would stop
+/// abruptly at the content area, so push it just outside the window. Autoresizing keeps the outset.
+#[cfg(target_os = "macos")]
+fn hide_glass_rim(window: &tauri::WebviewWindow) {
+    const RIM_OUTSET: f64 = 8.0;
+    let Some(content) = native_window(window).and_then(|ns_window| ns_window.contentView()) else {
+        return;
+    };
+    for view in content.subviews().iter() {
+        if let Some(glass) = view.downcast_ref::<NSGlassEffectView>() {
+            let bounds = content.bounds();
+            glass.setFrame(NSRect::new(
+                NSPoint::new(bounds.origin.x - RIM_OUTSET, bounds.origin.y - RIM_OUTSET),
+                NSSize::new(
+                    bounds.size.width + RIM_OUTSET * 2.0,
+                    bounds.size.height + RIM_OUTSET * 2.0,
+                ),
+            ));
+        }
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -40,8 +95,7 @@ pub fn run() {
             let window = app.get_webview_window("main").unwrap();
 
             #[cfg(target_os = "macos")]
-            apply_vibrancy(&window, NSVisualEffectMaterial::Sidebar, None, None)
-                .expect("Unsupported platform! 'apply_vibrancy' is only supported on macOS");
+            apply_sidebar_material(&window);
 
             Ok(())
         })
@@ -54,6 +108,7 @@ pub fn run() {
             commands::app_updates::restart_app_for_update,
             commands::tools::list_tools,
             commands::tools::refresh_tool,
+            commands::rules::preview_rule_change,
             commands::rules::write_rule,
             commands::rules::create_rule_file,
             commands::rules::create_rule_directory,
@@ -79,7 +134,12 @@ pub fn run() {
             commands::skills::uninstall_skill_v2,
             commands::skills::delete_skill_from_tool_v2,
             commands::skills::cleanup_duplicate_skill_sources,
-            commands::skills::delete_skill_v2,
+            commands::skills::skill_destinations,
+            commands::skills::diff_skill_text,
+            commands::skills::create_local_skill,
+            commands::skills::create_skill_entry,
+            commands::skills::change_skill_entry,
+            commands::skills::change_shared_source,
             commands::tools::list_configs,
             commands::tools::update_config,
             commands::tools::list_config_files,

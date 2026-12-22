@@ -87,9 +87,13 @@ pub fn parse_json_value_for_format(
 }
 
 fn parse_jsonc_value(content: &str) -> Result<serde_json::Value, String> {
-    let without_comments = strip_jsonc_comments(content)?;
-    let normalized = strip_jsonc_trailing_commas(&without_comments);
+    let normalized = normalize_jsonc(content)?;
     serde_json::from_str(&normalized).map_err(|error| format!("Invalid JSONC: {}", error))
+}
+
+// Preserve byte positions so a parsed value can be replaced in the original JSONC.
+fn normalize_jsonc(content: &str) -> Result<String, String> {
+    Ok(strip_jsonc_trailing_commas(&strip_jsonc_comments(content)?))
 }
 
 fn strip_jsonc_comments(content: &str) -> Result<String, String> {
@@ -122,8 +126,10 @@ fn strip_jsonc_comments(content: &str) -> Result<String, String> {
         }
 
         if ch == '/' && index + 1 < chars.len() && chars[index + 1] == '/' {
+            output.push_str("  ");
             index += 2;
             while index < chars.len() && chars[index] != '\n' {
+                output.extend(std::iter::repeat_n(' ', chars[index].len_utf8()));
                 index += 1;
             }
             if index < chars.len() {
@@ -134,16 +140,20 @@ fn strip_jsonc_comments(content: &str) -> Result<String, String> {
         }
 
         if ch == '/' && index + 1 < chars.len() && chars[index + 1] == '*' {
+            output.push_str("  ");
             index += 2;
             let mut closed = false;
             while index < chars.len() {
                 if index + 1 < chars.len() && chars[index] == '*' && chars[index + 1] == '/' {
+                    output.push_str("  ");
                     closed = true;
                     index += 2;
                     break;
                 }
                 if chars[index] == '\n' {
                     output.push('\n');
+                } else {
+                    output.extend(std::iter::repeat_n(' ', chars[index].len_utf8()));
                 }
                 index += 1;
             }
@@ -195,6 +205,7 @@ fn strip_jsonc_trailing_commas(content: &str) -> String {
                 lookahead += 1;
             }
             if lookahead < chars.len() && matches!(chars[lookahead], '}' | ']') {
+                output.push(' ');
                 index += 1;
                 continue;
             }

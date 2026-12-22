@@ -1,161 +1,168 @@
-// Purpose: Cursor adapter for verified global Skills, MCP, and CLI config boundaries.
+// Purpose: Grok Build retains the Cursor identity and exposes separate desktop and TUI files.
 
 use crate::adapters::ToolAdapter;
 use crate::platform::tool_adapters::declared::{
-    directory_diagnostics, file_diagnostics, DeclaredCapability, DeclaredToolAdapter,
+    ide_settings, native_user_source, DeclaredCapability, DeclaredToolAdapter,
 };
 use crate::platform::tool_capabilities::{
-    runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityActionEvidence,
-    ToolCapabilityFormat, ToolCapabilityKind, ToolCapabilityScope, ToolCapabilitySourceConfidence,
-    ToolCapabilitySourceKind, ToolSourceDiagnosticState,
+    ToolCapabilityAction::*, ToolCapabilityFormat::*, ToolCapabilityKind::*, ToolCapabilityScope::*,
 };
-use std::path::{Path, PathBuf};
+use crate::platform::tool_catalog::registry;
+use std::path::Path;
+
+pub(crate) const DEFAULT_RULE: &str = "rules/AGENTS.mdc";
+pub(crate) const MDC_HEADER: &str = "---\nalwaysApply: true\n---\n\n";
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
+    let definition = registry::definition("cursor").expect("missing Grok Build catalog definition");
     Box::new(
         DeclaredToolAdapter::new(
-            "cursor",
-            "Cursor",
-            "cursor",
-            home.join(".cursor"),
+            definition.id,
+            definition.name,
+            definition.icon,
+            definition.config_dir.resolve_path(home),
             capabilities(home),
         )
         .with_skills_dir(home.join(".cursor/skills"))
         .with_generic_skills(true)
         .with_mac_app(home, "com.todesktop.230313mzl4w4u92", None)
-        .with_detection_commands(&["cursor-agent"]),
+        .with_detection_commands(&["cursor-agent", "grok"]),
     )
 }
 
 fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
-    vec![
-        capability(
+    let rules = &[Create, Edit, Save, Delete];
+    let skills = &[Edit, Save, Install, Copy, Uninstall, Delete];
+    let edit = &[Edit, Save];
+    let mut sources = vec![
+        native_user_source(
+            "cursor-user-rules",
+            Rule,
+            Global,
+            Mdc,
+            &home.join(".cursor/rules"),
+            "Cursor · rules",
+            rules,
+        ),
+        native_user_source(
+            "grok-user-rules",
+            Rule,
+            Global,
+            Directory,
+            &home.join(".grok/rules"),
+            "Grok TUI · rules",
+            rules,
+        ),
+        native_user_source(
+            "agents-rule",
+            Rule,
+            Global,
+            Mdc,
+            &home.join(".cursor").join(DEFAULT_RULE),
+            "Grok Build · AGENTS.mdc",
+            &[Create, Edit, Save, Inject],
+        ),
+        native_user_source(
             "dedicated-skills",
-            ToolCapabilityKind::Skill,
-            ToolCapabilityScope::Tool,
-            ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::SkillDirectory,
-            home.join(".cursor/skills"),
-            "Dedicated Skills",
-            directory_diagnostics(),
-            "Cursor Agent discovers Cursor-specific user Skills from ~/.cursor/skills.",
-            runtime_action_gates(
-                "Cursor Agent user Skills directory",
-                "~/.cursor/skills",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                    ToolCapabilityAction::Install,
-                    ToolCapabilityAction::Copy,
-                    ToolCapabilityAction::Uninstall,
-                    ToolCapabilityAction::Delete,
-                ],
-            ),
+            Skill,
+            Tool,
+            SkillDirectory,
+            &home.join(".cursor/skills"),
+            "Cursor · skills",
+            skills,
         ),
-        capability(
+        native_user_source(
+            "grok-skills",
+            Skill,
+            Tool,
+            SkillDirectory,
+            &home.join(".grok/skills"),
+            "Grok TUI · skills",
+            skills,
+        ),
+        native_user_source(
             "shared-skills",
-            ToolCapabilityKind::Skill,
-            ToolCapabilityScope::Shared,
-            ToolCapabilityAccess::ReadOnly,
-            ToolCapabilityFormat::SkillDirectory,
-            crate::platform::env::generic_skills_dir(),
+            Skill,
+            Shared,
+            SkillDirectory,
+            &crate::platform::env::generic_skills_dir(),
             "Shared Skills",
-            directory_diagnostics(),
-            "Cursor Agent discovers shared personal Skills from ~/.agents/skills; Skill management owns writes.",
-            runtime_action_gates(
-                "Cursor Agent shared personal Skills source",
-                "~/.agents/skills",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Copy,
-                ],
-            ),
+            &[Copy],
         ),
-        capability(
-            "mcp-config",
-            ToolCapabilityKind::Mcp,
-            ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::Json,
-            home.join(".cursor/mcp.json"),
-            "MCP configuration",
-            file_diagnostics(),
-            "Cursor Agent user-scope MCP configuration is stored in ~/.cursor/mcp.json; this does not certify server lifecycle or connectivity.",
-            runtime_action_gates(
-                "Cursor Agent user MCP configuration",
-                "~/.cursor/mcp.json",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                ],
-            ),
+        native_user_source(
+            "cursor-desktop-mcp",
+            Mcp,
+            Global,
+            Jsonc,
+            &home.join(".cursor/mcp.json#mcpServers"),
+            "Cursor · mcp.json",
+            edit,
         ),
-        capability(
+        native_user_source(
+            "grok-tui-mcp",
+            Mcp,
+            Global,
+            Toml,
+            &home.join(".grok/config.toml#mcp_servers"),
+            "Grok TUI · config.toml",
+            edit,
+        ),
+        native_user_source(
             "ordinary-config",
-            ToolCapabilityKind::OrdinaryConfig,
-            ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::Json,
-            home.join(".cursor/cli-config.json"),
-            "Agent CLI config",
-            file_diagnostics(),
-            "Cursor Agent CLI configuration lives in ~/.cursor/cli-config.json. Cursor desktop GUI settings remain outside this ordinary config boundary.",
-            runtime_action_gates(
-                "Cursor Agent CLI configuration",
-                "~/.cursor/cli-config.json",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                ],
-            ),
+            OrdinaryConfig,
+            Global,
+            Json,
+            &home.join(".cursor/cli-config.json"),
+            "Cursor Agent · cli-config.json",
+            edit,
         ),
-    ]
-}
-
-fn capability(
-    id: &'static str,
-    kind: ToolCapabilityKind,
-    scope: ToolCapabilityScope,
-    access: ToolCapabilityAccess,
-    format: ToolCapabilityFormat,
-    source_path: PathBuf,
-    label: &'static str,
-    diagnostics: Vec<ToolSourceDiagnosticState>,
-    notes: &'static str,
-    action_evidence: Vec<ToolCapabilityActionEvidence>,
-) -> DeclaredCapability {
-    DeclaredCapability {
-        id,
-        kind,
-        scope,
-        access,
-        format,
-        source_path: source_path.to_string_lossy().to_string(),
-        label,
-        diagnostics,
-        source_confidence: ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-        notes,
-        source_kind: ToolCapabilitySourceKind::FeatureSource,
-        primary_config_dir: None,
-        supporting_sources: vec![],
-        action_evidence,
+        native_user_source(
+            "grok-tui-config",
+            OrdinaryConfig,
+            Global,
+            Toml,
+            &home.join(".grok/config.toml"),
+            "Grok TUI · config.toml",
+            edit,
+        ),
+        ide_settings(home, "Cursor"),
+    ];
+    // These instruction files are only managed when already present. No implicit injection.
+    for (id, path, label) in [
+        ("grok-agents", ".grok/AGENTS.md", "Grok TUI · AGENTS.md"),
+        ("grok-agent", ".grok/AGENT.md", "Grok TUI · AGENT.md"),
+        ("grok-claude", ".grok/CLAUDE.md", "Grok TUI · CLAUDE.md"),
+        (
+            "grok-claude-local",
+            ".grok/CLAUDE.local.md",
+            "Grok TUI · CLAUDE.local.md",
+        ),
+        ("cursor-agents", ".cursor/AGENTS.md", "Cursor · AGENTS.md"),
+        ("cursor-agent", ".cursor/AGENT.md", "Cursor · AGENT.md"),
+        ("cursor-claude", ".cursor/CLAUDE.md", "Cursor · CLAUDE.md"),
+        (
+            "cursor-claude-local",
+            ".cursor/CLAUDE.local.md",
+            "Cursor · CLAUDE.local.md",
+        ),
+    ] {
+        sources.push(native_user_source(
+            id,
+            Rule,
+            Global,
+            Markdown,
+            &home.join(path),
+            label,
+            edit,
+        ));
     }
+    sources
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::ToolCapabilitySourceConfidence;
     use crate::platform::tool_capabilities::capability_projections::{
         project_capabilities, ToolCapabilityAction as ProjectedAction, ToolCapabilityModule,
         ToolCapabilitySourceRole,
@@ -177,12 +184,18 @@ mod tests {
                 .action_evidence
                 .iter()
                 .all(|evidence| evidence.version.is_none() && evidence.verified_at.is_none())));
-        assert!(!capabilities.iter().any(|capability| {
-            capability.kind == ToolCapabilityKind::Rule
-                || capability.source_path.contains(".cursor/rules")
-                || capability.source_path.contains(".cursorrules")
-                || capability.source_path.contains("AGENTS.md")
-        }));
+        assert!(capabilities
+            .iter()
+            .any(|c| c.source_path.ends_with(".cursor/rules")));
+        assert!(capabilities
+            .iter()
+            .any(|c| c.source_path.ends_with(".grok/rules")));
+        let targets: Vec<_> = capabilities
+            .iter()
+            .filter(|c| c.has_supported_action(&Inject))
+            .map(|c| c.source_path.as_str())
+            .collect();
+        assert_eq!(targets, ["/Users/example/.cursor/rules/AGENTS.mdc"]);
 
         let skill_projections =
             project_capabilities("cursor", ToolCapabilityModule::Skills, &capabilities);
@@ -202,7 +215,7 @@ mod tests {
         assert!(mcp_projections.iter().any(|projection| {
             projection.source_role == ToolCapabilitySourceRole::McpGlobalConfig
                 && projection.allows(&ProjectedAction::Save)
-                && projection.evidence.source_path == "/Users/example/.cursor/mcp.json"
+                && projection.evidence.source_path == "/Users/example/.cursor/mcp.json#mcpServers"
         }));
 
         let config_projections = project_capabilities(
@@ -215,6 +228,38 @@ mod tests {
                 && projection.allows(&ProjectedAction::Save)
                 && projection.evidence.source_path == "/Users/example/.cursor/cli-config.json"
         }));
+    }
+
+    #[test]
+    fn cursor_rules_are_recursive_grok_rules_are_direct_and_fixed_files_are_existing_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let adapter = create(home);
+        let fixed = home.join(".grok/AGENTS.md");
+        assert!(adapter.write_rule(fixed.to_str().unwrap(), "new").is_err());
+        for root in [".cursor/rules", ".grok/rules"] {
+            std::fs::create_dir_all(home.join(root).join("nested")).unwrap();
+            for name in ["same.md", "desktop.mdc", "nested/deep.mdc"] {
+                std::fs::write(home.join(root).join(name), "probe").unwrap();
+            }
+        }
+        std::fs::write(&fixed, "before").unwrap();
+        std::fs::write(home.join(".cursor/rules/AGENTS.mdc"), MDC_HEADER).unwrap();
+        adapter
+            .write_rule(fixed.to_str().unwrap(), "after")
+            .unwrap();
+        let rules = adapter.read_rules().unwrap();
+        assert_eq!(rules.iter().filter(|r| r.label == "AGENTS.mdc").count(), 1);
+        assert_eq!(rules.iter().filter(|r| r.label == "same.md").count(), 2);
+        assert_eq!(rules.iter().filter(|r| r.label == "desktop.mdc").count(), 1);
+        assert_eq!(rules.iter().filter(|r| r.label == "deep.mdc").count(), 1);
+        assert!(rules
+            .iter()
+            .any(|r| r.path.ends_with(".cursor/rules/nested/deep.mdc")));
+        assert_eq!(std::fs::read_to_string(fixed).unwrap(), "after");
+        assert!(adapter
+            .write_rule(home.join(".grok/rules/bad.mdc").to_str().unwrap(), "no")
+            .is_err());
     }
 
     #[test]

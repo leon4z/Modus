@@ -47,13 +47,16 @@
       "claude-code": "Claude Code",
       codex: "Codex",
       openclaw: "OpenClaw",
-      cursor: "Cursor",
+      cursor: "Grok Build",
       qoder: "Qoder",
+      "qoder-cn": "Qoder CN",
+      workbuddy: "WorkBuddy",
+      "workbuddy-ai": "WorkBuddy AI",
       opencode: "OpenCode",
       windsurf: "Windsurf",
       "github-copilot": "GitHub Copilot",
-      "trae-cn": "Trae CN",
-      "trae-solo-cn": "Trae Solo CN",
+      trae: "TRAE",
+      "trae-cn": "TRAE CN",
     };
     if (known[raw]) return known[raw];
     return raw
@@ -184,9 +187,8 @@
     min-height: 28px;
     margin: 0 0 14px;
     padding: 6px 10px;
-    border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: color-mix(in srgb, var(--bg-hover) 72%, transparent);
+    background: var(--bg-group);
     color: var(--color-text-muted);
     font-size: 11px;
     line-height: 1.35;
@@ -202,7 +204,7 @@
 
   .module-performance-bar__title {
     flex: 0 0 auto;
-    font-weight: 650;
+    font-weight: 600;
     color: var(--color-text-main);
   }
 
@@ -238,7 +240,7 @@
     width: 22px;
     height: 22px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: transparent;
     color: var(--color-text-muted);
     cursor: pointer;
@@ -268,7 +270,7 @@
   .module-performance-bar__detail-label {
     flex: 0 0 auto;
     color: var(--color-text-main);
-    font-weight: 650;
+    font-weight: 600;
   }
 
   .module-performance-bar__chips {
@@ -281,7 +283,7 @@
   .module-performance-bar__chip {
     max-width: 100%;
     padding: 2px 6px;
-    border-radius: 6px;
+    border-radius: 8px;
     background: var(--bg-card);
     color: var(--color-text-muted);
     overflow-wrap: anywhere;

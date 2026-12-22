@@ -2,7 +2,7 @@
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
-  import { Blocks, ScrollText, Settings2, PlugZap, RefreshCw } from "lucide-svelte";
+  import { RefreshCw } from "lucide-svelte";
   import { onMount } from "svelte";
   import { getDashboard } from "$lib/features/dashboard/api/dashboard.js";
   import {
@@ -179,24 +179,24 @@
               </div>
 
               <div class="metrics-grid">
-                <button class="metric-glass rules" disabled={tool.rule_count === 0} onclick={() => goToView("rules", tool.tool_id)}>
+                <button class="metric" disabled={tool.rule_count === 0} onclick={() => goToView("rules", tool.tool_id)}>
                   <div class="metric-val">{tool.rule_count}</div>
-                  <div class="metric-lbl"><ScrollText size={12} /> {$t('dashboard.metrics.rules')}</div>
+                  <div class="metric-lbl">{$t('dashboard.metrics.rules')}</div>
                 </button>
-                
-                <button class="metric-glass skills" disabled={tool.skill_count === 0} onclick={() => goToView("skills", tool.tool_id)}>
+
+                <button class="metric" disabled={tool.skill_count === 0} onclick={() => goToView("skills", tool.tool_id)}>
                   <div class="metric-val">{tool.skill_count}</div>
-                  <div class="metric-lbl"><Blocks size={12} /> {$t('dashboard.metrics.skills')}</div>
+                  <div class="metric-lbl">{$t('dashboard.metrics.skills')}</div>
                 </button>
-                
-                <button class="metric-glass mcp" disabled={tool.mcp_count === 0} onclick={() => goToView("mcp", tool.tool_id)}>
+
+                <button class="metric" disabled={tool.mcp_count === 0} onclick={() => goToView("mcp", tool.tool_id)}>
                   <div class="metric-val">{tool.mcp_count}</div>
-                  <div class="metric-lbl"><PlugZap size={12} /> {$t('dashboard.metrics.mcp')}</div>
+                  <div class="metric-lbl">{$t('dashboard.metrics.mcp')}</div>
                 </button>
-                
-                <button class="metric-glass config" disabled={tool.config_count === 0} onclick={() => goToView("config", tool.tool_id)}>
+
+                <button class="metric" disabled={tool.config_count === 0} onclick={() => goToView("config", tool.tool_id)}>
                   <div class="metric-val">{tool.config_count}</div>
-                  <div class="metric-lbl"><Settings2 size={12} /> {$t('dashboard.metrics.configs')}</div>
+                  <div class="metric-lbl">{$t('dashboard.metrics.configs')}</div>
                 </button>
               </div>
             </div>
@@ -227,98 +227,82 @@
   }
 
   /* Bento Grid */
-  .bento-grid { 
-    display: grid; 
+  .bento-grid {
+    display: grid;
     grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-    gap: 20px; 
-  }
-  
-  /* Bento Card */
-  .bento-card { 
-    background: var(--bg-card); 
-    border-radius: 16px; 
-    padding: 24px; 
-    border: 1px solid var(--border-color); 
-    transition: background 0.15s ease, border-color 0.15s ease;
-  }
-  .bento-card:hover {
-    background: var(--bg-hover);
-    border-color: var(--border-active);
+    gap: 16px;
   }
 
+  /* Bento Card */
+  .bento-card {
+    background: var(--bg-group);
+    border-radius: var(--radius-panel);
+    padding: 12px 12px 4px;
+  }
   .no-tools-tip {
     grid-column: 1 / -1;
     text-align: center;
     padding: 60px 24px;
-    font-size: 14px;
+    font-size: 13px;
     color: var(--color-text-muted);
     opacity: 0.7;
   }
 
   /* Card Header */
-  .card-header { 
-    display: flex; justify-content: space-between; align-items: flex-start;
-    margin-bottom: 18px;
+  .card-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px;
   }
   .tool-brand {
     display: flex; align-items: center; gap: 12px;
   }
-  .tool-icon { 
-    display: flex; align-items: center; justify-content: center; 
+  .tool-icon {
+    display: flex; align-items: center; justify-content: center;
     /* Removed background/border-radius to prevent double-box effect for icons */
   }
-  .tool-name { font-size: 18px; font-weight: 600; color: var(--color-text-main); letter-spacing: -0.3px; }
-  
+  .tool-name { font-size: 15px; font-weight: 600; color: var(--color-text-main); letter-spacing: -0.01em; }
+
   .status-badge {
     font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 8px;
     border: 1px solid transparent; cursor: pointer; line-height: 1.2;
   }
-  .status-badge.warning { background: rgba(245, 158, 11, 0.12); color: #f59e0b; }
-  .status-badge.warning:hover { border-color: rgba(245, 158, 11, 0.32); background: rgba(245, 158, 11, 0.18); }
-  .status-badge.warning:focus-visible { outline: 2px solid rgba(245, 158, 11, 0.45); outline-offset: 2px; }
+  .status-badge.warning { background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); }
+  .status-badge.warning:hover { border-color: color-mix(in srgb, var(--color-warning) 32%, transparent); background: color-mix(in srgb, var(--color-warning) 18%, transparent); }
+  .status-badge.warning:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-warning) 45%, transparent); outline-offset: 2px; }
 
-  /* Glass Metrics (Inner Buttons) */
-  .metrics-grid { 
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; 
+  /* One row of counts, each opening its page */
+  .metrics-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 0;
+    border-top: 1px solid var(--border-color);
+    padding: 4px 0;
   }
-  .metric-glass { 
-    background: var(--bg-subtle); 
-    border-radius: 16px; 
-    padding: 16px 12px; 
-    text-align: center; 
-    border: 1px solid var(--border-color); 
+  .metric {
+    background: transparent;
+    border-radius: 8px;
+    padding: 8px 4px;
+    text-align: center;
+    border: none;
     color: var(--color-text-main);
-    cursor: pointer; 
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-    transition: all 0.2s cubic-bezier(0.18, 0.89, 0.32, 1.28); 
+    cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    transition: background 0.15s ease;
   }
-  .metric-glass:disabled {
+  .metric:disabled {
     opacity: 0.35;
     cursor: not-allowed;
     pointer-events: none;
   }
-  
+
   .metric-val { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .metric-lbl { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; opacity: 0.6; color: var(--color-text-main); }
-  
-  
-  /* Colorized Hover States for Metrics */
-  .metric-glass:hover {
-    background: var(--bg-active);
-    border-color: var(--border-active);
+  .metric-lbl { font-size: 11px; color: var(--color-text-muted); }
+
+
+  .metric:hover {
+    background: var(--bg-hover);
   }
-  .metric-glass:active:not(:disabled) {
-    transform: scale(0.96);
-    opacity: 0.9;
-  }
-  .metric-glass.rules:hover { color: #a78bfa; }
-  .metric-glass.skills:hover { color: #4ade80; }
-  .metric-glass.config:hover { color: #f59e0b; }
-  .metric-glass.mcp:hover { color: var(--module-mcp-accent); }
+  .metric:active:not(:disabled) { background: var(--bg-active); }
 
-
-
-  .loading { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.6; font-size: 14px; }
+  .loading { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.6; font-size: 13px; }
 
   :global(.spin) { animation: spin 0.8s linear infinite; }
   @keyframes spin { 100% { transform: rotate(360deg); } }

@@ -55,7 +55,7 @@ describe("ToolIcon", () => {
     expect(toolIconSource).toContain(':global([data-theme="dark"]) .brand-icon--dark');
   }
 
-  it("renders Cursor as a theme-paired mono brand asset", () => {
+  it("renders Grok Build under the cursor id as a theme-paired mono brand asset", () => {
     const { container } = render(ToolIcon, {
       props: {
         toolId: "cursor",
@@ -64,7 +64,7 @@ describe("ToolIcon", () => {
     });
 
     const icons = /** @type {NodeListOf<HTMLImageElement>} */ (
-      container.querySelectorAll('img[alt="Cursor Logo"]')
+      container.querySelectorAll('img[alt="Grok Build Logo"]')
     );
     expect(icons).toHaveLength(2);
     expect(icons[0]).toHaveClass("brand-icon--light");
@@ -82,12 +82,11 @@ describe("ToolIcon", () => {
     ["antigravity-2", "Antigravity Logo"],
     ["deepseek-harness", "DeepSeek Harness Logo"],
     ["claude-code", "Claude Code Logo"],
-    ["trae", "Trae Logo"],
-    ["trae-cn", "Trae Logo"],
-    ["trae-solo", "Trae Solo Logo"],
-    ["trae-solo-cn", "Trae Solo CN Logo"],
+    ["trae", "TRAE Logo"],
+    ["trae-cn", "TRAE Logo"],
     ["codebuddy", "CodeBuddy Logo"],
     ["workbuddy", "WorkBuddy Logo"],
+    ["workbuddy-ai", "WorkBuddy Logo"],
     ["kiro", "Kiro Logo"],
   ])("renders %s with its original brand asset and no decorative wrapper", (toolId, alt) => {
     const { container } = render(ToolIcon, {
@@ -111,6 +110,7 @@ describe("ToolIcon", () => {
     ["opencode", "OpenCode Logo", "opencode-light", "opencode-dark", "opencode", undefined],
     ["hermes-agent", "Hermes Agent Logo", "hermes-agent-light", "hermes-agent-dark", "Hermes Agent", undefined],
     ["github-copilot", "GitHub Copilot Logo", "github-copilot-light", "github-copilot-dark", "GithubCopilot", undefined],
+    ["qoder-cn", "Qoder Logo", "qoder-color-light", "qoder-color-dark", "Qoder", "#2ADB5C"],
     ["qoder", "Qoder Logo", "qoder-color-light", "qoder-color-dark", "Qoder", "#2ADB5C"],
     ["windsurf", "Windsurf Logo", "windsurf-light", "windsurf-dark", "Windsurf", undefined],
   ])("renders %s with light and dark brand assets", (toolId, alt, lightAsset, darkAsset, title, fixedColor) => {

@@ -227,6 +227,12 @@ pub(crate) fn classify_reject_reason(raw: &str) -> Option<RejectReason> {
             "目标工具没有可删除的本地文件",
             Some(raw.to_string()),
         )
+    } else if raw == "secondary_skill_root_conflict" {
+        reject_reason(
+            REASON_AMBIGUOUS_SOURCE,
+            "另一个客户端已有同名技能，请先处理已有副本",
+            Some(raw.to_string()),
+        )
     } else if raw == "duplicate_skill_source_path_required" {
         reject_reason(
             REASON_AMBIGUOUS_SOURCE,

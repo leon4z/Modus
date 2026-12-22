@@ -227,6 +227,7 @@ fn skill_tool_directory_actions(
 
     if *source_role == ToolCapabilitySourceRole::SkillToolDirectory
         && capability.is_writable()
+        && capability.id != "trae-cli-skills"
         && !crate::platform::tool_catalog::registry::uses_bounded_user_sources(adapter_id)
     {
         for action in [
@@ -896,7 +897,7 @@ mod tests {
             supported_action(ToolCapabilityAction::Diagnose),
         ];
 
-        let projection = project_capability("trae-solo-cn", ToolCapabilityModule::Rules, &source);
+        let projection = project_capability("trae-cn", ToolCapabilityModule::Rules, &source);
 
         assert_eq!(
             projection.source_role,
@@ -1015,7 +1016,7 @@ mod tests {
             supported_action(ToolCapabilityAction::Diagnose),
         ];
 
-        let projection = project_capability("trae-solo-cn", ToolCapabilityModule::Skills, &source);
+        let projection = project_capability("trae-cn", ToolCapabilityModule::Skills, &source);
 
         assert_eq!(
             projection.source_role,
@@ -1043,7 +1044,7 @@ mod tests {
         source.supporting_sources = vec![metadata_source()];
         source.source_kind = ToolCapabilitySourceKind::FeatureSource;
 
-        let projection = project_capability("trae-solo-cn", ToolCapabilityModule::Skills, &source);
+        let projection = project_capability("trae-cn", ToolCapabilityModule::Skills, &source);
 
         assert_eq!(
             projection.source_role,

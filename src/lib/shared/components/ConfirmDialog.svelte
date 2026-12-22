@@ -264,8 +264,6 @@
     position: fixed;
     inset: 0;
     background: var(--overlay-bg);
-    backdrop-filter: var(--overlay-filter);
-    -webkit-backdrop-filter: var(--overlay-filter);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -273,8 +271,6 @@
   }
   .confirm-overlay--nested {
     background: var(--overlay-bg-nested);
-    backdrop-filter: var(--overlay-filter-nested);
-    -webkit-backdrop-filter: var(--overlay-filter-nested);
   }
 
   .confirm-dialog {
@@ -314,8 +310,6 @@
     font-family: inherit;
     font-weight: 600;
     font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     margin-bottom: 2px;
   }
   .preview-label.file-diff-label { color: var(--color-text-muted); }
@@ -323,25 +317,20 @@
   .operation-guide {
     margin-bottom: 12px;
     padding: 10px 12px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-hover);
+    border-radius: 12px;
+    background: var(--bg-group);
   }
 
   .operation-guide-title {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 11px;
     font-weight: 600;
     color: var(--color-text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     margin-bottom: 6px;
   }
 
   .operation-guide-list {
     margin: 0;
     padding-left: 16px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     color: var(--color-text-main);
     font-size: 12px;
     line-height: 1.5;
@@ -378,9 +367,9 @@
     text-align: center;
     flex-shrink: 0;
   }
-  .file-diff-tag.added { color: #4ade80; }
-  .file-diff-tag.deleted { color: #f87171; }
-  .file-diff-tag.modified { color: #60a5fa; }
+  .file-diff-tag.added { color: var(--color-success); }
+  .file-diff-tag.deleted { color: var(--color-danger); }
+  .file-diff-tag.modified { color: var(--accent); }
 
   .file-diff-name {
     flex: 1;
@@ -390,8 +379,8 @@
   .inline-diff {
     margin: 2px 0 6px 20px;
     padding: 6px 8px;
-    border-radius: 6px;
-    background: rgba(0, 0, 0, 0.2);
+    border-radius: 8px;
+    background: var(--bg-group);
     max-height: 200px;
     overflow-y: auto;
     font-size: 11px;
@@ -402,15 +391,15 @@
     white-space: pre-wrap;
     word-break: break-all;
     padding: 0 4px;
-    border-radius: 2px;
+    border-radius: 4px;
   }
   .diff-insert {
-    color: #4ade80;
-    background: rgba(74, 222, 128, 0.08);
+    color: var(--color-success);
+    background: color-mix(in srgb, var(--color-success) 8%, transparent);
   }
   .diff-delete {
-    color: #f87171;
-    background: rgba(248, 113, 113, 0.08);
+    color: var(--color-danger);
+    background: color-mix(in srgb, var(--color-danger) 8%, transparent);
   }
 
   .diff-loading {

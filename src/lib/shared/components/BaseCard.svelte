@@ -23,6 +23,10 @@
     style = "",
     /** @type {import("svelte").Snippet | undefined} */
     trailing = undefined,
+    /** @type {import("svelte").Snippet | undefined} */
+    indicators = undefined,
+    /** @type {import("svelte").Snippet | undefined} */
+    titleMarker = undefined,
   } = $props();
 
   /** @param {any} e */
@@ -40,6 +44,29 @@
   }
 </script>
 
+{#snippet warningIcon()}
+  {#if warning}
+    {#if typeof warning.onClick === "function"}
+      <Tooltip label={warning.title || ""} placement={indicators ? "right" : "left"} maxWidth="320px">
+        <button
+          type="button"
+          class="card-warning clickable"
+          aria-label={warning.title || "warning"}
+          onclick={handleWarningClick}
+        >
+          <AlertCircle size={14} />
+        </button>
+      </Tooltip>
+    {:else}
+      <Tooltip label={warning.title || ""} placement={indicators ? "right" : "left"} maxWidth="320px">
+        <span class="card-warning" aria-label={warning.title || "warning"}>
+          <AlertCircle size={14} />
+        </span>
+      </Tooltip>
+    {/if}
+  {/if}
+{/snippet}
+
 {#snippet cardInner()}
   {#if showIcon && icon}
     <div class="card-icon-wrap">
@@ -54,17 +81,28 @@
     </div>
   {/if}
   <div class="card-body">
-    <div class="card-top">
-      <div class="card-info">
+    {#if indicators}
+      <div class="card-heading">
         <div class="card-title">{title}</div>
-        {#if description}
-          <div class="card-desc">{description}</div>
+        {@render titleMarker?.()}
+        {@render warningIcon()}
+        {#if note}<div class="card-note">{note}</div>{/if}
+        <div class="card-indicators">{@render indicators()}</div>
+      </div>
+      {#if description}<div class="card-desc">{description}</div>{/if}
+    {:else}
+      <div class="card-top">
+        <div class="card-info">
+          <div class="card-title">{title}</div>
+          {#if description}
+            <div class="card-desc">{description}</div>
+          {/if}
+        </div>
+        {#if note}
+          <div class="card-note">{note}</div>
         {/if}
       </div>
-      {#if note}
-        <div class="card-note">{note}</div>
-      {/if}
-    </div>
+    {/if}
     {#if path}
       <div class="card-path">{path}</div>
     {/if}
@@ -87,28 +125,9 @@
       </div>
     {/if}
   </div>
-  {#if stats || warning}
+  {#if stats || (warning && !indicators)}
     <div class="card-end-cap">
-      {#if warning}
-        {#if typeof warning.onClick === "function"}
-          <Tooltip label={warning.title || ""} placement="left" maxWidth="320px">
-            <button
-              type="button"
-              class="card-warning clickable"
-              aria-label={warning.title || "warning"}
-              onclick={handleWarningClick}
-            >
-              <AlertCircle size={14} />
-            </button>
-          </Tooltip>
-        {:else}
-          <Tooltip label={warning.title || ""} placement="left" maxWidth="320px">
-            <span class="card-warning" aria-label={warning.title || "warning"}>
-              <AlertCircle size={14} />
-            </span>
-          </Tooltip>
-        {/if}
-      {/if}
+      {#if !indicators}{@render warningIcon()}{/if}
       {#if stats}
         <div class="card-stats">{stats}</div>
       {/if}
@@ -152,36 +171,29 @@
 
   .base-card {
     display: flex; align-items: center; gap: 14px;
-    background: var(--bg-card);
-    border-radius: 8px; padding: 12px 14px;
-    border: 1px solid var(--border-color); cursor: pointer;
-    transition: border-color 0.15s, background 0.15s, color 0.15s;
+    background: transparent; padding: 12px 14px;
+    border: none; cursor: pointer;
+    transition: background 0.15s ease;
     width: 100%; text-align: left;
-    box-shadow: none;
     overflow: visible;
   }
   .base-card:hover {
-    border-color: var(--border-active);
     background: var(--bg-hover);
-    box-shadow: none;
   }
   .base-card:disabled {
     cursor: default;
   }
   .base-card:disabled:hover {
-    border-color: var(--border-color);
-    background: var(--bg-card);
+    background: transparent;
   }
   .base-card.selected {
-    border-color: var(--border-active);
     background: var(--bg-active);
-    box-shadow: none;
   }
   .base-card.compact { padding: 10px 12px; }
 
   .card-icon-wrap { position: relative; flex-shrink: 0; }
   .card-checkbox { position: absolute; bottom: -3px; right: -3px; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--border-active); background: var(--bg-card); color: var(--color-text-muted); display: flex; align-items: center; justify-content: center; transition: all 0.15s; }
-  .card-checkbox.checked { background: var(--color-text-main); border-color: var(--color-text-main); color: var(--bg-card); }
+  .card-checkbox.checked { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 
   .card-icon {
     width: 28px;
@@ -191,19 +203,21 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-hover);
     color: var(--color-text-muted);
-    border: 1px solid var(--border-color);
-    box-shadow: none;
   }
   .base-card.compact .card-icon { width: 24px; height: 24px; border-radius: 8px; }
 
   .card-body { flex: 1; min-width: 0; }
+  .card-heading { display: flex; align-items: center; gap: 7px; min-height: 20px; }
+  .card-heading .card-note { flex-shrink: 1; }
+  .card-heading > :global(.tooltip-host) { flex: none; }
+  .card-indicators { display: flex; align-items: center; flex: none; margin-left: auto; }
   .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   .card-info { min-width: 0; flex: 1; }
   .card-title {
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 13px;
+    font-weight: 500;
     color: var(--color-text-main);
     letter-spacing: -0.01em;
     min-width: 0;
@@ -212,11 +226,11 @@
     white-space: nowrap;
   }
   .card-desc { font-size: 11px; color: var(--color-text-muted); line-height: 1.55; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .card-note { font-size: 10px; color: var(--color-text-muted); opacity: 0.7; flex-shrink: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-warning { position: relative; display: inline-flex; align-items: center; justify-content: center; color: #f59e0b; flex-shrink: 0; line-height: 0; padding: 0; background: transparent; border: none; overflow: visible; }
+  .card-note { font-size: 11px; color: var(--color-text-muted); opacity: 0.7; flex-shrink: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-warning { position: relative; display: inline-flex; align-items: center; justify-content: center; color: var(--color-warning); flex-shrink: 0; line-height: 0; padding: 0; background: transparent; border: none; overflow: visible; }
   .card-warning.clickable { cursor: pointer; border-radius: 4px; padding: 2px; transition: background 0.15s; }
-  .card-warning.clickable:hover { background: rgba(245,158,11,0.12); }
-  .card-path { font-size: 11px; color: var(--color-text-muted); opacity: 0.52; font-family: "SF Mono", "Fira Code", monospace; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-warning.clickable:hover { background: color-mix(in srgb, var(--color-warning) 12%, transparent); }
+  .card-path { font-size: 11px; color: var(--color-text-muted); opacity: 0.52; font-family: var(--font-mono); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* 警告与行数同一右列，右缘对齐，避免与正文区右边界不一致 */
   .card-end-cap {
     display: flex;
@@ -232,16 +246,15 @@
 
   .card-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .badge {
-    font-size: 10px;
+    font-size: 11px;
     padding: 4px 9px;
     border-radius: 999px;
     background: var(--bg-subtle);
     color: var(--color-text-muted);
     opacity: 0.7;
     transition: all 0.15s;
-    border: 1px solid var(--border-color);
   }
-  .badge.installed { background: var(--bg-active); color: var(--color-text-main); opacity: 1; display: inline-flex; align-items: center; gap: 3px; border-color: var(--border-color); }
+  .badge.installed { background: var(--bg-active); color: var(--color-text-main); opacity: 1; display: inline-flex; align-items: center; gap: 3px; }
   .badge.available {
     cursor: pointer;
     border: 1px dashed var(--border-active);
@@ -252,47 +265,5 @@
     border-color: var(--border-active);
     color: var(--color-text-main);
     opacity: 1;
-  }
-
-  :global([data-theme="dark"]) .base-card {
-    background: var(--bg-card);
-    border-color: var(--border-color);
-    box-shadow: none;
-  }
-
-  :global([data-theme="dark"]) .base-card:hover {
-    background: var(--bg-hover);
-    border-color: var(--border-active);
-    box-shadow: none;
-  }
-  :global([data-theme="dark"]) .base-card:disabled:hover {
-    background: var(--bg-card);
-    border-color: var(--border-color);
-  }
-
-  :global([data-theme="dark"]) .base-card.selected {
-    background: var(--bg-active);
-    border-color: var(--border-active);
-    box-shadow: none;
-  }
-
-  :global([data-theme="dark"]) .card-icon {
-    background: var(--bg-elevated-subtle);
-    border-color: var(--border-color);
-    box-shadow: none;
-  }
-
-  :global([data-theme="dark"]) .badge {
-    background: var(--bg-subtle);
-    border-color: var(--border-color);
-  }
-
-  :global([data-theme="dark"]) .badge.installed {
-    background: var(--bg-active);
-    border-color: var(--border-color);
-  }
-
-  :global([data-theme="dark"]) .badge.available {
-    border-color: var(--border-active);
   }
 </style>

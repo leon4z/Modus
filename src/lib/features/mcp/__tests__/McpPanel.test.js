@@ -90,6 +90,21 @@ describe("McpPanel configuration sources", () => {
     activeToolId.set(null);
   });
 
+  it("keeps same-name OpenCode entries separate and shows the file merge order", async () => {
+    tools.set([{ id: "opencode", name: "OpenCode", detected: true, capabilities: [{ kind: "mcp", scope: "global", access: "writable" }] }]);
+    managedToolIds.set(["opencode"]);
+    activeToolId.set("opencode");
+    const lower = source({ id: "json-mcp", label: "opencode.json", path: "/test/opencode.json", tool_id: "opencode", format: "jsonc" });
+    const higher = source({ id: "mcp-config", label: "opencode.jsonc", path: "/test/opencode.jsonc", tool_id: "opencode", format: "jsonc" });
+    apiMocks.listMcpConfigSources.mockResolvedValue([lower, higher]);
+    apiMocks.readMcpServerConfigFragment.mockResolvedValue({ content: "{}" });
+    render(McpPanel);
+    expect(await screen.findByText(/opencode.json → opencode.jsonc/)).toBeInTheDocument();
+    expect(screen.getAllByText("browser-tools")).toHaveLength(2);
+    await fireEvent.click(screen.getByText("Source: opencode.json"));
+    expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith("opencode", "json-mcp", "browser-tools");
+  });
+
   it("shows MCP server cards and opens a selected server configuration fragment", async () => {
     const user = userEvent.setup();
     apiMocks.listMcpConfigSources.mockResolvedValue([source()]);
@@ -327,35 +342,27 @@ describe("McpPanel configuration sources", () => {
     expect(screen.queryByText("backend malformed details")).not.toBeInTheDocument();
   });
 
-  it("uses a localized adapter-required empty state for dependency-gated MCP support", async () => {
-    locale.set("zh");
+  it("reports a missing native Pi file without prompting for a package", async () => {
+    tools.set([{ id: "pi-agent", name: "Pi Agent", detected: true }]);
+    managedToolIds.set(["pi-agent"]);
+    activeToolId.set("pi-agent");
     apiMocks.listMcpConfigSources.mockResolvedValue([
       source({
-        id: "dependency-gated-mcp",
+        id: "pi-mcp-config",
         tool_id: "pi-agent",
-        label: "pi-mcp-adapter",
-        state: "unsupported",
-        access: "unsupported",
+        path: "/Users/visual/.pi/agent/mcp.json",
+        format: "json",
+        state: "missing",
         editable: false,
         exists: false,
-        path: null,
         server_count: null,
-        message: "Install pi-mcp-adapter in Pi Agent to enable MCP configuration sources.",
-        required_adapter: {
-          tool_name: "Pi Agent",
-          package_name: "pi-mcp-adapter",
-        },
         servers: [],
       }),
     ]);
-
     render(McpPanel);
-
-    await screen.findByText("Pi Agent当前不支持mcp，请安装官方扩展包pi-mcp-adapter");
-    expect(screen.queryByText("mcp.panel.adapter_required_detail")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Install pi-mcp-adapter in Pi Agent to enable MCP configuration sources."),
-    ).not.toBeInTheDocument();
+    await screen.findByText("MCP configuration file was not found");
+    expect(screen.queryByText(/pi-mcp-adapter/)).not.toBeInTheDocument();
+    expect(apiMocks.readMcpServerConfigFragment).not.toHaveBeenCalled();
   });
 
   it("uses localized source prompts instead of backend diagnostic messages", async () => {
@@ -415,48 +422,166 @@ describe("McpPanel configuration sources", () => {
     expect(screen.getByText(/Backup saved/)).toBeInTheDocument();
   });
 
-  it("sends the original Antigravity revision and uses the new revision for the next edit", async () => {
+  it.each([false, true])("keeps the OpenCode draft until cancel and recovers when the entry is removed (%s)", async (removed) => {
     const user = userEvent.setup();
-    tools.set([{ id: "antigravity-2", name: "Antigravity", detected: true }]);
-    managedToolIds.set(["antigravity-2"]);
-    activeToolId.set("antigravity-2");
-    const config = source({ id: "antigravity-mcp", tool_id: "antigravity-2", format: "json" });
+    tools.set([{ id: "opencode", name: "OpenCode", detected: true }]);
+    managedToolIds.set(["opencode"]);
+    activeToolId.set("opencode");
+    const config = source({ id: "json-mcp", tool_id: "opencode", format: "jsonc" });
+    apiMocks.listMcpConfigSources.mockResolvedValue([config]);
+    const entry = { ...config, source_id: config.id, server: config.servers[0] };
+    apiMocks.readMcpServerConfigFragment.mockResolvedValueOnce({ ...entry, content: "{}", revision: "first" });
+    if (removed) {
+      apiMocks.readMcpServerConfigFragment.mockRejectedValueOnce("MCP server configuration was not found");
+    } else {
+      apiMocks.readMcpServerConfigFragment.mockResolvedValueOnce({ ...entry, content: '{"command":["external"]}', revision: "latest" });
+    }
+    apiMocks.saveMcpServerConfigFragment.mockRejectedValueOnce("configuration_changed");
+    render(McpPanel);
+    await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
+    await user.click(await screen.findByRole("button", { name: /Edit/ }));
+    const draft = '{"command":["draft"]}';
+    await replaceSourceEditorText(user, draft);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Your draft is still here/);
+    expect(screen.getByRole("textbox")).toHaveTextContent("draft");
+    expect(apiMocks.saveMcpServerConfigFragment).toHaveBeenCalledWith("opencode", config.id, "browser-tools", draft, "first");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    if (removed) {
+      apiMocks.listMcpConfigSources.mockResolvedValue([source({ servers: [{ ...entry.server, name: "renamed" }] })]);
+      await user.click(await screen.findByRole("button", { name: "Back to MCP entries" }));
+      await screen.findByRole("button", { name: /renamed/ });
+      expect(screen.queryByRole("button", { name: /browser-tools/ })).not.toBeInTheDocument();
+    } else {
+      await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("external"));
+    }
+    expect(apiMocks.readMcpServerConfigFragment).toHaveBeenLastCalledWith("opencode", config.id, "browser-tools");
+  });
+
+  it("presents one shared Qoder MCP table and preserves a same-name IDE service", async () => {
+    const id = "qoder-cn";
+    const path = "/local/.qoder-cn/settings.json";
+    const app = source({ id: "qoder-cli-mcp", label: "APP / CLI · settings.json", path, tool_id: id, format: "jsonc" });
+    const alias = { ...app, id: "alias" };
+    const ide = { ...app, id: "mcp-config", label: "IDE · mcp.json", path: "/local/.qoder-cn/mcp.json" };
+    const files = [app, alias, ide];
+    tools.set([{ id, name: "Qoder CN", detected: true, capabilities: files.map(file => ({
+      kind: "mcp", id: file.id, source_path: file.path + "#mcpServers",
+    })) }]);
+    managedToolIds.set([id]);
+    activeToolId.set(id);
+    apiMocks.listMcpConfigSources.mockResolvedValue(files);
+    apiMocks.readMcpServerConfigFragment.mockResolvedValue({ content: "{}" });
+    render(McpPanel);
+    const item = await screen.findByText("Source: APP / CLI · settings.json");
+    expect(screen.getAllByText("browser-tools")).toHaveLength(2);
+    expect(screen.getByText("Source: IDE · mcp.json")).toBeVisible();
+    await fireEvent.click(item);
+    expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith(id, app.id, "browser-tools");
+    expect(await screen.findByText(/APP \/ CLI · JSONC/i)).toBeVisible();
+  });
+
+  it("keeps same-name TRAE entries distinct through the editor and save", async () => {
+    const user = userEvent.setup();
+    tools.set([{ id: "trae", name: "TRAE", detected: true }]);
+    managedToolIds.set(["trae"]);
+    activeToolId.set("trae");
+    const common = { tool_id: "trae", format: "jsonc", path: "/test/mcp.json" };
+    const desktop = source({ ...common, id: "mcp-config", label: "mcpServers" });
+    const launcher = source({ ...common, id: "launcher-mcp", label: "servers" });
+    apiMocks.listMcpConfigSources.mockResolvedValue([desktop, launcher]);
+    apiMocks.readMcpServerConfigFragment.mockResolvedValue({
+      ...desktop, source_id: desktop.id, server: desktop.servers[0], content: "{}", revision: "gui",
+    });
+    apiMocks.saveMcpServerConfigFragment.mockResolvedValue({ revision: "next" });
+    render(McpPanel);
+    await screen.findByText(/--add-mcp/);
+    expect(screen.getAllByRole("button", { name: /browser-tools/ })).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: /browser-tools.*mcpServers/ }));
+    await screen.findByText("/test/mcp.json#mcpServers");
+    await user.click(await screen.findByRole("button", { name: /Edit/ }));
+    const draft = '{"command":"echo"}';
+    await replaceSourceEditorText(user, draft);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Configuration saved");
+    expect(apiMocks.saveMcpServerConfigFragment).toHaveBeenCalledWith(
+      "trae", desktop.id, "browser-tools", draft, "gui",
+    );
+  });
+
+  it("shows a broken shared CLI source alongside a working custom TRAE CN source", async () => {
+    const id = "trae-cn";
+    tools.set([{ id, name: "TRAE CN", detected: true }]);
+    managedToolIds.set([id]);
+    activeToolId.set(id);
+    apiMocks.listMcpConfigSources.mockResolvedValue([
+      source({ id: "user-configured-mcp-config", tool_id: id, path: "/test/custom.toml" }),
+      source({
+        id: "trae-cli-mcp", tool_id: id, label: "TRAE CLI", path: "/test/.trae/traecli.toml",
+        state: "malformed", editable: false, servers: [], server_count: 0,
+      }),
+    ]);
+    render(McpPanel);
+    await screen.findByRole("button", { name: /browser-tools/ });
+    expect(screen.getByText(/TRAE CLI contains unreadable/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["antigravity-2", "Antigravity", "antigravity-mcp"],
+    ["pi-agent", "Pi Agent", "pi-mcp-config"],
+    ["cursor", "Grok Build", "grok-tui-mcp"],
+    ["qoder", "Qoder", "qoder-cli-mcp"],
+    ["trae", "TRAE", "trae-cli-mcp"],
+  ])("uses the latest %s revision for each save", async (id, name, sourceId) => {
+    const user = userEvent.setup();
+    tools.set([{ id, name, detected: true }]);
+    managedToolIds.set([id]);
+    activeToolId.set(id);
+    const format = ["trae", "cursor"].includes(id) ? "toml" : id === "qoder" ? "jsonc" : "json";
+    const config = source({ id: sourceId, tool_id: id, format });
+    const fragment = (/** @type {string} */ command) => format === "toml"
+      ? '[mcp_servers.browser-tools]\ncommand = "' + command + '"'
+      : JSON.stringify({ command });
     apiMocks.listMcpConfigSources.mockResolvedValue([config]);
     apiMocks.readMcpServerConfigFragment.mockResolvedValue({
       ...config,
       source_id: config.id,
       server: config.servers[0],
-      content: '{"command":"npx"}',
+      content: fragment("npx"),
       revision: "first-revision",
     });
     apiMocks.saveMcpServerConfigFragment
-      .mockResolvedValueOnce({ revision: "second-revision" })
+      .mockResolvedValueOnce({ revision: "second-revision", content: fragment("saved-by-backend") })
       .mockResolvedValueOnce({ revision: "third-revision" });
     render(McpPanel);
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     for (const [command, revision] of [["node", "first-revision"], ["python3", "second-revision"]]) {
       await user.click(await screen.findByRole("button", { name: /Edit/ }));
-      const content = JSON.stringify({ command });
+      const content = fragment(command);
       await replaceSourceEditorText(user, content);
       await user.click(screen.getByRole("button", { name: "Save" }));
       await screen.findByText("Configuration saved");
       expect(apiMocks.saveMcpServerConfigFragment).toHaveBeenLastCalledWith(
-        "antigravity-2", config.id, "browser-tools", content, revision,
+        id, config.id, "browser-tools", content, revision,
       );
+      if (command === "node") {
+        await waitFor(() => expect(document.body.textContent).toContain("saved-by-backend"));
+      }
     }
   });
 
-  it("opens same-name DSH declarations by source and keeps their fragments read-only", async () => {
+  it("opens same-name DSH declarations by source and saves only the selected patch", async () => {
     const user = userEvent.setup();
     tools.set([{ id: "deepseek-harness", name: "DeepSeek Harness", detected: true }]);
     managedToolIds.set(["deepseek-harness"]);
     activeToolId.set("deepseek-harness");
-    const desktop = source({ id: "dsh-mcp-desktop", label: "Desktop profile", format: "yaml", editable: false, has_warnings: true });
-    const overlay = source({ id: "dsh-mcp-home", label: "User override", format: "yaml", editable: false });
+    const desktop = source({ id: "dsh-mcp-desktop", label: "Desktop profile", format: "yaml", editable: true, has_warnings: true });
+    const overlay = source({ id: "dsh-mcp-home", label: "User override", format: "yaml", editable: true });
     apiMocks.listMcpConfigSources.mockResolvedValue([desktop, overlay]);
     apiMocks.readMcpServerConfigFragment.mockResolvedValue({
-      ...overlay, source_id: overlay.id, server: overlay.servers[0], content: "command: python3",
+      ...overlay, source_id: overlay.id, server: overlay.servers[0], content: "serverName: browser-tools\ntransport: stdio\ncommand: python3", revision: "overlay-revision",
     });
+    apiMocks.saveMcpServerConfigFragment.mockResolvedValueOnce({ revision: "saved" });
     render(McpPanel);
     expect(await screen.findByText(/Desktop profile contains unreadable/)).toBeVisible();
     expect(screen.getAllByRole("button", { name: /browser-tools/ })).toHaveLength(2);
@@ -464,8 +589,14 @@ describe("McpPanel configuration sources", () => {
     await waitFor(() => expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith(
       "deepseek-harness", overlay.id, "browser-tools",
     ));
-    expect(screen.queryByRole("button", { name: /Edit/ })).not.toBeInTheDocument();
-    expect(apiMocks.saveMcpServerConfigFragment).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: /Edit/ }));
+    const content = "serverName: browser-tools\ntransport: stdio\ncommand: node";
+    await replaceSourceEditorText(user, content);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Configuration saved");
+    expect(apiMocks.saveMcpServerConfigFragment).toHaveBeenCalledWith(
+      "deepseek-harness", overlay.id, "browser-tools", content, "overlay-revision",
+    );
   });
 
   it("omits activation labels on entry cards while preserving native fields in the opened fragment", async () => {

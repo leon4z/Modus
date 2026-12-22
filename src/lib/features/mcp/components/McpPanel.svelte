@@ -4,7 +4,7 @@
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
-  import { activeToolId, managedTools } from "$lib/features/tools/index.js";
+  import { activeToolId, clientSourceLabels, managedTools } from "$lib/features/tools/index.js";
   import {
     listMcpConfigSources,
     readMcpServerConfigFragment,
@@ -54,7 +54,14 @@
   let currentContentSearchVersion = $state(0);
   let currentContentSearchKey = $state("");
 
+  let clientLabels = $derived(clientSourceLabels(currentToolId, sources.filter(source =>
+    source.state === "loaded" || ["malformed", "unreadable", "error"].includes(source.state)
+  )));
   let entries = $derived(buildEntries(sources));
+  let traeSections = $derived(
+    ["trae", "trae-cn"].includes(currentToolId || "")
+      && sources.some((/** @type {any} */ source) => source.exists && ["mcpServers", "servers"].includes(source.label))
+  );
   let emptyState = $derived(emptyStateFromSources(sources));
   let isDirty = $derived(String(draftContent ?? "") !== String(openedContent ?? ""));
   let lineCount = $derived(String(draftContent ?? "").split("\n").length);
@@ -108,9 +115,23 @@
    * @param {any[]} sourceList
    */
   function buildEntries(sourceList) {
+    // The same file can contain distinct server tables (TRAE) or be
+    // registered by several clients. Keep the original ID for all writes.
+    const seen = new Set();
+    const capabilities = mcpTools.find(tool => tool.id === currentToolId)?.capabilities || [];
     return sourceList.flatMap((/** @type {any} */ source) => {
       if (source.state === "loaded" && source.servers?.length) {
-        return source.servers.map((/** @type {any} */ server) => ({
+        const cap = capabilities.find((/** @type {any} */ item) => item.id === source.id);
+        // Without table metadata the adapter ID is the only safe boundary
+        // between separate declarations such as the two Cordis patches.
+        const section = cap?.source_path ? cap.source_path.split("#")[1] || ""
+          : ["mcpServers", "servers"].includes(source.label) ? source.label : source.id;
+        return source.servers.filter((/** @type {any} */ server) => {
+          const key = JSON.stringify([source.path || source.id, section, server.name]);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }).map((/** @type {any} */ server) => ({
           kind: "server",
           id: `${source.id}:${server.name}`,
           sourceId: source.id,
@@ -173,7 +194,7 @@
     isRefreshing = true;
     try {
       if (currentToolId) {
-        if (selectedEntry && !isDirty) {
+        if (selectedEntry?.exists && !selectedEntry.readError && !isDirty) {
           await rereadEntry(run);
         } else {
           closeEntry();
@@ -262,6 +283,10 @@
   }
 
   function cancelEdit() {
+    if (selectedEntry?.stale) {
+      openEntry({ ...selectedEntry, stale: false }).catch(() => {});
+      return;
+    }
     editing = false;
     draftContent = openedContent;
     error = "";
@@ -279,19 +304,26 @@
       const result = await trackModulePerformanceRequest(run, "mcp-entry-save", () => saveMcpServerConfigFragment(
         currentToolId, selectedEntry.sourceId, selectedEntry.server.name, nextContent, selectedEntry.revision,
       ));
-      openedContent = nextContent;
-      draftContent = nextContent;
+      // The saved entry can differ from the draft, for example when a comment moves outside it.
+      const savedContent = result.content ?? nextContent;
+      openedContent = savedContent;
+      draftContent = savedContent;
       editing = false;
       success = $t("mcp.panel.save_success");
       backupPath = result.backup_path || "";
-      selectedEntry = { ...selectedEntry, content: nextContent, revision: result.revision };
+      selectedEntry = { ...selectedEntry, content: savedContent, revision: result.revision, stale: false };
       sources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(currentToolId));
       setModulePerformanceCounters(run, { sources: sources.length, entries: buildEntries(sources).length });
       markModulePerformance(run, "mcp-save-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
       markModulePerformance(run, "mcp-save-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       finishAndRecordModulePerformanceRun(run, "success");
     } catch (/** @type {any} */ e) {
-      error = String(e);
+      if (String(e) === "configuration_changed") {
+        selectedEntry = { ...selectedEntry, stale: true };
+        error = $t("global.msg.configuration_changed");
+      } else {
+        error = String(e);
+      }
       markModulePerformance(run, "mcp-save-failed", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       finishAndRecordModulePerformanceRun(run, "failed");
     } finally {
@@ -338,7 +370,11 @@
     if (entry.kind !== "server") {
       return [sourceStatusLabel(entry)].filter(Boolean).join(" · ");
     }
-    return $t("mcp.panel.entry_source", { label: entry.sourceLabel });
+    const client = clientLabels.get(entry.path);
+    const source = ["qoder", "qoder-cn", "cursor"].includes(currentToolId || "") || entry.sourceId === "trae-cli-mcp"
+      ? entry.path?.split("/").pop() || entry.sourceLabel
+      : entry.sourceLabel;
+    return $t("mcp.panel.entry_source", { label: [client, source].filter(Boolean).join(" · ") });
   }
 
   /** @param {any} entry */
@@ -365,15 +401,6 @@
     const source = selectEmptyStateSource(sourceList);
     if (!source) {
       return { message: $t("mcp.panel.unsupported"), detail: "" };
-    }
-    if (source.required_adapter?.package_name) {
-      return {
-        message: $t("mcp.panel.adapter_required", {
-          tool: source.required_adapter.tool_name,
-          package: source.required_adapter.package_name,
-        }),
-        detail: "",
-      };
     }
     if ((source.state === "loaded" || source.state === "empty") && (source.server_count === 0 || !source.servers?.length)) {
       return {
@@ -424,7 +451,6 @@
       entryMeta(entry),
       entry.path,
       entry.format,
-      entry.sourceLabel,
       entry.server?.server_type,
       entry.server?.command,
       entry.server?.url,
@@ -522,6 +548,12 @@
   <div class="view-scroll-content mcp-scroll">
     <ModulePerformanceBar moduleId="mcp" />
 
+    {#if currentToolId === "opencode" && sources.filter((/** @type {any} */ item) => item.exists).length > 1}
+      <div class="backup-note">{$t("config.panel.opencode_order", { files: sources.map((/** @type {any} */ item) => item.label).join(" → ") })}</div>
+    {/if}
+    {#if traeSections && entries.length}
+      <div class="backup-note">{$t("mcp.panel.trae_sections")}</div>
+    {/if}
     {#if selectedEntry && error}<div class="error">{error}</div>{/if}
     {#if success}<div class="success">{success}</div>{/if}
     {#if backupPath}<div class="backup-note">{$t("mcp.panel.backup_saved")}: {backupPath}</div>{/if}
@@ -530,6 +562,12 @@
       <PrimaryState message={$t("mcp.panel.no_managed_tools")} />
     {:else if selectedEntry}
       <div class="entry-detail">
+        {#if !selectedEntry.exists || selectedEntry.readError}
+          <button type="button" class="file-viewer-btn" onclick={handleRefresh} disabled={isRefreshing}>
+            <ArrowLeft size={16} strokeWidth={1.8} />
+            {$t("mcp.panel.back_to_list")}
+          </button>
+        {/if}
         {#if !selectedEntry.exists}
           <PrimaryState message={$t("mcp.panel.missing")} detail={selectedEntry.message || ""} />
         {:else if selectedEntry.readError}
@@ -539,8 +577,8 @@
         {:else}
           <FileViewerShell
             title={selectedEntry.label}
-            subtitle={selectedEntry.path}
-            badge={formatLabel(selectedEntry.format)}
+            subtitle={traeSections && selectedEntry.sourceId !== "trae-cli-mcp" ? `${selectedEntry.path}#${selectedEntry.sourceLabel}` : selectedEntry.path}
+            badge={[clientLabels.get(selectedEntry.path), formatLabel(selectedEntry.format)].filter(Boolean).join(" · ")}
             modeLabel={editing ? $t("mcp.panel.editing") : ""}
           >
             {#snippet leading()}
@@ -606,10 +644,10 @@
     {:else if filteredEntries.length === 0}
       <PrimaryState message={$t("module_search.empty_scope", { scope: $t("module_search.scope_mcp") })} />
     {:else}
-      {#each sources.filter((/** @type {any} */ source) => source.has_warnings || (currentToolId === "deepseek-harness" && ["malformed", "unreadable", "error"].includes(source.state))) as source (source.id)}
+      {#each sources.filter((/** @type {any} */ source) => source.has_warnings || (["trae", "trae-cn", "deepseek-harness", "opencode", "pi-agent", "cursor", "qoder", "qoder-cn"].includes(currentToolId || "") && ["malformed", "unreadable", "error"].includes(source.state))) as source (source.id)}
         <div class="backup-note">{$t("mcp.panel.source_warning", { source: source.label })}</div>
       {/each}
-      <div class="entry-list">
+      <div class="item-list entry-list">
         {#each filteredEntries as entry}
           <div class="entry-card" class:disabled={!canOpenEntry(entry)}>
             <button
@@ -654,38 +692,30 @@
     margin-bottom: 12px;
   }
   .error {
-    color: #f87171;
-    background: rgba(248,113,113,0.1);
+    color: var(--color-danger);
+    background: color-mix(in srgb, var(--color-danger) 10%, transparent);
   }
   .success {
-    color: #22c55e;
-    background: rgba(34,197,94,0.1);
+    color: var(--color-success);
+    background: color-mix(in srgb, var(--color-success) 10%, transparent);
   }
   .backup-note {
     color: var(--color-text-muted);
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
+    background: var(--bg-group);
     overflow-wrap: anywhere;
   }
   .entry-list {
-    display: grid;
-    grid-auto-rows: max-content;
-    align-content: start;
-    gap: 8px;
-    flex: 1 1 0;
-    overflow-y: auto;
+    flex: 0 1 auto;
     min-height: 0;
+    overflow-y: auto;
   }
   .entry-card {
     display: flex;
     align-items: flex-start;
     gap: 12px;
     width: 100%;
-    padding: 12px 16px;
+    padding: 10px 12px;
     text-align: left;
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
     color: var(--color-text-main);
   }
   .entry-card-main {
@@ -702,7 +732,6 @@
     cursor: pointer;
   }
   .entry-card:hover:not(.disabled) {
-    border-color: var(--border-active);
     background: var(--bg-hover);
   }
   .entry-card.disabled {
@@ -727,16 +756,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--color-text-main);
   }
   .entry-chip {
     flex-shrink: 0;
-    padding: 4px 8px;
+    padding: 2px 8px;
     border-radius: 999px;
-    font-size: 10px;
-    color: var(--module-mcp-accent);
-    background: var(--module-mcp-accent-soft);
+    font-size: 11px;
+    color: var(--color-text-muted);
+    background: var(--bg-subtle);
   }
   .entry-card-desc {
     margin-top: 4px;
@@ -745,7 +774,7 @@
     overflow-wrap: anywhere;
   }
   .entry-card-meta {
-    margin-top: 8px;
+    margin-top: 4px;
     font-size: 11px;
     color: var(--color-text-muted);
     overflow-wrap: anywhere;
@@ -780,7 +809,7 @@
     color: var(--color-text-main);
   }
   .mcp-viewer-back-btn:focus-visible {
-    outline: 2px solid var(--border-active);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
   .mcp-viewer-back-btn:disabled {

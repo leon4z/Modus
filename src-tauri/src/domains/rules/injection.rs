@@ -134,8 +134,43 @@ pub fn inject_block(existing: &str, block: &str) -> String {
     if existing.is_empty() {
         block.to_string()
     } else {
-        format!("{}\n\n{}", existing.trim_end(), block)
+        format!(
+            "{}{}{}",
+            existing,
+            if existing.ends_with("\n\n") {
+                ""
+            } else if existing.ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            },
+            block
+        )
     }
+}
+
+// Return the addition shown in the preview and the complete file to commit.
+pub(super) fn prepare_injection(
+    registry: &crate::adapters::ToolRegistry,
+    tools: &[String],
+    path: &std::path::Path,
+    existing: &str,
+    block: String,
+) -> (String, String) {
+    use crate::adapters::cursor::{DEFAULT_RULE, MDC_HEADER};
+    if existing.trim().is_empty()
+        && tools.iter().any(|id| id == "cursor")
+        && registry.get_adapter("cursor").is_some_and(|adapter| {
+            preview::same_path(path, &adapter.config_dir().join(DEFAULT_RULE))
+        })
+    {
+        // Front matter must start on line one. Preserve blank lines after the new block.
+        let addition = format!("{MDC_HEADER}{block}");
+        let content = format!("{addition}{existing}");
+        return (addition, content);
+    }
+    let content = inject_block(existing, &block);
+    (block, content)
 }
 
 /// Return true when two managed blocks have identical body content, ignoring marker generations.
@@ -167,15 +202,9 @@ fn remove_marker_pair(existing: &str, marker_start: &str, marker_end: &str) -> O
     if existing.contains(marker_start) && existing.contains(marker_end) {
         let start_idx = existing.find(marker_start).unwrap();
         let end_idx = existing.find(marker_end).unwrap() + marker_end.len();
-        let before = existing[..start_idx].trim_end();
-        let after = existing[end_idx..].trim_start();
-        if before.is_empty() {
-            Some(after.to_string())
-        } else if after.is_empty() {
-            Some(before.to_string())
-        } else {
-            Some(format!("{}\n\n{}", before, after))
-        }
+        let before = &existing[..start_idx];
+        let after = &existing[end_idx..];
+        Some(format!("{}{}", before, after))
     } else {
         None
     }
@@ -195,17 +224,25 @@ pub fn remove_block(existing: &str) -> String {
 pub(crate) fn inject_default_rules_domain(
     registry: &crate::adapters::ToolRegistry,
     tool_id: String,
+    expected_path: Option<&str>,
 ) -> Result<String, String> {
-    inject_default_rules_for_tools_domain(registry, tool_id.clone(), vec![tool_id])
+    inject_default_rules_for_tools_domain(registry, tool_id.clone(), vec![tool_id], expected_path)
 }
 
 pub(crate) fn inject_default_rules_for_tools_domain(
     registry: &crate::adapters::ToolRegistry,
     target_tool_id: String,
     covered_tool_ids: Vec<String>,
+    expected_path: Option<&str>,
 ) -> Result<String, String> {
     let config = app_config::load_config();
-    inject_default_rules_for_tools_with_config(registry, &config, target_tool_id, covered_tool_ids)
+    inject_default_rules_for_tools_with_config(
+        registry,
+        &config,
+        target_tool_id,
+        covered_tool_ids,
+        expected_path,
+    )
 }
 
 pub(crate) fn inject_default_rules_for_tools_with_config(
@@ -213,6 +250,7 @@ pub(crate) fn inject_default_rules_for_tools_with_config(
     config: &app_config::AppConfig,
     target_tool_id: String,
     covered_tool_ids: Vec<String>,
+    expected_path: Option<&str>,
 ) -> Result<String, String> {
     let all_tool_ids = all_rule_tool_ids(registry, &config);
     let canonical_target_tool_id = canonical_tool_id(&target_tool_id, &all_tool_ids);
@@ -225,6 +263,10 @@ pub(crate) fn inject_default_rules_for_tools_with_config(
     let target = resolve_effective_global_rule_target(registry, config, &canonical_target_tool_id)
         .ok_or("No injection target configured for this tool")?;
 
+    // An override may have appeared or disappeared since the user reviewed the path.
+    if expected_path.is_some_and(|path| shellexpand::tilde(path) != target.expanded_key()) {
+        return Err("Rule target changed. Refresh the injection preview.".into());
+    }
     let expanded = shellexpand::tilde(&target.raw_path).to_string();
     let target_path = std::path::Path::new(&expanded);
     let base_capabilities = registry
@@ -273,22 +315,40 @@ pub(crate) fn inject_default_rules_for_tools_with_config(
     }
     let block = block.unwrap();
 
-    let existing = if target_path.exists() {
-        std::fs::read_to_string(target_path).map_err(|e| e.to_string())?
+    preview::identity(target_path)?;
+    let snapshot = if target_path.exists() {
+        Some(crate::platform::config_writeback::Snapshot::open_direct(
+            target_path,
+        )?)
     } else {
-        if let Some(parent) = target_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        String::new()
+        None
     };
-
-    if let ManagedBlockParse::Malformed(message) = extract_managed_block(&existing) {
+    let existing = snapshot
+        .as_ref()
+        .map(|s| s.content.as_str())
+        .unwrap_or_default();
+    if let ManagedBlockParse::Malformed(message) = extract_managed_block(existing) {
         return Err(format!("Managed rule markers are malformed: {}", message));
     }
 
-    let new_content = inject_block(&existing, &block);
+    let (_, new_content) =
+        prepare_injection(registry, &covered_tool_ids, target_path, existing, block);
+    for owner in covered_tool_ids.iter().filter(|id| {
+        crate::platform::tool_catalog::registry::is_workbuddy(id)
+            && effective_targets::normalized_override_target(config, id).is_none()
+    }) {
+        let adapter = registry
+            .get_adapter(owner)
+            .ok_or("Missing WorkBuddy adapter")?;
+        crate::adapters::workbuddy::check_default(&adapter.config_dir(), target_path)?;
+    }
 
-    std::fs::write(target_path, new_content).map_err(|e| e.to_string())?;
+    preview::replace(
+        target_path,
+        &target.tool_id,
+        snapshot.as_ref(),
+        &new_content,
+    )?;
     Ok(format!("Injected managed rules to {}", target.raw_path))
 }
 
@@ -331,6 +391,60 @@ mod tests {
     use crate::adapters::{dev_tool::DevToolAdapter, ToolRegistry};
 
     #[test]
+    fn codex_uses_only_the_current_nonempty_global_override() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".codex");
+        std::fs::create_dir(&dir).unwrap();
+        let base = dir.join("AGENTS.md");
+        let priority = dir.join("AGENTS.override.md");
+        std::fs::write(&base, "BASE_MARK_310").unwrap();
+        let registry = ToolRegistry::for_config_test(
+            Box::new(crate::adapters::codex::CodexAdapter::new(tmp.path().into())),
+            true,
+        );
+        let mut config = app_config::AppConfig::default();
+        config.default_rules = vec![app_config::DefaultRule {
+            id: "common_rule".into(),
+            name: "Global Rules".into(),
+            content: "MANAGED_MARK_723".into(),
+            inject_to: vec![],
+            managed_targets: Some(vec!["codex".into()]),
+        }];
+        let target = || {
+            resolve_effective_global_rule_target(&registry, &config, "codex")
+                .unwrap()
+                .raw_path
+        };
+        assert_eq!(target(), base.to_string_lossy());
+        std::fs::write(&priority, " \n\t").unwrap();
+        assert_eq!(target(), base.to_string_lossy());
+        std::fs::write(&priority, "OTHER_MARK_420").unwrap();
+        assert_eq!(target(), priority.to_string_lossy());
+        let inject = |path: &std::path::Path| {
+            inject_default_rules_for_tools_with_config(
+                &registry,
+                &config,
+                "codex".into(),
+                vec!["codex".into()],
+                path.to_str(),
+            )
+        };
+        assert!(inject(&base).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&priority).unwrap(),
+            "OTHER_MARK_420"
+        );
+        inject(&priority).unwrap();
+        assert_eq!(std::fs::read_to_string(&base).unwrap(), "BASE_MARK_310");
+        let saved = std::fs::read_to_string(&priority).unwrap();
+        assert!(saved.contains("OTHER_MARK_420") && saved.contains("MANAGED_MARK_723"));
+        std::fs::remove_file(&priority).unwrap();
+        assert!(inject(&priority).is_err());
+        assert_eq!(std::fs::read_to_string(&base).unwrap(), "BASE_MARK_310");
+        assert_eq!(target(), base.to_string_lossy());
+    }
+
+    #[test]
     fn inject_block_into_empty() {
         let result = inject_block("", "BLOCK");
         assert_eq!(result, "BLOCK");
@@ -364,9 +478,9 @@ mod tests {
     }
 
     #[test]
-    fn inject_block_trims_trailing_whitespace() {
+    fn inject_block_preserves_trailing_whitespace() {
         let result = inject_block("content   \n\n\n", "BLOCK");
-        assert_eq!(result, "content\n\nBLOCK");
+        assert_eq!(result, "content   \n\n\nBLOCK");
     }
 
     #[test]
@@ -412,14 +526,14 @@ mod tests {
     fn remove_block_with_before() {
         let existing = format!("before\n{}\nrules\n{}", MARKER_START, MARKER_END);
         let result = remove_block(&existing);
-        assert_eq!(result, "before");
+        assert_eq!(result, "before\n");
     }
 
     #[test]
     fn remove_block_with_after() {
         let existing = format!("{}\nrules\n{}\nafter", MARKER_START, MARKER_END);
         let result = remove_block(&existing);
-        assert_eq!(result, "after");
+        assert_eq!(result, "\nafter");
     }
 
     #[test]
@@ -455,6 +569,7 @@ mod tests {
             &config,
             "tool-a".to_string(),
             vec!["tool-a".to_string()],
+            None,
         )
         .unwrap();
 
@@ -490,6 +605,7 @@ mod tests {
             &config,
             "tool-a".to_string(),
             vec!["tool-a".to_string()],
+            None,
         )
         .unwrap();
 
@@ -535,6 +651,7 @@ mod tests {
             &config,
             "tool-a".to_string(),
             vec!["tool-a".to_string()],
+            None,
         );
 
         assert!(result.unwrap_err().contains("malformed"));
@@ -578,6 +695,7 @@ mod tests {
             &config,
             "tool-a".to_string(),
             vec!["tool-a".to_string()],
+            None,
         )
         .unwrap();
 

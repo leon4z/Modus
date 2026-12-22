@@ -1,0 +1,16 @@
+/* Shared by the list and the separately mounted skill viewer. */
+.skill-status-colors {
+  --skill-violet: #7858b1;
+  --skill-blue: #346faa;
+  --skill-green: #24805f;
+  --skill-orange: #a46424;
+  --skill-red: #ca4148;
+}
+
+[data-theme="dark"] .skill-status-colors {
+  --skill-violet: #b49ada;
+  --skill-blue: #81afe2;
+  --skill-green: #70c5a0;
+  --skill-orange: #d7a066;
+  --skill-red: #fa797f;
+}

@@ -59,7 +59,7 @@ describe("button visual system", () => {
 
     expect(cssBlock(appCss, ".file-viewer-btn,")).toContain("border: none;");
     expect(cssBlock(appCss, ".file-viewer-btn {")).toContain("background: var(--bg-subtle);");
-    expect(cssBlock(appCss, ".file-viewer-primary-btn {")).toContain("background: var(--color-text-main);");
+    expect(cssBlock(appCss, ".file-viewer-primary-btn {")).toContain("background: var(--accent);");
     expect(cssBlock(appCss, ".file-viewer-btn.danger")).toContain("background: var(--bg-danger);");
     expect(cssBlock(appCss, ".file-viewer-icon-btn:hover:not(:disabled),")).toContain("background: var(--bg-hover);");
     expect(cssBlock(appCss, ".file-viewer-icon-btn:hover:not(:disabled),")).toContain(
@@ -101,10 +101,10 @@ describe("button visual system", () => {
     expect(cssBlock(skillViewer, ".icon-btn")).toContain("border: none;");
     expect(cssBlock(skillViewer, ".icon-btn")).toContain("opacity: 0.42;");
     expect(cssBlock(skillViewer, ".icon-btn:hover,")).toContain(".icon-btn:focus-visible");
-    expectAnyCssBlockToContain(skillViewer, ".icon-btn:focus-visible", "outline: 1px solid var(--toolbar-control-border-active);");
+    expectAnyCssBlockToContain(skillViewer, ".icon-btn:focus-visible", "outline: 2px solid var(--accent);");
     expect(cssBlock(skillViewer, ".btn-action-install,\n  .btn-text")).toContain("border: none;");
     expectAnyCssBlockToContain(skillViewer, ".btn-action-danger", "background: var(--bg-danger);");
-    expectAnyCssBlockToContain(skillViewer, ".primary-pill-btn", "background: var(--color-text-main);");
+    expectAnyCssBlockToContain(skillViewer, ".primary-pill-btn", "background: var(--accent);");
   });
 
   it("keeps Settings form tools on shared icon and destructive button treatments", () => {
@@ -130,7 +130,7 @@ describe("button visual system", () => {
     expect(trailingActionBlock).toContain("align-self: stretch;");
     expect(trailingActionBlock).toContain("height: auto;");
     expect(trailingActionBlock).toContain("margin-right: calc(-1 * var(--search-input-inline-padding));");
-    expect(trailingActionBlock).toContain("border-radius: 7px;");
+    expect(trailingActionBlock).toContain("border-radius: 8px;");
   });
 
   it("keeps file workspace search popovers interactive inside draggable headers", () => {

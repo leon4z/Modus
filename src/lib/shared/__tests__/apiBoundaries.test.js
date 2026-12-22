@@ -53,11 +53,12 @@ describe("frontend domain API boundaries", () => {
     await readRuleContent("/rules.md");
     expect(invokeMock).toHaveBeenLastCalledWith("read_rule_content", { path: "/rules.md" });
 
-    await createRuleFile("codex", "/rules.md", "");
+    await createRuleFile("codex", "/rules.md", "", "rev");
     expect(invokeMock).toHaveBeenLastCalledWith("create_rule_file", {
       toolId: "codex",
       path: "/rules.md",
       content: "",
+      revision: "rev",
     });
 
     await diffRules("a", "left", "b", "right");
@@ -68,8 +69,8 @@ describe("frontend domain API boundaries", () => {
       rightLabel: "right",
     });
 
-    await injectDefaultRules("codex");
-    expect(invokeMock).toHaveBeenLastCalledWith("inject_default_rules", { toolId: "codex" });
+    await injectDefaultRules("codex", "/codex/AGENTS.override.md", "rev");
+    expect(invokeMock).toHaveBeenLastCalledWith("inject_default_rules", { toolId: "codex", expectedPath: "/codex/AGENTS.override.md", revision: "rev" });
 
     await getManagedRulesState();
     expect(invokeMock).toHaveBeenLastCalledWith("get_managed_rules_state");
@@ -166,6 +167,11 @@ describe("frontend domain API boundaries", () => {
       toolId: "codex",
       fileId: "settings",
       content: "{}",
+    });
+
+    await saveConfigFile("opencode", "json-config", "{}", "original");
+    expect(invokeMock).toHaveBeenLastCalledWith("save_config_file", {
+      toolId: "opencode", fileId: "json-config", content: "{}", expectedRevision: "original",
     });
 
     await listMcpServers("codex");

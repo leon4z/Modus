@@ -404,15 +404,22 @@ pub fn default_config() -> AppConfig {
 /// Compute a hash of a skill directory's contents for change detection.
 /// Walks all files, collects their relative paths and bytes, and hashes the result.
 /// Returns the first 16 hex chars of SHA-256 for stable short comparison.
-pub fn compute_skill_hash(skill_path: &Path) -> String {
+pub fn compute_skill_hash(skill_path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
+    crate::platform::tool_catalog::availability::require_path(skill_path, true)?;
+    if !crate::platform::config_writeback::Snapshot::is_direct(skill_path) {
+        return Err("unsafe_path".into());
+    }
     let mut files = Vec::new();
-    if let Ok(entries) = walk_dir_recursive(skill_path) {
-        for entry in entries {
-            if let Ok(meta) = fs::metadata(&entry) {
-                if meta.is_file() {
-                    files.push(entry);
-                }
+    let mut dirs = vec![skill_path.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_file() || kind.is_symlink() {
+                files.push(entry.path());
             }
         }
     }
@@ -423,8 +430,17 @@ pub fn compute_skill_hash(skill_path: &Path) -> String {
         let rel = file.strip_prefix(skill_path).unwrap_or(&file);
         hasher.update(rel.to_string_lossy().as_bytes());
         hasher.update([0u8]);
-        if let Ok(content) = fs::read(&file) {
-            hasher.update(content);
+        if file.is_symlink() {
+            hasher.update(b"link\0");
+            hasher.update(
+                fs::read_link(&file)
+                    .map_err(|e| e.to_string())?
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            );
+        } else {
+            let mut input = fs::File::open(&file).map_err(|e| e.to_string())?;
+            std::io::copy(&mut input, &mut hasher).map_err(|e| e.to_string())?;
         }
         hasher.update([0xffu8]);
     }
@@ -434,7 +450,7 @@ pub fn compute_skill_hash(skill_path: &Path) -> String {
     for b in digest[..8].iter() {
         short.push_str(&format!("{:02x}", b));
     }
-    short
+    Ok(short)
 }
 
 fn walk_dir_recursive(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
@@ -1007,8 +1023,8 @@ mod tests {
         std::fs::write(skill.join("SKILL.md"), "---\nname: test\n---\nContent").unwrap();
         std::fs::write(skill.join("helper.sh"), "#!/bin/bash\necho hi").unwrap();
 
-        let hash1 = compute_skill_hash(&skill);
-        let hash2 = compute_skill_hash(&skill);
+        let hash1 = compute_skill_hash(&skill).unwrap();
+        let hash2 = compute_skill_hash(&skill).unwrap();
         assert_eq!(hash1, hash2);
         assert_eq!(hash1.len(), 16); // 16 hex chars
 
@@ -1018,7 +1034,7 @@ mod tests {
             "---\nname: changed\n---\nNew content",
         )
         .unwrap();
-        let hash3 = compute_skill_hash(&skill);
+        let hash3 = compute_skill_hash(&skill).unwrap();
         assert_ne!(hash1, hash3);
     }
 
@@ -1028,11 +1044,11 @@ mod tests {
         let skill = dir.path().join("same-size");
         std::fs::create_dir(&skill).unwrap();
         std::fs::write(skill.join("SKILL.md"), "abc").unwrap();
-        let h1 = compute_skill_hash(&skill);
+        let h1 = compute_skill_hash(&skill).unwrap();
 
         // Same file size (3 bytes), different content.
         std::fs::write(skill.join("SKILL.md"), "xyz").unwrap();
-        let h2 = compute_skill_hash(&skill);
+        let h2 = compute_skill_hash(&skill).unwrap();
 
         assert_ne!(h1, h2);
     }

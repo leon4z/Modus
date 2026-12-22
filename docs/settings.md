@@ -1,9 +1,5 @@
 # Settings
 
-- Status: active
-- Source-of-Truth: true
-- Type: product
-
 Settings controls Modus preferences and local tool management options.
 
 The module is where the user changes how Modus behaves. It keeps app preferences separate from feature actions such as rule injection, Skill installation, configuration saving, or MCP editing.
@@ -44,7 +40,15 @@ If you close the system window before the download finishes, Modus checks again 
 
 Settings controls Modus' management scope. Disabling a tool removes it from normal Dashboard, Rules, Skills, Config, and MCP surfaces, but it does not delete the external tool's files.
 
-Custom paths and source overrides are local Modus settings. Saving them changes how Modus resolves the tool; it does not automatically create, edit, delete, inject, install, or clean up files in the external tool.
+For Antigravity, Qoder and Qoder CN, the **APP**, **IDE** and **CLI** badges identify the clients Modus detected. Qoder CN and WorkBuddy AI have their own settings and files.
+
+In Rules, Skills, MCP and Config, client labels identify which clients share a file. They appear only when the selected tool has sources for different clients in that view. For example, **APP / CLI** indicates a shared file even if you have only one of those clients installed.
+
+TRAE and TRAE CN share one standalone CLI. With both desktop apps installed, both rows show the CLI badge and TRAE lists the CLI files. With only the Chinese desktop installed, TRAE CN lists those files. With only the CLI installed, a single TRAE CLI row appears.
+
+**Rule Directory** shows the default rule folder for Grok Build (`~/.cursor/rules`) and OpenClaw (`~/.openclaw/workspace`). **Rules → Tools** also scans Grok Build’s `~/.grok/rules` and other OpenClaw workspaces. **Fixed files** means Modus looks for specific files. WorkBuddy and WorkBuddy AI group those files by account and device. **Global Rule File** shows the separate [injection target](./rules.md#choose-a-file-for-global-rules).
+
+A custom directory replaces the displayed folders or fixed-file label. **Reset Defaults** previews the sources that will return. Saving these preferences only changes how Modus finds files on this Mac. The tool’s files stay unchanged.
 
 ## Logs And Diagnostics
 

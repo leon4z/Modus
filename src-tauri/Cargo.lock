@@ -1972,6 +1972,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonc-parser"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ecded084f9b9a718d39668a42657c32253663d1f6afb3fbb9134f0305f73f48"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "jsonptr"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2197,8 +2206,12 @@ dependencies = [
  "dirs",
  "flate2",
  "futures-util",
+ "glob",
+ "jsonc-parser",
  "libc",
  "minisign-verify",
+ "objc2-app-kit",
+ "objc2-foundation",
  "plist",
  "pulldown-cmark",
  "regex",
@@ -2221,6 +2234,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 0.8.2",
+ "toml_edit 0.20.2",
  "window-vibrancy 0.7.1",
 ]
 

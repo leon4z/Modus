@@ -1,36 +1,42 @@
 # Skills
 
-- Status: active
-- Source-of-Truth: true
-- Type: product
-
 Skills helps the user inspect and manage local Skill folders used by supported AI coding tools.
 
-The module focuses on local files the user already has: shared Skills and tool-specific Skill directories. It is not a remote catalog or package manager.
+Create and manage local Skills in the shared folder or in a supported tool’s own folder.
 
 The shared Skill directory is `~/.agents/skills/`. This is a commonly used user-level Agent Skills directory for Skills that can be reused across compatible local AI coding tools.
+
+Hover over the icons on a Skill card or focus the card with the keyboard to see source counts, tool usage or installation details. In Manage, the eye opens a source and the folder reveals it in Finder.
 
 ## Product Functions
 
 - Shows Skills from the shared Skill directory, `~/.agents/skills/`.
 - Shows Skills from supported tool-specific Skill directories.
 - Groups multiple local sources for the same logical Skill when they exist.
-- Opens a Skill detail view with file tree and content preview.
+- Opens the selected source with the tree collapsed for a single file. For writable sources, expand the tree and use the file or folder button in its header. Select a folder to create inside it, or click empty tree space for the root. Press Enter to create or Escape to cancel. New files open for editing.
+- Right-click a folder to create items inside it. Right-click a file or folder to reveal it in Finder, rename it, or move it to the macOS Trash. The root `SKILL.md` is protected. Check the path before confirming, especially for folders and shared sources. You can restore items from the Trash.
+- Compares two sources by file and highlights text changes.
 - Searches and navigates inside visible Skill content.
 - Supports editing eligible Skill files.
 - Installs a shared Skill into supported tools when the target source allows it.
-- Copies a Skill between supported local sources.
+- Copies a Skill from another tool’s local folder.
 - Uninstalls linked Skill sources when the tool source is a link.
-- Deletes eligible real local Skill folders after confirmation.
+- Moves eligible real local Skill folders to the macOS Trash after confirmation.
 - Shows abnormal local source states so the user can decide whether to keep, remove, or repair them.
+
+## Views and creation
+
+**All** groups Skills by name and counts distinct sources separately from tools that can use them. **Shared** includes unused Skills and shows direct readers and linked tools. **Tools** shows what the selected tool can access, including broken links that need attention. Use **Add existing skill** to find other Skills you can add.
+
+Choose **New skill** to start a draft. All and Shared default to the shared folder. Tools defaults to the selected tool. If that tool has no writable folder, choose another location explicitly. Enter a lowercase name such as `code-review` and a description. Review the generated `SKILL.md` and the destination before saving. A conflict keeps the draft open and leaves the existing folder intact.
 
 ## Typical Workflow
 
 1. Open Skills and choose a managed tool or the shared source view.
 2. Select a Skill to inspect its files and content.
-3. Install or copy the Skill to another supported local source when needed.
+3. Choose a target tool and review the available actions.
 4. Edit eligible files when local Skill content should change.
-5. Use uninstall or delete only after reviewing the confirmation preview.
+5. Check the client label beside each path in **Manage**. Uninstall removes only the selected tool link. Other links and direct access through the shared directory remain available. Review the confirmation preview before uninstalling or deleting.
 
 ## Source Types
 
@@ -43,23 +49,23 @@ Skills distinguishes where a Skill came from because the safe action depends on 
 
 These source labels help the user avoid confusing "remove this tool link" with "delete the real shared Skill folder."
 
-## Shared Directory Behavior
+When a tool has Skill directories for different clients, [client labels](./settings.md#tool-management) help you choose the right source. Check the path before editing a Skill that several clients share.
 
-Skills in `~/.agents/skills/` are treated as user-level shared local content. A compatible tool may read that directory directly, or Modus may install a shared Skill into a tool-specific Skill directory when that tool needs a local link or copy.
+## Using a Skill in another tool
 
-Modus keeps these cases separate:
+- **Direct access** lets a compatible tool read the shared directory without installation.
+- **Install** creates a symbolic link in the target tool’s directory. Edits to the shared source are visible through the link.
+- **Copy from another tool** creates an independent copy from a recognized tool’s own Skill folder. Shared folders and links to them cannot serve as the copy source.
 
-- Direct shared availability: the tool can use the Skill from `~/.agents/skills/`.
-- Shared install: Modus links a shared Skill into a supported tool directory.
-- Tool copy: Modus creates a real copy inside a supported tool directory.
-
-This distinction is why a shared Skill can appear as available for one tool, installable for another tool, and copied for a third tool.
+Use **Copy to shared folder** to keep the original tool folder and create a separate shared copy. You can compare the two at any time. Editing one copy leaves the other unchanged.
 
 ## File Safety
 
 Skill operations can affect folders, links, and multiple local sources. Modus should show a confirmation preview for file-changing operations such as install, copy, uninstall, and delete.
 
 The preview explains the action, target paths, and affected sources before the operation is applied.
+
+Deleting a Skill or cleaning up same-name copies moves the whole folder to the macOS Trash. You can restore it from there until you empty the Trash. If macOS cannot move the folder, Modus stops and leaves it in place.
 
 ## Scope
 

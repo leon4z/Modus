@@ -33,18 +33,18 @@ pub mod openhands;
 pub mod pi_agent;
 #[path = "adapters/qoder.rs"]
 pub mod qoder;
+#[path = "adapters/qoder_cn.rs"]
+pub mod qoder_cn;
 #[path = "adapters/trae.rs"]
 pub mod trae;
 #[path = "adapters/trae_cn.rs"]
 pub mod trae_cn;
-#[path = "adapters/trae_solo.rs"]
-pub mod trae_solo;
-#[path = "adapters/trae_solo_cn.rs"]
-pub mod trae_solo_cn;
 #[path = "adapters/windsurf.rs"]
 pub mod windsurf;
 #[path = "adapters/workbuddy.rs"]
 pub mod workbuddy;
+#[path = "adapters/workbuddy_ai.rs"]
+pub mod workbuddy_ai;
 
 // Compatibility exports keep existing domain imports stable during the shared
 // support migration. Remove them once consumers import the platform/scenario
@@ -121,6 +121,8 @@ pub struct DetectedTool {
     pub detected: bool,
     #[serde(default)]
     pub presence_app_detected: bool,
+    #[serde(default)]
+    pub presence_ide_detected: bool,
     #[serde(default)]
     pub presence_cli_detected: bool,
     #[serde(default)]
@@ -214,7 +216,10 @@ fn detected_rule_sources(
     effective_capabilities: &[ToolCapability],
     protected: &availability::ProtectedSources,
 ) -> Vec<RuleSource> {
-    if !protected.is_empty() || has_user_configured_rule_source(adapter.id(), effective_capabilities) {
+    if tool_catalog_registry::is_trae_desktop(adapter.id())
+        || !protected.is_empty()
+        || has_user_configured_rule_source(adapter.id(), effective_capabilities)
+    {
         return rule_sources::discover_rule_sources_for_adapter(
             adapter.id(),
             effective_capabilities,
@@ -264,9 +269,11 @@ fn declared_market_adapters(home: &std::path::Path) -> Vec<Box<dyn ToolAdapter>>
     vec![
         cursor::create(home),
         qoder::create(home),
+        qoder_cn::create(home),
         opencode::create(home),
         codebuddy::create(home),
         workbuddy::create(home),
+        workbuddy_ai::create(home),
         hermes_agent::create(home),
         kiro::create(home),
         pi_agent::create(home),
@@ -276,8 +283,6 @@ fn declared_market_adapters(home: &std::path::Path) -> Vec<Box<dyn ToolAdapter>>
         deepseek_harness::create(home),
         trae::create(home),
         trae_cn::create(home),
-        trae_solo::create(home),
-        trae_solo_cn::create(home),
     ]
 }
 
@@ -466,6 +471,7 @@ fn detected_custom_tool(
     let canonical_tool_id =
         crate::platform::tool_catalog::normalization::canonical_tool_id(&tool.id);
     if canonical_tool_id.trim().is_empty()
+        || !availability::is_available(&canonical_tool_id)
         || builtin_ids.contains(&canonical_tool_id)
         || !custom_tool_is_configured(tool)
     {
@@ -572,6 +578,7 @@ fn detected_custom_tool(
         default_skills_dir: String::new(),
         detected,
         presence_app_detected: false,
+        presence_ide_detected: false,
         presence_cli_detected: false,
         presence_label: String::new(),
         rule_sources,
@@ -593,7 +600,7 @@ fn available_path(path: String, protected: &availability::ProtectedSources) -> S
     }
 }
 
-fn builtin_tool_adapters(home: &std::path::Path) -> Vec<Box<dyn ToolAdapter>> {
+pub(crate) fn builtin_tool_adapters(home: &std::path::Path) -> Vec<Box<dyn ToolAdapter>> {
     let mut adapters: Vec<Box<dyn ToolAdapter>> = vec![
         Box::new(claude_code::ClaudeCodeAdapter::new(home.to_path_buf())),
         Box::new(codex::CodexAdapter::new(home.to_path_buf())),
@@ -657,6 +664,23 @@ impl ToolRegistry {
         }
     }
 
+    // Keep the real configuration capabilities without probing the developer's apps or PATH.
+    #[cfg(test)]
+    pub(crate) fn for_config_test(adapter: Box<dyn ToolAdapter>, detected: bool) -> Self {
+        struct Fixture(Box<dyn ToolAdapter>, bool);
+        impl ToolAdapter for Fixture {
+            fn id(&self) -> &str { self.0.id() }
+            fn name(&self) -> &str { self.0.name() }
+            fn icon(&self) -> &str { self.0.icon() }
+            fn config_dir(&self) -> PathBuf { self.0.config_dir() }
+            fn detect(&self) -> bool { self.1 }
+            fn capabilities(&self) -> Vec<ToolCapability> { self.0.capabilities() }
+            fn read_rules(&self) -> Result<Vec<RuleSource>, String> { Ok(vec![]) }
+            fn write_rule(&self, _: &str, _: &str) -> Result<(), String> { unreachable!() }
+        }
+        Self::from_adapters_for_tests(vec![Box::new(Fixture(adapter, detected))])
+    }
+
     pub fn new() -> Self {
         let home = crate::platform::env::home_dir();
         Self::for_runtime(&home, crate::platform::env::runtime_shape())
@@ -692,7 +716,9 @@ impl ToolRegistry {
             .map(|adapter| {
                 let presence = adapter.presence_with_apps(&apps);
                 let detected = presence.detected;
-                let base_capabilities = adapter.capabilities();
+                let declared = adapter.capabilities_with_apps(&apps);
+                let (base_capabilities, capabilities) =
+                    effective_capabilities::resolve_capability_layers(adapter.id(), &declared, config);
                 let base_skill_projections =
                     skill_capability_projections(adapter.id(), &base_capabilities);
                 let certified_global_rule_target =
@@ -704,11 +730,6 @@ impl ToolRegistry {
                             && projection
                                 .allows(&capability_projections::ToolCapabilityAction::View)
                     });
-                let capabilities = effective_capabilities::resolve_effective_capabilities(
-                    adapter.id(),
-                    &base_capabilities,
-                    config,
-                );
                 let rule_sources = if detected {
                     detected_rule_sources(adapter.as_ref(), &base_capabilities, &capabilities, &protected)
                 } else {
@@ -778,7 +799,11 @@ impl ToolRegistry {
                     tool_capability_overrides_for_adapter(config, adapter.id());
                 DetectedTool {
                     id: adapter.id().to_string(),
-                    name: adapter.name().to_string(),
+                    name: if adapter.id() == "trae" && presence.cli_detected && !presence.app_detected {
+                        "TRAE CLI".into()
+                    } else {
+                        adapter.name().to_string()
+                    },
                     icon: adapter.icon().to_string(),
                     default_config_dir: adapter_config_dir,
                     primary_config_health: primary_config_health_for_path(
@@ -867,6 +892,7 @@ impl ToolRegistry {
                     default_skills_dir,
                     detected,
                     presence_app_detected: presence.app_detected,
+                    presence_ide_detected: presence.ide_detected,
                     presence_cli_detected: presence.cli_detected,
                     presence_label: presence.label,
                     rule_sources,
@@ -1317,6 +1343,63 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn trae_profile_follows_the_only_desktop_across_refreshes_and_is_never_duplicated() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let apps = home.join("Applications");
+        let cli = home.join(".trae");
+        std::fs::create_dir_all(cli.join("skills")).unwrap();
+        std::fs::write(cli.join("traecli.toml"), "").unwrap();
+        std::fs::write(cli.join("AGENTS.md"), "cli").unwrap();
+        let registry = ToolRegistry {
+            adapters: vec![
+                Box::new(trae::desktop(home, "trae", "Trae").with_cli_probe(|| true)),
+                Box::new(trae::desktop(home, "trae-cn", "Trae CN").with_cli_probe(|| true)),
+            ],
+            mac_app_directories: vec![apps.clone()],
+        };
+        let refresh = || registry.detect_all_for_config(&crate::platform::config::default_config())
+            .into_iter().filter(|row| row.detected).collect::<Vec<_>>();
+        let standalone = refresh();
+        assert_eq!(standalone.len(), 1);
+        assert_eq!(standalone[0].name, "TRAE CLI");
+        assert_eq!(standalone[0].presence_label, "CLI");
+        assert!(!standalone[0].capabilities.iter().any(|cap| cap.id == "user-rules"));
+        write_desktop_fixture(&apps.join("China.app"), "cn.trae.app", None);
+        let settings = home.join("Library/Application Support/Trae CN/User/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, r#"{"AI.skills.enableAgentsDir":false}"#).unwrap();
+        let cn = refresh();
+        assert_eq!(cn.len(), 1);
+        assert_eq!(cn[0].id, "trae-cn");
+        assert_eq!(cn[0].presence_label, "APP+CLI");
+        assert!(cn[0].certified_shared_skill_direct_read);
+        for (id, suffix) in [
+            ("trae-cli-agents", ".trae/AGENTS.md"),
+            ("trae-cli-config", ".trae/traecli.toml"),
+            ("trae-cli-mcp", ".trae/traecli.toml#mcp_servers"),
+            ("trae-cli-skills", ".trae/skills"),
+            ("skills", ".trae-cn/skills"),
+        ] {
+            assert!(cn[0].capabilities.iter().any(|cap| cap.id == id
+                && Path::new(&cap.source_path) == home.join(suffix)), "{id}");
+        }
+        write_desktop_fixture(&apps.join("Global.app"), "com.trae.app", None);
+        let both = refresh();
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().all(|row| row.presence_label == "APP+CLI"));
+        for row in &both {
+            assert_eq!(row.certified_shared_skill_direct_read, row.id == "trae");
+        }
+        assert_eq!(both.iter().flat_map(|row| &row.capabilities)
+            .filter(|cap| cap.id == "trae-cli-config").count(), 1);
+        assert_eq!(both.iter().flat_map(|row| &row.rule_sources)
+            .filter(|rule| rule.path.ends_with("/.trae/AGENTS.md")).count(), 1);
+        assert!(!home.join(".trae-cn/traecli.toml").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn desktop_inventory_detects_supported_bundles_by_id_on_each_refresh() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
@@ -1348,9 +1431,9 @@ mod tests {
         for (name, id) in [
             ("Cursor.app", "com.example.lookalike"),
             ("Qoder.app", "com.qoder.installer"),
-            ("Qoder CN IDE.app", "com.aliyun.lingma.ide"),
+            ("Qoder CN.app", "com.qodercn.installer"),
             ("CodeBuddy CN.app", "com.tencent.codebuddycn"),
-            ("WorkBuddy AI.app", "com.workbuddy.workbuddy-ai"),
+            ("WorkBuddy AI.app", "com.example.workbuddy-ai"),
             ("OpenCode.app", "ai.opencode.desktop.beta"),
             ("OpenCode Dev.app", "ai.opencode.desktop.dev"),
             ("OpenClaw.app", "ai.openclaw.mac.debug"),
@@ -1388,7 +1471,11 @@ mod tests {
                 "com.tencent.workbuddy.mac",
                 "5.12.3",
             ),
-            ("qoder", user_apps.join("Qoder IDE.app"), "com.qoder.ide", "1.43.0"),
+            ("workbuddy-ai", system_apps.join("WorkBuddy AI.app"), "com.workbuddy.workbuddy-ai", "5.12.5"),
+            ("qoder", system_apps.join("Qoder.app"), "com.qoder.app", "0.6.11"),
+            ("qoder", user_apps.join("Qoder IDE.app"), "com.qoder.ide", "1.45.0"),
+            ("qoder-cn", system_apps.join("Qoder CN.app"), "com.qodercn.app", "0.6.11"),
+            ("qoder-cn", user_apps.join("Qoder CN IDE.app"), "com.aliyun.lingma.ide", "1.45.0"),
             ("kiro", user_apps.join("Kiro Renamed.APP"), "dev.kiro.desktop", "0.12.263"),
             (
                 "antigravity-2",
@@ -1437,7 +1524,7 @@ mod tests {
         let before = registry.detect_all_for_config(&config);
         for (tool_id, bundle, id, version) in &fixtures {
             let tool = before.iter().find(|tool| tool.id == *tool_id).unwrap();
-            assert!(!tool.presence_app_detected, "{tool_id}");
+            assert!(!tool.presence_app_detected && !tool.presence_ide_detected, "{tool_id}");
             write_desktop_fixture(bundle, id, Some(plist::Value::String((*version).to_string())));
         }
 
@@ -1452,10 +1539,13 @@ mod tests {
                 rows[0].presence_cli_detected,
                 "{tool_id}",
             );
-            let expected_label = if previous.presence_cli_detected {
-                "APP+CLI"
-            } else {
-                "APP"
+            let has_ide = matches!(*tool_id, "antigravity-2" | "qoder" | "qoder-cn");
+            assert_eq!(rows[0].presence_ide_detected, has_ide, "{tool_id}");
+            let expected_label = match (has_ide, previous.presence_cli_detected) {
+                (true, true) => "APP+IDE+CLI",
+                (true, false) => "APP+IDE",
+                (false, true) => "APP+CLI",
+                (false, false) => "APP",
             };
             assert_eq!(rows[0].presence_label, expected_label, "{tool_id}");
             std::fs::remove_dir_all(bundle).unwrap();
@@ -1465,7 +1555,7 @@ mod tests {
         for (tool_id, _, _, _) in &fixtures {
             let before = before.iter().find(|tool| tool.id == *tool_id).unwrap();
             let now = removed.iter().find(|tool| tool.id == *tool_id).unwrap();
-            assert!(!now.presence_app_detected, "{tool_id}");
+            assert!(!now.presence_app_detected && !now.presence_ide_detected, "{tool_id}");
             assert_eq!(
                 before.presence_cli_detected, now.presence_cli_detected,
                 "{tool_id}",
@@ -1551,11 +1641,9 @@ mod tests {
                 (Some(plist::Value::String("3.0.0".into())), false),
             ] {
                 write_desktop_fixture(&bundle, id, version.clone());
-                assert_eq!(
-                    registry.detect_all_for_config(&config)[0].presence_app_detected,
-                    expected,
-                    "{id} {version:?}",
-                );
+                let row = &registry.detect_all_for_config(&config)[0];
+                assert_eq!(row.presence_app_detected, expected && id == "com.google.antigravity");
+                assert_eq!(row.presence_ide_detected, expected && id == "com.google.antigravity-ide");
             }
         }
     }
@@ -1977,7 +2065,7 @@ mod tests {
     }
 
     #[test]
-    fn declared_market_capabilities_keep_cursor_rules_out_of_global_runtime_scope() {
+    fn grok_build_keeps_cursor_identity_and_limits_rules_to_user_files() {
         let adapters = declared_market_adapters(std::path::Path::new("/tmp/modus-home"));
         let cursor = adapters
             .iter()
@@ -1985,14 +2073,12 @@ mod tests {
             .expect("expected Cursor declared adapter");
         let capabilities = cursor.capabilities();
 
-        assert!(!capabilities
+        assert_eq!(cursor.name(), "Grok Build");
+        assert!(capabilities
             .iter()
-            .any(|capability| capability.kind == ToolCapabilityKind::Rule));
-        assert!(!capabilities.iter().any(|capability| {
-            capability.source_path.contains(".cursor/rules")
-                || capability.source_path.contains(".cursorrules")
-                || capability.source_path.contains("AGENTS.md")
-        }));
+            .filter(|c| c.kind == ToolCapabilityKind::Rule)
+            .all(|c| c.source_path.starts_with("/tmp/modus-home/")
+                && !c.source_path.ends_with(".cursorrules")));
         assert!(capabilities.iter().any(|capability| {
             capability.id == "ordinary-config"
                 && capability.source_path == "/tmp/modus-home/.cursor/cli-config.json"
@@ -2099,109 +2185,6 @@ mod tests {
             trae_cn_mcp,
         )
         .allows(&capability_projections::ToolCapabilityAction::Save));
-
-        let trae_solo = adapters
-            .iter()
-            .find(|adapter| adapter.id() == "trae-solo")
-            .expect("expected Trae Solo declared adapter");
-        assert_eq!(
-            trae_solo.config_dir(),
-            std::path::Path::new("/tmp/modus-home").join(".trae")
-        );
-        assert_eq!(
-            trae_solo.primary_config_dir(),
-            std::path::Path::new("/tmp/modus-home").join(".trae")
-        );
-        let trae_solo_capabilities = trae_solo.capabilities();
-        let trae_solo_skills = trae_solo_capabilities
-            .iter()
-            .find(|capability| capability.id == "skills")
-            .expect("expected Trae Solo Skills capability");
-        assert_eq!(trae_solo_skills.access, ToolCapabilityAccess::Writable);
-        let trae_solo_skill_projection = capability_projections::project_capability(
-            "trae-solo",
-            capability_projections::ToolCapabilityModule::Skills,
-            trae_solo_skills,
-        );
-        assert_eq!(
-            trae_solo_skill_projection.source_role,
-            capability_projections::ToolCapabilitySourceRole::SkillToolDirectory
-        );
-        assert_eq!(
-            trae_solo_skill_projection.evidence.source_path,
-            "/tmp/modus-home/.trae/skills"
-        );
-        assert!(trae_solo_skill_projection
-            .allows(&capability_projections::ToolCapabilityAction::Install));
-        assert!(!trae_solo_capabilities
-            .iter()
-            .any(|capability| capability.id == "shared-skills"));
-
-        let trae_solo_cn = adapters
-            .iter()
-            .find(|adapter| adapter.id() == "trae-solo-cn")
-            .expect("expected Trae Solo CN declared adapter");
-        assert_eq!(
-            trae_solo_cn.config_dir(),
-            std::path::Path::new("/tmp/modus-home").join(".trae-cn")
-        );
-        assert_eq!(
-            trae_solo_cn.primary_config_dir(),
-            std::path::Path::new("/tmp/modus-home").join(".trae-cn")
-        );
-        let trae_solo_cn_capabilities = trae_solo_cn.capabilities();
-        let trae_rules = trae_solo_cn_capabilities
-            .iter()
-            .find(|capability| capability.id == "user-rules")
-            .expect("expected Trae Solo CN Rules capability");
-        assert_eq!(trae_rules.access, ToolCapabilityAccess::Writable);
-        assert_eq!(
-            trae_rules.source_confidence,
-            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior
-        );
-        assert_eq!(
-            trae_rules.source_path,
-            "/tmp/modus-home/.trae-cn/user_rules"
-        );
-        assert!(!capability_projections::project_capability(
-            "trae-solo-cn",
-            capability_projections::ToolCapabilityModule::Rules,
-            trae_rules,
-        )
-        .allows(&capability_projections::ToolCapabilityAction::Inject));
-
-        let trae_skills = trae_solo_cn_capabilities
-            .iter()
-            .find(|capability| capability.id == "skills")
-            .expect("expected Trae Solo CN Skills capability");
-        assert_eq!(trae_skills.access, ToolCapabilityAccess::Writable);
-        assert!(trae_skills.supporting_sources.is_empty());
-        let skill_projection = capability_projections::project_capability(
-            "trae-solo-cn",
-            capability_projections::ToolCapabilityModule::Skills,
-            trae_skills,
-        );
-        assert_eq!(
-            skill_projection.source_role,
-            capability_projections::ToolCapabilitySourceRole::SkillToolDirectory
-        );
-        assert!(skill_projection.allows(&capability_projections::ToolCapabilityAction::Install));
-        assert!(skill_projection.allows(&capability_projections::ToolCapabilityAction::Delete));
-
-        let trae_mcp = trae_solo_cn_capabilities
-            .iter()
-            .find(|capability| capability.id == "mcp-config")
-            .expect("expected Trae Solo CN MCP capability");
-        assert_eq!(trae_mcp.access, ToolCapabilityAccess::Writable);
-        assert!(capability_projections::project_capability(
-            "trae-solo-cn",
-            capability_projections::ToolCapabilityModule::Mcp,
-            trae_mcp,
-        )
-        .allows(&capability_projections::ToolCapabilityAction::Save));
-        assert!(trae_mcp
-            .source_path
-            .ends_with("Library/Application Support/TRAE SOLO CN/User/mcp.json"));
     }
 
     fn adapter_file_stem_for_tool_id(tool_id: &str) -> String {
@@ -2249,6 +2232,42 @@ mod tests {
             .collect::<std::collections::BTreeSet<_>>();
 
         assert!(expected.iter().all(|entry| supported.contains(entry)));
+    }
+
+    #[test]
+    fn active_tools_have_editable_user_sources_in_each_domain() {
+        let temp = tempfile::tempdir().unwrap();
+        for root in [".workbuddy", ".workbuddy-ai"] {
+            std::fs::create_dir_all(temp.path().join(root)).unwrap();
+            std::fs::write(temp.path().join(root).join("SOUL.md"), "device").unwrap();
+        }
+        std::fs::create_dir_all(temp.path().join(".openclaw/workspace")).unwrap();
+        let mut missing = Vec::new();
+        let mut count = 0;
+        for adapter in builtin_tool_adapters(temp.path()) {
+            if adapter.id() == "windsurf" {
+                continue;
+            }
+            count += 1;
+            let caps = adapter.capabilities();
+            for kind in [
+                ToolCapabilityKind::Rule,
+                ToolCapabilityKind::Skill,
+                ToolCapabilityKind::Mcp,
+                ToolCapabilityKind::OrdinaryConfig,
+            ] {
+                if !caps.iter().any(|cap| {
+                    cap.kind == kind
+                        && cap.scope != ToolCapabilityScope::Project
+                        && cap.is_readable()
+                        && cap.has_supported_action(&ToolCapabilityAction::Save)
+                }) {
+                    missing.push(format!("{} {kind:?}", adapter.id()));
+                }
+            }
+        }
+        assert_eq!(count, 18);
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     #[test]

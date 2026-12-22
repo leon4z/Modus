@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_tools(registry: State<'_, Mutex<ToolRegistry>>) -> Vec<DetectedTool> {
     let registry = registry.lock().unwrap();
     list_tools_domain(&registry)
@@ -64,12 +64,15 @@ pub fn save_config_file(
     tool_id: String,
     file_id: String,
     content: String,
+    expected_revision: Option<String>,
 ) -> Result<ConfigFileSaveResult, String> {
     let registry = registry.lock().unwrap();
-    save_config_file_domain(&registry, tool_id, file_id, content)
+    save_config_file_domain(
+        &registry, tool_id, file_id, content, expected_revision, &app_config::load_config(),
+    )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_dashboard(registry: State<'_, Mutex<ToolRegistry>>) -> DashboardData {
     let registry = registry.lock().unwrap();
     get_dashboard_domain(&registry)

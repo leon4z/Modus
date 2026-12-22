@@ -1,6 +1,7 @@
 // Purpose: Shared backend platform services for storage, environment, registry, filesystem, and log writing.
 
 pub mod config;
+pub(crate) mod config_writeback;
 pub mod env;
 pub mod logging;
 #[cfg(target_os = "macos")]

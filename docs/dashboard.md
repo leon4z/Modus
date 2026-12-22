@@ -1,9 +1,5 @@
 # Dashboard
 
-- Status: active
-- Source-of-Truth: true
-- Type: product
-
 Dashboard is the home view for Modus. It gives the user a quick answer to one question: which local AI coding tools are being managed, and what can Modus do with them right now?
 
 The page is designed for orientation rather than editing. It collects the most important local counts and states so the user can decide where to go next.

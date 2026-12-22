@@ -1,4 +1,4 @@
-// Purpose: Back up the native Antigravity JSON snapshot and commit one guarded replacement.
+// Purpose: Back up the native configuration snapshot and commit one guarded replacement.
 
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
@@ -6,13 +6,37 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::{Builder, NamedTempFile};
 
-const READ_FAILED: &str = "Antigravity MCP configuration cannot be read";
-const BACKUP_FAILED: &str = "Antigravity MCP backup could not be created";
-const WRITE_FAILED: &str = "Antigravity MCP configuration could not be saved";
-pub(super) const STALE_EDIT: &str =
-    "Antigravity MCP configuration changed. Refresh the entry before saving again.";
+const READ_FAILED: &str = "Configuration cannot be read";
+const BACKUP_FAILED: &str = "Configuration backup could not be created";
+const WRITE_FAILED: &str = "Configuration could not be saved";
+pub(crate) const STALE_EDIT: &str = "configuration_changed";
 
-pub(super) struct Snapshot {
+#[cfg(target_os = "macos")]
+pub(crate) fn move_exclusive(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let src = CString::new(src.as_os_str().as_bytes()).map_err(|_| STALE_EDIT)?;
+    let dst = CString::new(dst.as_os_str().as_bytes()).map_err(|_| STALE_EDIT)?;
+    // SAFETY: both paths are live NUL-terminated strings. RENAME_EXCL is atomic.
+    if unsafe { libc::renamex_np(src.as_ptr(), dst.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    if err.kind() == std::io::ErrorKind::AlreadyExists {
+        Err(STALE_EDIT.into())
+    } else {
+        Err(err.to_string())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn move_exclusive(src: &Path, dst: &Path) -> Result<(), String> {
+    if dst.try_exists().map_err(|_| STALE_EDIT)? {
+        return Err(STALE_EDIT.into());
+    }
+    fs::rename(src, dst).map_err(|e| e.to_string())
+}
+
+pub(crate) struct Snapshot {
     destination: PathBuf,
     metadata: Metadata,
     pub content: String,
@@ -21,11 +45,38 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub fn open(source: &Path, home: &Path) -> Result<Self, String> {
         let home = home.canonicalize().map_err(|_| READ_FAILED)?;
+        Self::read(source, Some(&home))
+    }
+
+    pub fn is_direct(source: &Path) -> bool {
+        source.ancestors().all(|path| {
+            // macOS provides these top-level aliases on the system volume.
+            #[cfg(target_os = "macos")]
+            if matches!(path.to_str(), Some("/tmp" | "/var" | "/etc")) {
+                return true;
+            }
+            !path.is_symlink()
+        })
+    }
+
+    pub fn open_direct(source: &Path) -> Result<Self, String> {
+        if !Self::is_direct(source) {
+            return Err(READ_FAILED.into());
+        }
+        Self::open_registered(source)
+    }
+
+    pub fn open_registered(source: &Path) -> Result<Self, String> {
+        Self::read(source, None)
+    }
+
+    fn read(source: &Path, home: Option<&Path>) -> Result<Self, String> {
         let destination = source.canonicalize().map_err(|_| READ_FAILED)?;
-        if !destination.starts_with(home) || !destination.is_file() {
-            return Err(
-                "Antigravity MCP configuration must resolve to a file in the user home".to_string(),
-            );
+        if home.is_some_and(|root| !destination.starts_with(root)) {
+            return Err("Configuration must resolve to a file in the user home".to_string());
+        }
+        if !destination.is_file() {
+            return Err(READ_FAILED.into());
         }
         let mut file = File::open(&destination).map_err(|_| READ_FAILED)?;
         let metadata = file.metadata().map_err(|_| READ_FAILED)?;
@@ -38,10 +89,16 @@ impl Snapshot {
         })
     }
 
-    pub fn revision(&self, fragment: &str) -> String {
+    pub fn revision(&self, entry: Option<(&str, &str)>, fragment: &str) -> String {
         let mut hash = Sha256::new();
         hash.update(self.destination.as_os_str().as_encoded_bytes());
-        hash.update([0]);
+        hash.update([0, u8::from(entry.is_some())]);
+        if let Some((source_path, name)) = entry {
+            hash.update(source_path.len().to_le_bytes());
+            hash.update(source_path.as_bytes());
+            hash.update(name.len().to_le_bytes());
+            hash.update(name.as_bytes());
+        }
         hash.update(fragment.as_bytes());
         format!("{:x}", hash.finalize())
     }
@@ -67,12 +124,33 @@ impl Snapshot {
         replacement: &str,
         replace: impl FnOnce(NamedTempFile, &Path) -> io::Result<()>,
     ) -> Result<PathBuf, String> {
+        // A rename only requires directory access. Check file write access as well.
+        if self.metadata.permissions().readonly() {
+            return Err(WRITE_FAILED.into());
+        }
+        let target = File::options()
+            .read(true)
+            .write(true)
+            .open(&self.destination)
+            .map_err(|_| WRITE_FAILED)?;
+        // Serialize cooperating writers through the final comparison and rename.
+        target.try_lock().map_err(|error| match error {
+            fs::TryLockError::WouldBlock => STALE_EDIT,
+            fs::TryLockError::Error(_) => WRITE_FAILED,
+        })?;
         // Keep a private copy of the exact bytes used for the merge.
         fs::create_dir_all(backup_dir).map_err(|_| BACKUP_FAILED)?;
-        let prefix = chrono::Utc::now().format("mcp_%Y%m%d_%H%M%S_").to_string();
+        let prefix = chrono::Utc::now()
+            .format("config_%Y%m%d_%H%M%S_")
+            .to_string();
         let mut backup = Builder::new()
             .prefix(&prefix)
-            .suffix(".json")
+            .suffix(
+                &source
+                    .extension()
+                    .map(|ext| format!(".{}", ext.to_string_lossy()))
+                    .unwrap_or_default(),
+            )
             .tempfile_in(backup_dir)
             .map_err(|_| BACKUP_FAILED)?;
         backup
@@ -84,7 +162,7 @@ impl Snapshot {
         // Replace the resolved destination so that an allowed symlink stays in place.
         let parent = self.destination.parent().ok_or(WRITE_FAILED)?;
         let mut staged = Builder::new()
-            .prefix(".modus-mcp-")
+            .prefix(".modus-config-")
             .tempfile_in(parent)
             .map_err(|_| WRITE_FAILED)?;
         staged
@@ -96,7 +174,7 @@ impl Snapshot {
             .map_err(|_| WRITE_FAILED)?;
         staged.as_file().sync_all().map_err(|_| WRITE_FAILED)?;
 
-        self.ensure_current(source)?;
+        self.ensure_current(source, &target)?;
         replace(staged, &self.destination).map_err(|_| WRITE_FAILED)?;
         if let Ok(directory) = File::open(parent) {
             let _ = directory.sync_all();
@@ -104,12 +182,11 @@ impl Snapshot {
         Ok(backup_path)
     }
 
-    fn ensure_current(&self, source: &Path) -> Result<(), String> {
+    fn ensure_current(&self, source: &Path, mut file: &File) -> Result<(), String> {
         let current = source.canonicalize().map_err(|_| STALE_EDIT)?;
         if current != self.destination {
             return Err(STALE_EDIT.to_string());
         }
-        let mut file = File::open(&current).map_err(|_| STALE_EDIT)?;
         let metadata = file.metadata().map_err(|_| STALE_EDIT)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(|_| STALE_EDIT)?;
@@ -117,11 +194,13 @@ impl Snapshot {
         let live_metadata = fs::metadata(&live_path).map_err(|_| STALE_EDIT)?;
         // An external editor can replace the path while this read still holds the old file open.
         if !same_file(&metadata, &self.metadata)
+            || metadata.permissions() != self.metadata.permissions()
             || metadata.modified().ok() != self.metadata.modified().ok()
             || bytes != self.content.as_bytes()
             || live_path != self.destination
             || !same_file(&live_metadata, &metadata)
             || live_metadata.modified().ok() != metadata.modified().ok()
+            || live_metadata.permissions() != metadata.permissions()
             || live_metadata.len() != metadata.len()
         {
             return Err(STALE_EDIT.to_string());
@@ -144,6 +223,22 @@ fn same_file(left: &Metadata, right: &Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_sources_allow_system_aliases_but_not_user_directory_links() {
+        #[cfg(target_os = "macos")]
+        for path in ["/var/folders", "/tmp"] {
+            assert!(Snapshot::is_direct(Path::new(path)));
+        }
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("directory");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("x.yml"), "[]").unwrap();
+        std::os::unix::fs::symlink(&dir, home.path().join("link")).unwrap();
+        assert!(Snapshot::open_direct(&dir.join("x.yml")).is_ok());
+        assert!(Snapshot::open_direct(&home.path().join("link/x.yml")).is_err());
+    }
 
     #[test]
     fn writes_from_a_private_byte_exact_backup_and_restores_original() {
@@ -189,6 +284,35 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "external adjustment");
     }
 
+    #[test]
+    fn rejects_competing_writer_and_read_only_file() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("opencode.jsonc");
+        let backups = home.path().join("backups");
+        fs::write(&path, "original").unwrap();
+        let snapshot = Snapshot::open_registered(&path).unwrap();
+        let writer = File::options().write(true).open(&path).unwrap();
+        writer.try_lock().unwrap();
+        assert_eq!(
+            snapshot.commit(&path, &backups, "new").unwrap_err(),
+            STALE_EDIT
+        );
+        drop(writer);
+        let mut perms = snapshot.metadata.permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).unwrap();
+        assert_eq!(
+            Snapshot::open_registered(&path)
+                .unwrap()
+                .commit(&path, &backups, "new")
+                .unwrap_err(),
+            WRITE_FAILED
+        );
+        fs::set_permissions(&path, snapshot.metadata.permissions()).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "original");
+        assert!(!backups.exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn preserves_a_native_link_and_rejects_a_redirected_destination() {
@@ -206,10 +330,17 @@ mod tests {
             .unwrap();
         assert!(link.symlink_metadata().unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&target).unwrap(), "{ \"other\": true }");
+        let current = Snapshot::open_registered(&link).unwrap();
         let redirected = tempfile::NamedTempFile::new().unwrap();
+        fs::write(redirected.path(), &current.content).unwrap();
         fs::remove_file(&link).unwrap();
         symlink(redirected.path(), &link).unwrap();
         assert!(Snapshot::open(&link, home_path).is_err());
+        let changed = Snapshot::open_registered(&link).unwrap();
+        assert_ne!(
+            current.revision(None, &current.content),
+            changed.revision(None, &changed.content)
+        );
         assert_eq!(
             snapshot.commit(&link, &backups, "{}").unwrap_err(),
             STALE_EDIT

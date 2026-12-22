@@ -185,16 +185,16 @@
     gap: 8px;
   }
   .change-group {
-    border: 1px solid var(--border-color);
     border-radius: 8px;
     overflow: hidden;
+    background: var(--bg-group);
   }
   .group-title {
     width: 100%;
     text-align: left;
     border: 0;
     border-bottom: 1px solid var(--border-color);
-    background: var(--bg-hover);
+    background: transparent;
     color: var(--color-text-main);
     padding: 8px 10px;
     font-size: 12px;
@@ -222,7 +222,7 @@
     border-top: 0;
   }
   .change-row.danger {
-    background: rgba(239, 68, 68, 0.08);
+    background: color-mix(in srgb, var(--color-danger) 8%, transparent);
   }
   .kind {
     color: var(--color-text-muted);
@@ -236,7 +236,6 @@
     padding: 1px 6px;
     border-radius: 999px;
     background: var(--bg-hover);
-    border: 1px solid var(--border-color);
     text-align: center;
   }
   .meta-cluster {
@@ -258,7 +257,7 @@
   }
   .path {
     word-break: break-all;
-    font-family: "SF Mono", monospace;
+    font-family: var(--font-mono);
     min-width: 0;
   }
 </style>

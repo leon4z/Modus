@@ -33,32 +33,62 @@ fn codex_presence(app_detected: bool, cli_detected: bool) -> ToolPresence {
     ToolPresence::from_presence(app_detected, cli_detected)
 }
 
-fn capabilities(home: &Path) -> Vec<ToolCapability> {
-    vec![
-        capability(
-            "global-rule",
-            ToolCapabilityKind::Rule,
-            ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::Markdown,
-            home.join(".codex/AGENTS.md"),
-            "AGENTS.md",
-            file_diagnostics(),
-            "Codex loads the user-level AGENTS.md instruction file from the active Codex home.",
-            runtime_action_gates(
-                "Codex user AGENTS.md instruction file",
-                "~/.codex/AGENTS.md",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Create,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                    ToolCapabilityAction::Inject,
-                ],
-            ),
+fn rule_file(dir: &Path, name: &str, active: bool) -> ToolCapability {
+    let mut actions = vec![
+        ToolCapabilityAction::View,
+        ToolCapabilityAction::Read,
+        ToolCapabilityAction::Diagnose,
+        ToolCapabilityAction::Edit,
+        ToolCapabilityAction::Save,
+    ];
+    if active {
+        actions.push(ToolCapabilityAction::Inject);
+        if name == "AGENTS.md" {
+            actions.push(ToolCapabilityAction::Create);
+        }
+    }
+    capability(
+        if name == "AGENTS.md" {
+            "global-rule"
+        } else {
+            "global-rule-override"
+        },
+        ToolCapabilityKind::Rule,
+        ToolCapabilityScope::Global,
+        ToolCapabilityAccess::Writable,
+        ToolCapabilityFormat::Markdown,
+        dir.join(name),
+        name,
+        file_diagnostics(),
+        "Codex loads the first nonempty global instruction file, checking the override first.",
+        runtime_action_gates(
+            "Codex global instructions",
+            &format!("~/.codex/{name}"),
+            &actions,
         ),
+    )
+}
+
+fn capabilities(home: &Path) -> Vec<ToolCapability> {
+    let dir = home.join(".codex");
+    let priority = dir.join("AGENTS.override.md");
+    let mut result = Vec::new();
+    // Never redirect an injection to the base file if the override cannot be inspected.
+    let use_base = match fs::symlink_metadata(&priority) {
+        Ok(metadata) if metadata.is_file() => {
+            let empty = fs::read_to_string(&priority)
+                .map(|text| text.trim().is_empty())
+                .ok();
+            result.push(rule_file(&dir, "AGENTS.override.md", empty == Some(false)));
+            empty == Some(true)
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        Ok(_) => false,
+    };
+    if use_base || dir.join("AGENTS.md").is_file() {
+        result.push(rule_file(&dir, "AGENTS.md", use_base));
+    }
+    result.extend([
         capability(
             "dedicated-skills",
             ToolCapabilityKind::Skill,
@@ -150,7 +180,8 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
                 ],
             ),
         ),
-    ]
+    ]);
+    result
 }
 
 fn capability(
@@ -289,6 +320,49 @@ mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].label, "AGENTS.md");
         assert_eq!(rules[0].content, "agents");
+    }
+
+    #[test]
+    fn codex_existing_files_are_editable_but_only_one_receives_injection() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".codex");
+        fs::create_dir(&dir).unwrap();
+        let base = dir.join("AGENTS.md");
+        let priority = dir.join("AGENTS.override.md");
+        fs::write(&base, "base").unwrap();
+        fs::write(&priority, "priority").unwrap();
+        let adapter = CodexAdapter::new(tmp.path().into());
+        assert_eq!(adapter.read_rules().unwrap().len(), 2);
+        for path in [&base, &priority] {
+            adapter
+                .write_rule(path.to_str().unwrap(), "edited")
+                .unwrap();
+            assert_eq!(fs::read_to_string(path).unwrap(), "edited");
+        }
+        let targets = || {
+            project_capabilities(
+                "codex",
+                ToolCapabilityModule::Rules,
+                &adapter.capabilities(),
+            )
+            .into_iter()
+            .filter(|p| p.allows(&ProjectedAction::Inject))
+            .map(|p| p.evidence.label)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(targets(), ["AGENTS.override.md"]);
+        fs::write(&priority, [0xff]).unwrap();
+        assert!(targets().is_empty());
+        fs::remove_file(&priority).unwrap();
+        assert!(adapter
+            .write_rule(priority.to_str().unwrap(), "unexpected")
+            .is_err());
+        assert_eq!(targets(), ["AGENTS.md"]);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&base, &priority).unwrap();
+            assert!(targets().is_empty());
+        }
     }
 
     #[test]

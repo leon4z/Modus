@@ -1,14 +1,18 @@
 <!-- Purpose: Encapsulate Skills view state and flows while preserving existing user-visible behavior. -->
 <script>
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { onDestroy, onMount, tick } from "svelte";
-  import { RefreshCw, Search, X } from "lucide-svelte";
+  import { RefreshCw, Search, X, Plus, ListFilter } from "lucide-svelte";
+  import "./skillStatusColors.css";
+  import SkillIndicators from "./SkillIndicators.svelte";
   import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
   import SkillViewer from "$lib/features/skills/components/SkillViewer.svelte";
-  import { activeTool, activeToolId, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeTool, hasProjectionAction, activeToolId, clientLabelsForPaths, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { listSkills } from "$lib/features/skills/api/skills.js";
-  import { normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
+  import SkillCreate from "./SkillCreate.svelte";
+  import { entryMode, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
   import {
     beginModulePerformanceRun,
     finishAndRecordModulePerformanceRun,
@@ -25,6 +29,7 @@
     DEFAULT_SKILL_INVENTORY_TTL_MS,
     getCachedSkillInventory,
     getSkillInventory,
+    invalidateSkillInventory,
   } from "$lib/features/skills/queries/skillInventoryQuery.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { getVisualVerificationState, isVisualVerificationMode } from "$lib/dev/visualVerification/fixtures.js";
@@ -46,6 +51,14 @@
   /** @type {any[]} */
   let skillsOverview = $state([]);
   let skillsTab = $state("overview"); // "overview" | "common" | "tool"
+
+  let filter = $state("");
+  let popover = $state("");
+  let creating = $state(false);
+  let adding = $state(false);
+  let addQuery = $state("");
+  let visibleToolId = $state("");
+  const lastSources = new Map();
 
   // Skill viewer
   /** @type {any} */
@@ -108,6 +121,7 @@
   });
 
   onDestroy(() => {
+    nextSkillRefreshGeneration();
     if (sourceWriteBackgroundRefreshTimer) {
       clearTimeout(sourceWriteBackgroundRefreshTimer);
       sourceWriteBackgroundRefreshTimer = null;
@@ -115,6 +129,12 @@
     globalSearchQuery = "";
     searchOpen = false;
   });
+
+  export async function refreshIfStale() {
+    if (getCachedSkillInventory({ ttl: DEFAULT_SKILL_INVENTORY_TTL_MS })) return;
+    invalidateToolSkillsCache();
+    await reloadSkillsPageData({ reason: "window-focus" });
+  }
 
   export async function reload() {
     await reloadSkillsPageData({ forceInventory: true, reason: "manual-refresh" });
@@ -184,16 +204,17 @@
         .filter(({ source }) => Boolean(source))
         .map(({ ts, source }) => ({
           tool_id: ts.tool_id || ts.toolId,
-          mode: mapInventoryStatusToMode(source.status),
+          mode: entryMode(source) === "direct" ? "direct" : mapInventoryStatusToMode(source.status),
           path: contentPathForInventoryStatus(source),
           target_path: source.symlink_target || source.symlinkTarget || null,
         }));
 
       return {
         name: entry.name,
-        display_name: entry.display_name || entry.name,
+        display_name: entry.display_name || entry.displayName || entry.name,
+        sharedSources: entry.sharedSources || entry.shared_sources,
         description: entry.description || "",
-        path: primaryPathForToolStatuses(toolStatuses),
+        path: primaryPathForToolStatuses(toolStatuses) || sharedEntries(entry)[0]?.path || "",
         installed_in,
         tool_statuses: toolStatuses,
         has_variants: entry.hasVariants || entry.has_variants || [],
@@ -205,20 +226,7 @@
 
   /** @param {any} item */
   function hasSharedSkillSource(item) {
-    const statuses = item?.tool_statuses || item?.toolStatuses || [];
-    return statuses.some((/** @type {any} */ status) => isSharedBackedStatus(status));
-  }
-
-  /** @param {any} status */
-  function isSharedBackedStatus(status) {
-    const candidates = [status, ...(Array.isArray(status?.sources) ? status.sources : [])];
-    return candidates.some((source) => {
-      if (!isSkillStatusInstalledLike(source?.status)) return false;
-      const pathOrigin = source?.path_origin || source?.pathOrigin;
-      if (pathOrigin === "generic") return true;
-      const targetPath = source?.symlink_target || source?.symlinkTarget || source?.target_path || source?.targetPath;
-      return typeof targetPath === "string" && targetPath.length > 0 && targetPath !== source?.path;
-    });
+    return sharedEntries(item).length > 0;
   }
 
   /** @param {any[]} overview */
@@ -229,7 +237,7 @@
   /** @param {any} entry */
   function inventoryEntryHasSource(entry) {
     const statuses = entry?.tool_statuses || entry?.toolStatuses || [];
-    return statuses.some((/** @type {any} */ status) =>
+    return hasSharedSkillSource(entry) || statuses.some((/** @type {any} */ status) =>
       (isSkillStatusInstalledLike(status?.status)
         || normalizeSkillStatus(status?.status) === "brokenSymlink")
         && typeof status?.path === "string"
@@ -242,6 +250,7 @@
     if (!entry?.name) return null;
     const mapped = mapInventoryToOverview([entry])[0] || null;
     if (!mapped) {
+      if (viewingSkill?.name === entry.name) closeSkillViewer();
       skillsOverview = skillsOverview.filter((/** @type {any} */ item) => item.name !== entry.name);
       genericSkills = deriveSharedSkillsFromOverview(skillsOverview);
       return null;
@@ -256,7 +265,8 @@
       viewingSkill = {
         ...(/** @type {any} */ (viewingSkill)),
         display_name: viewingSkill.display_name || mapped.display_name || mapped.name,
-        path: mapped.path || "",
+        path: viewingSkill.path || mapped.path || "",
+        sharedSources: mapped.sharedSources,
         installed_in: mapped.installed_in || [],
         tool_statuses: mapped.tool_statuses || [],
         has_variants: mapped.has_variants || viewingSkill.has_variants || [],
@@ -308,7 +318,9 @@
     viewingSkill = {
       ...skill,
       display_name: skill.display_name || overview.display_name || skill.name,
-      path: skill.path || overview.path || "",
+      sharedSources: overview.sharedSources,
+      path: skillsTab === "common" ? sharedEntries(overview)[0]?.path
+        : skillsTab === "overview" ? lastSources.get(skill.name) || overview.path : skill.path || overview.path || "",
       installed_in: overview.installed_in || skill.installed_in || [],
       tool_statuses: overview.tool_statuses || [],
       has_variants: overview.has_variants || skill.has_variants || [],
@@ -318,6 +330,7 @@
   }
 
   function closeSkillViewer() {
+    if (viewingSkill?.path) lastSources.set(viewingSkill.name, viewingSkill.path);
     viewingSkill = null;
     skillViewerInitialTab = "content";
     skillViewerInitialAction = "";
@@ -357,6 +370,7 @@
   function setSkillsTab(tab) {
     if (tab === skillsTab) return;
     const run = startSkillPerformanceRun("tab-switch", tab);
+    filter = popover = "";
     skillsTab = tab;
     markModulePerformance(run, "skills-tab-visible", { role: MODULE_PERFORMANCE_ROLE_VISIBLE });
     markModulePerformance(run, "skills-tab-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
@@ -425,7 +439,7 @@
     if (!toolId) return [];
     const updateVisible = options.updateVisible !== false;
     if (!options.force && toolSkillsById[toolId]) {
-      if (updateVisible && currentToolId === toolId) skills = toolSkillsById[toolId];
+      if (updateVisible && currentToolId === toolId) { visibleToolId = toolId; skills = toolSkillsById[toolId]; }
       return toolSkillsById[toolId];
     }
     if (!options.force && toolSkillsInflight.has(toolId)) {
@@ -433,9 +447,10 @@
     }
     const request = trackModulePerformanceRequest(options.run || null, "tool-list", () => listSkills(toolId))
       .then((items) => {
+        if (toolSkillsInflight.get(toolId) !== request) return [];
         const sorted = (items || []).sort(compareByName);
         toolSkillsById = { ...toolSkillsById, [toolId]: sorted };
-        if (updateVisible && currentToolId === toolId) skills = sorted;
+        if (currentToolId === toolId && skillsTab === "tool") { visibleToolId = toolId; skills = sorted; }
         setModulePerformanceCounters(options.run || null, {
           overviewSkills: skillsOverview.length,
           sharedSkills: genericSkills.length,
@@ -470,9 +485,8 @@
     }).catch((e) => {
       if (run) run.status = "partial";
       markModulePerformance(run, "tool-list-failed");
-      if (skillsTab === "tool") {
+      if (skillsTab === "tool" && toolId === currentToolId) {
         setSkillsLoadError(e);
-        skills = [];
       }
       updateModulePerformanceSummary(run);
       return [];
@@ -518,22 +532,24 @@
       applySkillInventory(inventory, run);
     } else if (staleCachedInventory) {
       markModulePerformance(run, "background-refresh-scheduled");
-      backgroundInventoryRefresh = delay(STALE_BACKGROUND_REFRESH_DELAY_MS).then(startInventoryRequest).then((freshInventory) => {
-        if (!isCurrentSkillRefresh(generation)) return freshInventory;
-        markModulePerformance(run, "inventory-ready");
-        applySkillInventory(freshInventory, run, { markVisible: false });
-        skillsLoadError = "";
-        skillsLoadErrorDetails = [];
-        updateModulePerformanceSummary(run);
-        return freshInventory;
-      }).catch((e) => {
-        if (!isCurrentSkillRefresh(generation)) return null;
-        if (run) run.status = "partial";
-        markModulePerformance(run, "inventory-refresh-failed");
-        setSkillsLoadError(e);
-        updateModulePerformanceSummary(run);
-        return null;
-      });
+      backgroundInventoryRefresh = delay(STALE_BACKGROUND_REFRESH_DELAY_MS)
+        .then(() => isCurrentSkillRefresh(generation) ? startInventoryRequest() : null)
+        .then((freshInventory) => {
+          if (!isCurrentSkillRefresh(generation)) return freshInventory;
+          markModulePerformance(run, "inventory-ready");
+          applySkillInventory(freshInventory, run, { markVisible: false });
+          skillsLoadError = "";
+          skillsLoadErrorDetails = [];
+          updateModulePerformanceSummary(run);
+          return freshInventory;
+        }).catch((e) => {
+          if (!isCurrentSkillRefresh(generation)) return null;
+          if (run) run.status = "partial";
+          markModulePerformance(run, "inventory-refresh-failed");
+          setSkillsLoadError(e);
+          updateModulePerformanceSummary(run);
+          return null;
+        });
     }
     const preload = (shouldDeferBackgroundWork
       ? delay(STALE_BACKGROUND_REFRESH_DELAY_MS)
@@ -565,29 +581,28 @@
     await refresh;
   }
 
-  /** @param {any} item */
-  function buildSkillBadges(item) {
-    const presences = item.installed_in || [];
-    return $managedTools.map(tool => {
-      const presence = presences.find((/** @type {any} */ p) => p.tool_id === tool.id);
-      if (presence) {
-        return {
-          label: tool.name,
-          status: "installed",
-          mode: presence.mode,
-          toolId: tool.id,
-        };
+  // Compare all visible roots of each tool, not just variants of the open
+  // Skill. Filtering the list must not change the scope shown in the viewer.
+  let skillClientLabels = $derived.by(() => {
+    /** @type {Map<string, Set<string>>} */
+    const paths = new Map($managedTools.map(tool => [tool.id, new Set()]));
+    for (const skill of skillsOverview) {
+      for (const status of skill.tool_statuses || []) {
+        const group = paths.get(status.tool_id || status.toolId);
+        if (!group) continue;
+        for (const source of status.sources?.length ? status.sources : [status]) {
+          if (source.path && (source.path_origin || source.pathOrigin) !== "generic") group.add(source.path);
+        }
       }
-      return { label: tool.name, status: "available", toolId: tool.id };
-    });
-  }
-
-  /** @param {any} skill */
-  function buildGenericSkillBadges(skill) {
-    const overviewItem = skillsOverview.find(o => o.name === skill.name);
-    if (overviewItem) return buildSkillBadges(overviewItem);
-    return $managedTools.map(tool => ({ label: tool.name, status: "available", toolId: tool.id }));
-  }
+    }
+    return new Map($managedTools.map(tool => {
+      const group = paths.get(tool.id) || new Set();
+      for (const skill of toolSkillsById[tool.id] || []) {
+        if (skill.path && skill.tool_id !== "generic") group.add(skill.path);
+      }
+      return [tool.id, clientLabelsForPaths(tool, "skill", group)];
+    }));
+  });
 
   /**
    * @param {any} skill
@@ -600,28 +615,6 @@
     return (overview.tool_statuses || overview.toolStatuses || []).find(
       (/** @type {any} */ ts) => (ts?.tool_id || ts?.toolId) === toolId
     ) || null;
-  }
-
-  /**
-   * @param {any} skill
-   * @param {string | null | undefined} toolId
-   */
-  function isSharedBackedToolSkill(skill, toolId) {
-    if (!skill || !toolId) return false;
-    const toolStatus = getOverviewToolStatus(skill, toolId);
-    if (isSharedBackedStatus(toolStatus)) return true;
-    return skill.tool_id === "generic";
-  }
-
-  /**
-   * @param {any} skill
-   * @param {string | null | undefined} toolId
-   */
-  function buildToolSkillBadges(skill, toolId) {
-    if (isSharedBackedToolSkill(skill, toolId)) {
-      return [{ label: $t("skills.viewer.path_origin_generic") }];
-    }
-    return [];
   }
 
   /**
@@ -638,7 +631,7 @@
   /** @param {any} skill */
   function buildOverviewSkillWarning(skill) {
     const statuses = skill?.tool_statuses || skill?.toolStatuses || [];
-    if (statuses.some((/** @type {any} */ status) => normalizeSkillStatus(status?.status) === "brokenSymlink")) {
+    if ([...sharedEntries(skill), ...statuses.flatMap(skillEntries)].some(s => entryMode(s) === "broken")) {
       return buildToolSkillWarningPayload(skill, $t("skills.card.warning_broken"));
     }
     return null;
@@ -656,13 +649,11 @@
       return null;
     }
     const toolStatus = getOverviewToolStatus(skill, toolId);
-    const sources = toolStatus?.sources || [];
-    const abnormalState = toolStatus?.abnormal_state || toolStatus?.abnormalState || "";
-    if (abnormalState === "duplicate_sources" || sources.length > 1) {
+    if (hasDuplicateSources(toolStatus)) {
       return buildToolSkillWarningPayload(overview, $t("skills.card.warning_duplicate_sources"));
     }
     const status = normalizeSkillStatus(toolStatus?.status);
-    if (status === "brokenSymlink") {
+    if (skillEntries(toolStatus).some((/** @type {any} */ s) => entryMode(s) === "broken")) {
       return buildToolSkillWarningPayload(overview, $t("skills.card.warning_broken"));
     }
     if (status === "variantDrifted") {
@@ -675,15 +666,21 @@
   function groupToolSkillsForDisplay(entries) {
     const grouped = new Map();
     for (const entry of Array.isArray(entries) ? entries : []) {
-      if (!entry?.name || grouped.has(entry.name)) continue;
+      if (!entry?.name) continue;
+      if (grouped.has(entry.name)) {
+        grouped.get(entry.name).sourcePaths.add(entry.path);
+        continue;
+      }
       const overview = skillsOverview.find((item) => item.name === entry.name);
       grouped.set(entry.name, {
         ...entry,
+        sharedSources: overview?.sharedSources,
         display_name: entry.broken_symlink
           ? (overview?.display_name || entry.display_name || entry.name)
           : (entry.display_name || overview?.display_name || entry.name),
         description: entry.description || overview?.description || "",
         path: entry.path || overview?.path || "",
+        sourcePaths: new Set([entry.path]),
         tool_statuses: overview?.tool_statuses || entry.tool_statuses || entry.toolStatuses || [],
         package: overview?.package || entry.package || null,
       });
@@ -723,8 +720,8 @@
     const toolId = currentToolId; // 同步读取，确保依赖追踪
     const hasCurrent = toolId && $managedTools.some((/** @type {any} */ tool) => tool.id === toolId);
     if (skillsTab === "tool" && hasCurrent) {
-      loadToolSkills(toolId, { updateVisible: true }).catch(() => {
-        if (currentToolId === toolId) skills = [];
+      loadToolSkills(toolId, { updateVisible: true }).catch((error) => {
+        if (currentToolId === toolId) setSkillsLoadError(error);
       });
     } else if (skillsTab === "tool" && !hasCurrent) {
       skills = [];
@@ -747,12 +744,14 @@
       item?.name,
       item?.description,
       item?.path,
+      ...(item?.sourcePaths ? [...item.sourcePaths].map(path => currentToolId && skillClientLabels.get(currentToolId)?.get(path)) : []),
       packageNote(item),
       memberText,
-      ...(item?.tool_statuses || item?.toolStatuses || []).flatMap((/** @type {any} */ status) => [
+      ...sharedEntries(item).map((/** @type {any} */ s) => s.path),
+      ...(item?.tool_statuses || item?.toolStatuses || []).filter((/** @type {any} */ ts) => skillEntries(ts).some((/** @type {any} */ s) => !["missing", "broken", "unknown"].includes(entryMode(s))) && (skillsTab !== "tool" || currentToolId === (ts.toolId || ts.tool_id))).flatMap((/** @type {any} */ status) => [
         status.tool_name || status.toolName,
         status.tool_id || status.toolId,
-        status.path,
+        ...skillEntries(status).map((/** @type {any} */ s) => s.path),
         status.path_origin || status.pathOrigin,
       ]),
     ].filter(Boolean).join(" ").toLowerCase();
@@ -770,14 +769,56 @@
     return $t("skills.card.package_members", { count });
   }
 
-  let toolSkillsForDisplay = $derived(groupToolSkillsForDisplay(skills));
+  let toolSkillsForDisplay = $derived(groupToolSkillsForDisplay(visibleToolId === currentToolId ? skills : []));
   let skillListFilterQuery = $derived(searchOpen && !viewingSkill ? globalSearchQuery.trim().toLowerCase() : "");
+
+  let filters = $derived(skillsTab === "common" ? ["used","unused","direct","link","issue","package"]
+    : skillsTab === "tool" ? ["direct","link","local","multiple","issue","package"]
+    : ["multiple","different","sharedOnly","toolOnly","issue","package"]);
 
   /** @param {any[]} items */
   function filterSkillCards(items) {
-    if (!skillListFilterQuery) return items;
-    return items.filter((/** @type {any} */ item) => skillListSearchText(item).includes(skillListFilterQuery));
+    return items.filter(item => {
+      if (skillListFilterQuery && !skillListSearchText(item).includes(skillListFilterQuery)) return false;
+      if (!filter) return true;
+      const info = skillSummary(item, skillsTab === "tool" ? currentToolId || "" : "");
+      switch (filter) {
+        case "used": return info.used > 0;
+        case "unused": return !info.used;
+        case "multiple": return info.count > 1;
+        case "different": return info.different;
+        case "sharedOnly": return info.shared && !info.modes.has("local");
+        case "toolOnly": return !info.shared;
+        case "package": return isPackageSkill(item);
+        case "issue": return info.issue;
+        case "link": return skillsTab === "common" ? info.links > 0 : info.modes.has("link");
+        default: return info.modes.has(filter);
+      }
+    });
   }
+
+  /** @param {string} path */
+  async function created(path) {
+    creating = false;
+    invalidateSkillInventory();
+    await reload();
+    const item = skillsOverview.find(i => i.name === path.split("/").at(-1));
+    if (item) { openSkillViewer(item); viewingSkill.path = path; }
+  }
+
+  let addable = $derived.by(() => {
+    if (!adding || !currentTool) return [];
+    const link = hasProjectionAction(currentTool, "skills", "install");
+    const copy = hasProjectionAction(currentTool, "skills", "copy");
+    return skillsOverview.filter(item => {
+      if (!skillListSearchText(item).includes(addQuery.trim().toLowerCase())) return false;
+      const statuses = item.tool_statuses || [];
+      const current = statuses.find((/** @type {any} */ ts) => (ts.tool_id || ts.toolId) === currentToolId);
+      if (skillEntries(current).some((/** @type {any} */ s) => entryMode(s) !== "missing")) return false;
+      return (link && sharedEntries(item).filter((/** @type {any} */ s) => entryMode(s) === "direct").length === 1)
+        || (copy && statuses.flatMap(skillEntries).some((/** @type {any} */ s) => entryMode(s) === "local"));
+    });
+  });
 
   let filteredSkillsOverview = $derived.by(() => filterSkillCards(skillsOverview));
   let filteredGenericSkills = $derived.by(() => filterSkillCards(genericSkills));
@@ -787,11 +828,12 @@
 
 <svelte:window onkeydown={(e) => {
   if (e.key !== "Escape") return;
-  if (viewingSkill) { closeSkillViewer(); return; }
+  if (viewingSkill || creating) return;
+  if (adding || popover) { adding = false; popover = ""; return; }
   if (searchOpen) { searchOpen = false; globalSearchQuery = ""; return; }
 }} />
 
-<div class="view-panel">
+<div class="view-panel skill-status-colors">
   <div class="view-fixed-header">
     <div
       class="view-header management-header-row"
@@ -799,6 +841,29 @@
       data-tauri-drag-region
     >
       <h2 class="management-header-title" data-tauri-drag-region>{$t("skills.title")}</h2>
+      <div use:slidingPill class="content-tabs" aria-label={$t("skills.title")}>
+        <button
+          type="button"
+          class="content-tab"
+          class:active={skillsTab === "overview"}
+          aria-current={skillsTab === "overview" ? "page" : undefined}
+          onclick={() => { setSkillsTab("overview"); }}
+        >{$t("skills.view.all")}<span class="skill-count" aria-hidden="true">{skillsOverview.length}</span></button>
+        <button
+          type="button"
+          class="content-tab"
+          class:active={skillsTab === "common"}
+          aria-current={skillsTab === "common" ? "page" : undefined}
+          onclick={() => { setSkillsTab("common"); }}
+        >{$t("skills.view.common")}<span class="skill-count" aria-hidden="true">{genericSkills.length}</span></button>
+        <button
+          type="button"
+          class="content-tab"
+          class:active={skillsTab === "tool"}
+          aria-current={skillsTab === "tool" ? "page" : undefined}
+          onclick={() => { setSkillsTab("tool"); }}
+        >{$t("rules.tab.tool")}<span class="skill-count" aria-hidden="true">{skillsOverview.filter(item => skillSummary(item, currentToolId || "").modes.size > 0).length}</span></button>
+      </div>
       <div class="header-actions management-header-actions">
         {#if searchOpen}
           <div class="workspace-search-anchor">
@@ -823,40 +888,37 @@
             <Search size={14} strokeWidth={1.8} />
           </button>
         {/if}
+        <div class="skill-actions">
+          <button class="refresh-btn" class:filtering={!!filter} aria-label={$t("skills.ui.filter")} aria-expanded={popover === "filter"} onclick={() => popover = popover === "filter" ? "" : "filter"}>
+            <ListFilter size={15}/>{#if filter}<span>1</span>{/if}
+          </button>
+          <button class="refresh-btn" aria-label={$t(skillsTab === "tool" ? "skills.ui.add" : "skills.ui.new")} onclick={() => {
+            if (skillsTab === "tool") popover = popover === "new" ? "" : "new";
+            else { popover = ""; creating = true; }
+          }}><Plus size={16}/></button>
+          {#if popover}
+            <button class="skill-dismiss" aria-label={$t("skills.viewer.cancel")} onclick={() => popover = ""}></button>
+            <div class="skill-menu">
+              {#if popover === "filter"}
+                {#each ["", ...filters] as key}
+                  <button class:selected={filter === key} onclick={() => {filter = key; popover = "";}}>{$t(key ? "skills.ui." + key : "skills.view.all")}</button>
+                {/each}
+              {:else}
+                <button onclick={() => {popover = ""; creating = true;}}>{$t("skills.ui.new")}</button>
+                <button onclick={() => {popover = ""; addQuery = ""; adding = true;}}>{$t("skills.ui.existing")}</button>
+              {/if}
+            </div>
+          {/if}
+        </div>
         <button
           type="button"
           class="refresh-btn"
-          onclick={() => onRefresh()}
+          onclick={() => { popover = ""; onRefresh(); }}
           disabled={refreshing}
           aria-label={$t("global.action.refresh")}
         >
           <RefreshCw size={14} strokeWidth={1.8} class={refreshing ? "spin" : ""} />
         </button>
-      </div>
-    </div>
-    <div class="content-tab-row">
-      <div class="content-tabs" aria-label={$t("skills.title")}>
-        <button
-          type="button"
-          class="content-tab"
-          class:active={skillsTab === "overview"}
-          aria-current={skillsTab === "overview" ? "page" : undefined}
-          onclick={() => { setSkillsTab("overview"); }}
-        >{$t("skills.view.all")}</button>
-        <button
-          type="button"
-          class="content-tab"
-          class:active={skillsTab === "common"}
-          aria-current={skillsTab === "common" ? "page" : undefined}
-          onclick={() => { setSkillsTab("common"); }}
-        >{$t("skills.view.common")}</button>
-        <button
-          type="button"
-          class="content-tab"
-          class:active={skillsTab === "tool"}
-          aria-current={skillsTab === "tool" ? "page" : undefined}
-          onclick={() => { setSkillsTab("tool"); }}
-        >{$t("rules.tab.tool")}</button>
       </div>
     </div>
     {#if skillsLoadError}
@@ -895,15 +957,22 @@
       {:else}
         <div class="item-list">
           {#each filteredSkillsOverview as item}
-            <BaseCard
+            {@const summary = skillSummary(item)}
+            <BaseCard compact
               showIcon={false}
               title={item.display_name || item.name}
               description={item.description || ""}
               note={packageNote(item)}
-              badges={buildSkillBadges(item)}
               warning={buildOverviewSkillWarning(item)}
               onclick={() => openSkillViewer(item)}
-            />
+            >
+              {#snippet titleMarker()}
+                {#if summary.different}<SkillIndicators view="marker" mode="different" />{/if}
+              {/snippet}
+              {#snippet indicators()}
+                <SkillIndicators view="overview" info={summary} />
+              {/snippet}
+            </BaseCard>
           {/each}
         </div>
       {/if}
@@ -916,14 +985,17 @@
       {:else}
         <div class="item-list">
           {#each filteredGenericSkills as skill}
-            <BaseCard
+            <BaseCard compact
               showIcon={false}
               title={skill.display_name || skill.name}
               description={skill.description || ""}
               note={packageNote(skill)}
-              badges={buildGenericSkillBadges(skill)}
               onclick={() => openSkillViewer(skill)}
-            />
+            >
+              {#snippet indicators()}
+                <SkillIndicators view="common" info={skillSummary(skill)} />
+              {/snippet}
+            </BaseCard>
           {/each}
         </div>
       {/if}
@@ -940,15 +1012,23 @@
       {:else}
         <div class="item-list">
           {#each filteredToolSkillsForDisplay as skill}
-            <BaseCard
+            {@const summary = skillSummary(skill, currentToolId || "")}
+            {@const issue = summary.modes.has("broken") ? "broken" : summary.modes.has("unknown") ? "unknown" : null}
+            <BaseCard compact
               showIcon={false}
               title={skill.display_name || skill.name}
               description={skill.description || ""}
               note={packageNote(skill)}
-              badges={buildToolSkillBadges(skill, currentToolId)}
-              warning={buildToolSkillWarning(skill, currentToolId)}
+              warning={buildToolSkillWarning(skill, currentToolId) ?? (issue ? buildToolSkillWarningPayload(skill, $t("skills.hint." + issue)) : null)}
               onclick={() => openSkillViewer(skill)}
-            />
+            >
+              {#snippet titleMarker()}
+                {#if summary.different}<SkillIndicators view="marker" mode="different" />{/if}
+              {/snippet}
+              {#snippet indicators()}
+                <SkillIndicators view="tool" shared={skill.tool_id === "generic"} info={summary} />
+              {/snippet}
+            </BaseCard>
           {/each}
         </div>
       {/if}
@@ -957,15 +1037,26 @@
 
 </div>
 
-<SkillViewer bind:this={skillViewerRef} skill={viewingSkill} initialTab={skillViewerInitialTab} initialAction={skillViewerInitialAction} onClose={closeSkillViewer} onDelete={async (/** @type {string} */ name, /** @type {any[]} */ _paths) => {
-  closeSkillViewer();
-  globalRefreshMsg = $t("skills.delete.success", { name });
-  setTimeout(() => { if (globalRefreshMsg) globalRefreshMsg = ""; }, 4000);
-  try {
-    invalidateToolSkillsCache();
-    await refreshSkillsData();
-  } catch (_) {}
-}} onChanged={async (/** @type {any} */ changedSkill = null) => {
+{#if creating}
+  <SkillCreate tools={$managedTools} initialId={skillsTab === "tool" ? currentToolId || "" : "generic"} items={skillsOverview} onClose={() => creating = false} onCreated={created}/>
+{/if}
+
+{#if adding}
+  <div class="add-overlay" role="dialog" aria-modal="true" aria-label={$t("skills.ui.existing")}>
+    <section>
+      <header>{$t("skills.ui.existing")} · {currentTool?.name}<button aria-label={$t("skills.viewer.close")} onclick={() => adding = false}><X size={16}/></button></header>
+      <input placeholder={$t("module_search.placeholder_skills")} bind:value={addQuery}/>
+      {#each addable as item}
+        <button onclick={() => {adding = false; openSkillViewer(item, "install", "add:" + currentToolId);}}>
+          {item.name}<small>{item.description || ""}</small>
+        </button>
+      {:else}
+        <small>{$t("skills.ui.none")}</small>
+      {/each}
+    </section>
+  </div>
+{/if}
+<SkillViewer bind:this={skillViewerRef} {skillClientLabels} skill={viewingSkill} initialTab={skillViewerInitialTab} initialAction={skillViewerInitialAction} onClose={closeSkillViewer} onChanged={async (/** @type {any} */ changedSkill = null) => {
   try {
     invalidateToolSkillsCache();
     if (changedSkill?.name) {
@@ -982,6 +1073,7 @@
           ...(/** @type {any} */ (viewingSkill)),
           display_name: viewingSkill.display_name || refreshed.display_name || name,
           path: viewingSkill.path || refreshed.path || "",
+          sharedSources: refreshed.sharedSources,
           installed_in: refreshed.installed_in || viewingSkill.installed_in || [],
           tool_statuses: refreshed.tool_statuses || [],
           has_variants: refreshed.has_variants || viewingSkill.has_variants || [],
@@ -998,7 +1090,25 @@
 {/if}
 
 <style>
-  .error-msg { padding: 12px 14px; font-size: 12px; color: #f87171; background: var(--bg-danger); border: 1px solid rgba(248,113,113,0.22); border-radius: 8px; margin: 12px 0 4px; white-space: pre-wrap; }
+  .skills-scroll-content :global(.card-warning) { color: var(--skill-red); }
+  .skills-scroll-content :global(.card-warning.clickable:hover) { background: color-mix(in srgb, var(--skill-red) 12%, transparent); }
+
+  .add-overlay { position:fixed; inset:0; z-index:1100; background: var(--overlay-bg); display:grid; place-items:center }
+  .add-overlay section { width:min(440px,90vw); max-height:70vh; overflow:auto; background: var(--bg-modal); padding:18px; border-radius: var(--radius-window); display:grid; gap:6px; font-size:13px; box-shadow: var(--shadow-modal); }
+  .add-overlay header { display:flex; justify-content:space-between; align-items:center; font-weight:600 }
+  .add-overlay button,.add-overlay input { background:none; text-align:left; border:none; color:inherit; border-radius:8px; padding:9px; cursor:pointer; font:inherit }
+  .add-overlay input,.add-overlay button:hover { background:var(--bg-subtle) }
+  .add-overlay input { cursor:text }
+  .add-overlay small { display:block; color:var(--color-text-muted); margin-top:4px; overflow-wrap:anywhere }
+  .skill-count { font-size: 11px; opacity: .65; font-variant-numeric: tabular-nums; }
+  .skill-actions { display: flex; position: relative; align-items: center; gap: 4px; }
+  .skill-actions .filtering { color: var(--color-text-main); opacity: 1; }
+  .skill-dismiss { position: fixed; inset: 0; z-index: 20; border: none; background: transparent; }
+  .skill-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; display: grid; padding: 4px; min-width: 155px; background: var(--bg-menu); border-radius: 12px; box-shadow: var(--shadow-popover); }
+  .skill-menu button { text-align: left; border: none; background: transparent; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; color: var(--color-text-main); }
+  .skill-menu button:hover, .skill-menu .selected { background: var(--bg-active); }
+
+  .error-msg { padding: 12px 14px; font-size: 12px; color: var(--color-danger); background: var(--bg-danger); border-radius: 8px; margin: 12px 0 4px; white-space: pre-wrap; }
   .error-detail-list { margin: 8px 0 0; padding-left: 18px; }
   .error-detail-list li { margin: 4px 0; }
 
@@ -1012,10 +1122,9 @@
     font-size: 12px;
     font-weight: 500;
     color: var(--color-text-main);
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    background: var(--bg-menu);
+    border-radius: 999px;
+    box-shadow: var(--shadow-popover);
     z-index: 12000;
     pointer-events: none;
     text-align: center;

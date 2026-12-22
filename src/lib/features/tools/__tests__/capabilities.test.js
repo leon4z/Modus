@@ -91,7 +91,7 @@ const tool = {
 describe("tool capability helpers", () => {
   it("lists ordinary config without mixing rules skills or MCP sources", () => {
     const primaryDirectoryTool = {
-      id: "trae-solo-cn",
+      id: "trae-cn",
       capabilities: [
         ...tool.capabilities,
         {
@@ -184,8 +184,8 @@ describe("tool capability helpers", () => {
   });
 
   it("keeps metadata-backed skill sources read-only unless managed actions are verified", () => {
-    const traeSoloCn = {
-      id: "trae-solo-cn",
+    const traeCn = {
+      id: "trae-cn",
       capabilities: [
         {
           id: "skills",
@@ -211,14 +211,14 @@ describe("tool capability helpers", () => {
       ],
     };
 
-    const projection = listCapabilityProjections(traeSoloCn, "skills")[0];
+    const projection = listCapabilityProjections(traeCn, "skills")[0];
 
     expect(projection.sourceRole).toBe("compound_source");
     expect(projection.exclusionReason).toBe("compound_source_requires_verified_action");
     expect(projectionAllowsAction(projection, "read")).toBe(true);
     expect(projectionAllowsAction(projection, "install")).toBe(false);
     expect(projectionAllowsAction(projection, "delete")).toBe(false);
-    expect(hasWritableCapability(traeSoloCn, "skill")).toBe(false);
+    expect(hasWritableCapability(traeCn, "skill")).toBe(false);
   });
 
   it("does not infer managed actions for compound Skill sources without evidence", () => {
@@ -293,8 +293,8 @@ describe("tool capability helpers", () => {
   });
 
   it("separates native rule read evidence from default injection eligibility", () => {
-    const traeSoloCn = {
-      id: "trae-solo-cn",
+    const traeCn = {
+      id: "trae-cn",
       capabilities: [
         {
           id: "user-rules",
@@ -312,12 +312,12 @@ describe("tool capability helpers", () => {
       ],
     };
 
-    const projection = listCapabilityProjections(traeSoloCn, "rules")[0];
+    const projection = listCapabilityProjections(traeCn, "rules")[0];
 
     expect(projection.sourceRole).toBe("native_file_source");
     expect(projectionAllowsAction(projection, "read")).toBe(true);
     expect(projectionAllowsAction(projection, "inject")).toBe(false);
-    expect(hasWritableCapability(traeSoloCn, "rule")).toBe(false);
+    expect(hasWritableCapability(traeCn, "rule")).toBe(false);
   });
 
   it("projects Trae CN native Rules and MCP while keeping dedicated sources out of ordinary config", () => {
@@ -1019,6 +1019,21 @@ describe("tool capability helpers", () => {
 	    expect(summary.rules.directoryTargetOutsideSource).toBe(false);
 	  });
 
+  it("never promotes a secondary OpenClaw workspace to the default or invents an injection target", () => {
+    const tool = {
+      id: "openclaw", default_config_dir: "/home/.openclaw/", config_dir: "/other/config",
+      capabilities: [{
+        id: "workspace-mac-rules", kind: "rule", access: "writable", format: "directory",
+        scope: "global", source_path: "/home/.openclaw/workspace-mac", source_confidence: "official_docs",
+      }],
+    };
+    expect(summarizeRuleSourceState(tool)).toMatchObject({
+      sourcePaths: ["/home/.openclaw/workspace"], globalRuleFile: "",
+    });
+    expect(summarizeRuleSourceState(tool, { openclaw: { customRuleSourcePath: "/chosen" } }))
+      .toMatchObject({ sourcePaths: ["/chosen"], certifiedRuleSourcePath: "/home/.openclaw/workspace" });
+  });
+
   it("treats OpenClaw shared Skill source as certified direct read", () => {
     const openclaw = {
       id: "openclaw",
@@ -1182,6 +1197,25 @@ describe("tool capability helpers", () => {
       kind: "context",
       reason: "global_rule_file_unsupported",
     });
+    const withExistingFile = {
+      ...directoryOnlyTool,
+      capabilities: [...directoryOnlyTool.capabilities, {
+        id: "legacy-user-rules",
+        kind: "rule",
+        scope: "global",
+        access: "writable",
+        format: "markdown",
+        source_path: "/Users/visual/.trae-cn/user_rules.md",
+        source_confidence: "certified_local_product_behavior",
+        action_evidence: ["view", "read", "edit", "save"].map(action => ({ action, supported: true })),
+      }],
+    };
+    for (const context of /** @type {const} */ (["global_rules", "global_rule_settings"])) {
+      expect(getRulePromptDecision(withExistingFile, { context })).toMatchObject({
+        kind: "context",
+        reason: "global_rule_file_unsupported",
+      });
+    }
     expect(getRulePromptDecision(directoryOnlyTool, {
       context: "tool_rules",
       hasToolRuleSourceRoot: true,

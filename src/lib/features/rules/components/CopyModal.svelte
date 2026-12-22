@@ -1,4 +1,8 @@
 <script>
+  import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
+  import { confirmImpact } from "../domain/rulePreview.js";
+  import { previewRuleChange } from "../api/rules.js";
+  let confirmDialog = $state(/** @type {any} */ (null));
   import { Check } from "lucide-svelte";
   import { detectedTools, loadTools } from "$lib/features/tools/index.js";
   import { copyRule } from "$lib/features/rules/api/rules.js";
@@ -21,7 +25,13 @@
 
   async function doCopy() {
     copying = true; error = "";
-    try { await copyRule(sourceToolId, selectedToolId, selectedPath, rule.content, append); await loadTools(); onClose(); }
+    try {
+      const preview = await previewRuleChange(selectedToolId, selectedPath, append ? "append" : "copy", rule.content);
+      if (!await confirmImpact($t, confirmDialog, preview)) return;
+      await copyRule(sourceToolId, selectedToolId, selectedPath, rule.content, append, preview.revision);
+      await loadTools();
+      onClose();
+    }
     catch (/** @type {any} */ e) { error = e.toString(); }
     finally { copying = false; }
   }
@@ -30,6 +40,8 @@
 	    overlayClose(onClose)(event);
 	  }
 </script>
+
+<ConfirmDialog bind:this={confirmDialog} layer="nested" />
 
 <svelte:window onkeydown={(e) => { if (rule && e.key === 'Escape') onClose(); }} />
 
@@ -51,7 +63,7 @@
       <div class="modal-body">
         <label class="field">
           <span class="field-label">{$t('rules.copy.target_tool')}</span>
-          <select bind:value={selectedToolId} onchange={() => { selectedPath = ""; }}>
+          <select class="select-field" bind:value={selectedToolId} onchange={() => { selectedPath = ""; }}>
             <option value="">{$t('rules.copy.select_tool')}</option>
             {#each currentDetected.filter((t) => t.id !== sourceToolId) as tool}
               <option value={tool.id}>{tool.name}</option>
@@ -61,7 +73,7 @@
         {#if targetPaths.length > 0}
           <label class="field">
             <span class="field-label">{$t('rules.copy.target_file')}</span>
-            <select bind:value={selectedPath}>
+            <select class="select-field" bind:value={selectedPath}>
               {#each targetPaths as path}<option value={path}>{path}</option>{/each}
             </select>
           </label>
@@ -83,7 +95,6 @@
   .modal-subtitle { font-size: 11px; color: var(--color-text-muted); margin-top: 4px; }
   .field { display: block; margin-bottom: 12px; }
   .field-label { display: block; font-size: 11px; color: var(--color-text-muted); margin-bottom: 4px; }
-  .field select { width: 100%; padding: 8px 10px; background: var(--bg-app); border: 1px solid var(--border-color); border-radius: 8px; color: var(--color-text-main); font-size: 12px; }
   .checkbox { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-text-muted); }
-  .error { padding: 8px; font-size: 12px; color: #f87171; background: rgba(248,113,113,0.1); border-radius: 8px; }
+  .error { padding: 8px; font-size: 12px; color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 10%, transparent); border-radius: 8px; }
 </style>

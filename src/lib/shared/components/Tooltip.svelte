@@ -47,15 +47,14 @@
     max-width: min(var(--tooltip-max-width, 280px), 52vw);
     padding: 7px 9px;
     border-radius: 8px;
-    border: 1px solid var(--border-color);
-    background: color-mix(in srgb, var(--bg-card) 85%, black 15%);
+    background: var(--bg-menu);
     color: var(--color-text-main);
     font-size: 11px;
     font-weight: 500;
     line-height: 1.4;
     text-align: left;
     white-space: normal;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    box-shadow: var(--shadow-popover);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.12s ease, transform 0.12s ease;
@@ -70,78 +69,34 @@
     overflow-wrap: anywhere;
   }
 
-  .tooltip-bubble::after {
-    content: "";
-    position: absolute;
-    width: 10px;
-    height: 10px;
-    background: inherit;
-    transform: rotate(45deg);
-  }
-
   .tooltip-host[data-placement="top"] .tooltip-bubble {
     left: 50%;
-    bottom: calc(100% + 8px);
+    bottom: calc(100% + 6px);
     transform: translateX(-50%) translateY(4px);
-  }
-
-  .tooltip-host[data-placement="top"] .tooltip-bubble::after {
-    left: calc(50% - 5px);
-    bottom: -5px;
-    border-right: 1px solid var(--border-color);
-    border-bottom: 1px solid var(--border-color);
   }
 
   .tooltip-host[data-placement="bottom"] .tooltip-bubble {
     left: 50%;
-    top: calc(100% + 8px);
+    top: calc(100% + 6px);
     transform: translateX(-50%) translateY(-4px);
-  }
-
-  .tooltip-host[data-placement="bottom"] .tooltip-bubble::after {
-    left: calc(50% - 5px);
-    top: -5px;
-    border-left: 1px solid var(--border-color);
-    border-top: 1px solid var(--border-color);
   }
 
   .tooltip-host[data-placement="bottom-end"] .tooltip-bubble {
     right: 0;
-    top: calc(100% + 8px);
+    top: calc(100% + 6px);
     transform: translateY(-4px);
   }
 
-  .tooltip-host[data-placement="bottom-end"] .tooltip-bubble::after {
-    right: 11px;
-    top: -5px;
-    border-left: 1px solid var(--border-color);
-    border-top: 1px solid var(--border-color);
-  }
-
   .tooltip-host[data-placement="left"] .tooltip-bubble {
-    right: calc(100% + 8px);
+    right: calc(100% + 6px);
     top: 50%;
     transform: translateY(-50%) translateX(4px);
   }
 
-  .tooltip-host[data-placement="left"] .tooltip-bubble::after {
-    right: -5px;
-    top: calc(50% - 5px);
-    border-top: 1px solid var(--border-color);
-    border-right: 1px solid var(--border-color);
-  }
-
   .tooltip-host[data-placement="right"] .tooltip-bubble {
-    left: calc(100% + 8px);
+    left: calc(100% + 6px);
     top: 50%;
     transform: translateY(-50%) translateX(-4px);
-  }
-
-  .tooltip-host[data-placement="right"] .tooltip-bubble::after {
-    left: -5px;
-    top: calc(50% - 5px);
-    border-left: 1px solid var(--border-color);
-    border-bottom: 1px solid var(--border-color);
   }
 
   .tooltip-host:hover .tooltip-bubble,
@@ -172,5 +127,20 @@
   .tooltip-host[data-placement="right"]:hover .tooltip-bubble,
   .tooltip-host[data-placement="right"]:focus-within .tooltip-bubble {
     transform: translateY(-50%) translateX(0);
+  }
+  .tooltip-host.skill-tip .tooltip-text {
+    display: block;
+    white-space: pre-line;
+  }
+  .tooltip-host.skill-tip:hover .tooltip-bubble {
+    transition-delay: 300ms;
+  }
+  .tooltip-host.skill-tip:focus-within:not(:hover) .tooltip-bubble {
+    opacity: 0;
+  }
+  .tooltip-host.skill-tip:has(:focus-visible) .tooltip-bubble,
+  :global(.base-card:focus-visible .card-indicators) .tooltip-host.skill-tip .tooltip-bubble {
+    opacity: 1;
+    transition-delay: 0ms;
   }
 </style>

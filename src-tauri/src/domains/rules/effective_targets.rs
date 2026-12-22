@@ -28,7 +28,8 @@ impl EffectiveGlobalRuleTarget {
 }
 
 fn expanded_target_key(raw: &str) -> String {
-    PathBuf::from(shellexpand::tilde(raw).to_string())
+    let path = PathBuf::from(shellexpand::tilde(raw).to_string());
+    crate::platform::tool_capabilities::normalized_path(&path)
         .to_string_lossy()
         .to_string()
 }
@@ -50,7 +51,7 @@ fn override_target_for_overrides(
         .and_then(normalized_exact_target)
 }
 
-fn normalized_override_target(
+pub(super) fn normalized_override_target(
     config: &app_config::AppConfig,
     canonical_id: &str,
 ) -> Option<String> {
@@ -114,22 +115,51 @@ pub(crate) fn resolve_effective_global_rule_target(
     let sources = ProtectedSources::new(config);
     let allowed = |path: &String| !sources.blocks(&PathBuf::from(expanded_target_key(path)), false);
     let default = certified_default_global_rule_target(registry, &canonical).filter(allowed);
-    if crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical) && default.is_none() {
+    if crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical)
+        && default.is_none()
+    {
         return None;
     }
-    if let Some(raw_path) = normalized_override_target(config, &canonical).filter(allowed) {
+    let override_path = normalized_override_target(config, &canonical);
+    if override_path.is_none()
+        && config
+            .tool_capability_overrides
+            .iter()
+            .any(|(id, settings)| {
+                canonical_tool_id(id, &[]) == canonical
+                    && settings
+                        .custom_global_rule_target
+                        .as_ref()
+                        .is_some_and(|t| !t.trim().is_empty())
+            })
+    {
+        return None;
+    }
+    if let Some(raw_path) = override_path {
+        // A rejected override must never redirect a write to a different file.
+        let path = PathBuf::from(shellexpand::tilde(&raw_path).to_string());
+        let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+        if !path.is_absolute()
+            || !allowed(&raw_path)
+            || path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+            || (canonical == "pi-agent"
+                && matches!(name.as_str(), "system.md" | "append_system.md"))
+            || (canonical == "openclaw" && name == "memory.md")
+        {
+            return None;
+        }
         return Some(EffectiveGlobalRuleTarget {
             tool_id: canonical,
             raw_path,
             source: EffectiveGlobalRuleTargetSource::UserOverride,
         });
     }
-    default.map(|raw_path| {
-        EffectiveGlobalRuleTarget {
-            tool_id: canonical,
-            raw_path,
-            source: EffectiveGlobalRuleTargetSource::CertifiedDefault,
-        }
+    default.map(|raw_path| EffectiveGlobalRuleTarget {
+        tool_id: canonical,
+        raw_path,
+        source: EffectiveGlobalRuleTargetSource::CertifiedDefault,
     })
 }
 

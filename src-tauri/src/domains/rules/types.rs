@@ -88,7 +88,6 @@ pub struct ManagedRulesSummary {
 pub struct ManagedRulesState {
     pub rule_sets: Vec<ManagedRuleSetState>,
     pub targets: Vec<ManagedRuleTargetState>,
-    pub unmanaged_tool_rule_count: usize,
     pub summary: ManagedRulesSummary,
 }
 

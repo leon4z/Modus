@@ -5,33 +5,7 @@
 
 use super::types::SkillFileEntry;
 use crate::platform::tool_catalog::availability::{self, ProtectedSources};
-use std::path::Path;
-
-/// Recursive directory copy. Creates `dst` if missing and copies every entry under
-/// `src` into it. Returns the first IO error stringified.
-pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    copy_dir_with_policy(src, dst, &ProtectedSources::current())
-}
-
-fn copy_dir_with_policy(src: &Path, dst: &Path, protected: &ProtectedSources) -> Result<(), String> {
-    protected.require(src, true)?;
-    protected.require(dst, true)?;
-    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    let entries = std::fs::read_dir(src).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let dest = dst.join(entry.file_name());
-        if protected.blocks(&path, true) || protected.blocks(&dest, true) {
-            continue;
-        }
-        if path.is_dir() {
-            copy_dir_with_policy(&path, &dest, protected)?;
-        } else {
-            std::fs::copy(&path, &dest).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
+use std::path::{Path, PathBuf};
 
 /// Delete `path` whether it is a regular directory, file, or symlink. Returns a
 /// human-readable error string on failure.
@@ -44,6 +18,36 @@ pub(crate) fn remove_skill_path(path: &Path) -> Result<(), String> {
         std::fs::remove_file(path)
             .map_err(|e| format!("Failed to delete {}: {}", path.display(), e))
     }
+}
+
+/// How a deleted Skill leaves its directory. Tests and scenarios pass their own function so they
+/// never add files to the real Trash.
+pub(crate) type SkillTrash<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
+
+/// Move a real Skill to the macOS Trash. On failure the original stays in place. There is no
+/// fallback to permanent deletion.
+pub(crate) fn trash_skill_path(path: &Path) -> Result<(), String> {
+    availability::require_path(path, true)?;
+    if path.is_symlink() {
+        return Err("unsafe_path".into());
+    }
+    trash_entry(path).map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn trash_entry(path: &Path) -> Result<Option<PathBuf>, String> {
+    use objc2_foundation::{NSFileManager, NSURL};
+    let url = NSURL::from_file_path(path).ok_or("unsafe_path")?;
+    let mut result = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut result))
+        .map_err(|error| format!("trash_failed: {error}"))?;
+    Ok(result.and_then(|url| url.to_file_path()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn trash_entry(_: &Path) -> Result<Option<PathBuf>, String> {
+    Err("trash_failed: unsupported platform".into())
 }
 
 /// Remove `path` only when the directory entry is still a symlink. The final
@@ -61,14 +65,6 @@ pub(crate) fn remove_skill_symlink(path: &Path) -> Result<(), String> {
     }
     std::fs::remove_file(path)
         .map_err(|e| format!("Failed to delete Skill link {}: {}", path.display(), e))
-}
-
-/// Delete `path` only if it currently exists (as a regular entry or symlink).
-pub(crate) fn remove_if_exists(path: &Path) -> Result<(), String> {
-    if path.exists() || path.is_symlink() {
-        remove_skill_path(path)?;
-    }
-    Ok(())
 }
 
 /// Heuristic check for a usable Skill directory: must exist as a directory and
@@ -91,7 +87,7 @@ fn collect_files_with_policy(root: &Path, dir: &Path, entries: &mut Vec<SkillFil
     };
     for entry in read_dir.flatten() {
         let path = entry.path();
-        if protected.blocks(&path, false) {
+        if path.is_symlink() || protected.blocks(&path, false) {
             continue;
         }
         let rel = path

@@ -24,14 +24,6 @@ impl PiAgentAdapter {
     fn new(home: PathBuf, config_dir: PathBuf) -> Self {
         Self { home, config_dir }
     }
-
-    fn settings_path(&self) -> PathBuf {
-        self.config_dir.join("settings.json")
-    }
-
-    fn mcp_adapter_configured(&self) -> bool {
-        pi_mcp_adapter_configured(&self.settings_path())
-    }
 }
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
@@ -95,7 +87,7 @@ impl ToolAdapter for PiAgentAdapter {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        capabilities(&self.home, &self.config_dir, self.mcp_adapter_configured())
+        capabilities(&self.home, &self.config_dir)
     }
 }
 
@@ -110,11 +102,7 @@ fn pi_presence(cli_detected: bool) -> ToolPresence {
     ToolPresence::from_presence(false, cli_detected)
 }
 
-fn capabilities(
-    home: &Path,
-    config_dir: &Path,
-    mcp_adapter_configured: bool,
-) -> Vec<ToolCapability> {
+fn capabilities(home: &Path, config_dir: &Path) -> Vec<ToolCapability> {
     let settings_path = config_dir.join("settings.json");
     let mut capabilities = vec![
         capability(
@@ -142,6 +130,84 @@ fn capabilities(
                     ToolCapabilityAction::Edit,
                     ToolCapabilityAction::Save,
                     ToolCapabilityAction::Inject,
+                ],
+            ),
+        ),
+        capability(
+            "claude-fallback-rule",
+            ToolCapabilityKind::Rule,
+            ToolCapabilityScope::Global,
+            ToolCapabilityAccess::Writable,
+            ToolCapabilityFormat::Markdown,
+            config_dir.join("CLAUDE.md"),
+            "CLAUDE.md",
+            file_diagnostics(),
+            "Pi Agent uses this existing file only when AGENTS.md is absent. Modus does not create or inject it.",
+            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
+            ToolCapabilitySourceKind::FeatureSource,
+            None,
+            vec![],
+            runtime_action_gates(
+                "Pi Agent CLAUDE.md fallback instructions",
+                "~/.pi/agent/CLAUDE.md",
+                &[
+                    ToolCapabilityAction::View,
+                    ToolCapabilityAction::Read,
+                    ToolCapabilityAction::Diagnose,
+                    ToolCapabilityAction::Edit,
+                    ToolCapabilityAction::Save,
+                ],
+            ),
+        ),
+        capability(
+            "system-prompt",
+            ToolCapabilityKind::Rule,
+            ToolCapabilityScope::Global,
+            ToolCapabilityAccess::Writable,
+            ToolCapabilityFormat::Markdown,
+            config_dir.join("SYSTEM.md"),
+            "SYSTEM.md · system prompt",
+            file_diagnostics(),
+            "Pi Agent treats this existing file as a system prompt replacement, separate from ordinary instruction rules.",
+            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
+            ToolCapabilitySourceKind::FeatureSource,
+            None,
+            vec![],
+            runtime_action_gates(
+                "Pi Agent SYSTEM.md system prompt",
+                "~/.pi/agent/SYSTEM.md",
+                &[
+                    ToolCapabilityAction::View,
+                    ToolCapabilityAction::Read,
+                    ToolCapabilityAction::Diagnose,
+                    ToolCapabilityAction::Edit,
+                    ToolCapabilityAction::Save,
+                ],
+            ),
+        ),
+        capability(
+            "system-prompt-append",
+            ToolCapabilityKind::Rule,
+            ToolCapabilityScope::Global,
+            ToolCapabilityAccess::Writable,
+            ToolCapabilityFormat::Markdown,
+            config_dir.join("APPEND_SYSTEM.md"),
+            "APPEND_SYSTEM.md · system prompt",
+            file_diagnostics(),
+            "Pi Agent appends this existing file to its system prompt, separate from ordinary instruction rules.",
+            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
+            ToolCapabilitySourceKind::FeatureSource,
+            None,
+            vec![],
+            runtime_action_gates(
+                "Pi Agent APPEND_SYSTEM.md system prompt",
+                "~/.pi/agent/APPEND_SYSTEM.md",
+                &[
+                    ToolCapabilityAction::View,
+                    ToolCapabilityAction::Read,
+                    ToolCapabilityAction::Diagnose,
+                    ToolCapabilityAction::Edit,
+                    ToolCapabilityAction::Save,
                 ],
             ),
         ),
@@ -218,101 +284,79 @@ fn capabilities(
         ),
     ];
 
-    if mcp_adapter_configured {
-        capabilities.extend([
-            mcp_config_capability(
-                "shared-mcp-config",
-                home.join(".config/mcp/mcp.json"),
-                "Shared MCP configuration",
-                "Pi Agent can read shared MCP servers from ~/.config/mcp/mcp.json when pi-mcp-adapter is installed.",
-                &settings_path,
-            ),
-            mcp_config_capability(
-                "pi-mcp-config",
-                config_dir.join("mcp.json"),
-                "Pi MCP configuration",
-                "Pi Agent can read Pi-specific MCP servers from ~/.pi/agent/mcp.json when pi-mcp-adapter is installed.",
-                &settings_path,
-            ),
-        ]);
-    } else {
-        capabilities.push(capability(
-            "mcp-adapter",
+    for (id, kind, path, name, notes) in [
+        (
+            "pi-mcp-config",
             ToolCapabilityKind::Mcp,
+            config_dir.join("mcp.json"),
+            "Pi MCP configuration",
+            "Pi reads the user mcpServers map without loading extensions.",
+        ),
+        (
+            "ordinary-settings",
+            ToolCapabilityKind::OrdinaryConfig,
+            settings_path.clone(),
+            "Settings",
+            "Pi user settings are independent of MCP, model definitions and credentials.",
+        ),
+    ] {
+        let actions = runtime_action_gates(
+            name,
+            &path.to_string_lossy(),
+            &[
+                ToolCapabilityAction::View,
+                ToolCapabilityAction::Read,
+                ToolCapabilityAction::Diagnose,
+                ToolCapabilityAction::Edit,
+                ToolCapabilityAction::Save,
+            ],
+        );
+        capabilities.push(capability(
+            id,
+            kind,
             ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Unsupported,
-            ToolCapabilityFormat::Unknown,
-            PathBuf::new(),
-            "pi-mcp-adapter",
-            vec![ToolSourceDiagnosticState::Unsupported],
-            "Install pi-mcp-adapter in Pi Agent to enable MCP configuration sources.",
+            ToolCapabilityAccess::Writable,
+            ToolCapabilityFormat::Json,
+            path,
+            name,
+            file_diagnostics(),
+            notes,
             ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
             ToolCapabilitySourceKind::FeatureSource,
             None,
-            vec![settings_supporting_source(&settings_path)],
             vec![],
+            actions,
         ));
     }
 
-    capabilities.push(capability(
-        "ordinary-settings",
-        ToolCapabilityKind::OrdinaryConfig,
-        ToolCapabilityScope::Global,
-        ToolCapabilityAccess::Readable,
-        ToolCapabilityFormat::Json,
-        settings_path,
-        "Settings",
-        file_diagnostics(),
-        "Pi Agent user settings live in ~/.pi/agent/settings.json; Modus reads this as ordinary configuration evidence.",
-        ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-        ToolCapabilitySourceKind::FeatureSource,
-        None,
-        vec![],
-        runtime_action_gates(
-            "Pi Agent settings",
-            "~/.pi/agent/settings.json",
-            &[
-                ToolCapabilityAction::View,
-                ToolCapabilityAction::Read,
-                ToolCapabilityAction::Diagnose,
-            ],
-        ),
-    ));
-
+    // Only the optional extension uses the shared file. Never merge it into Pi's user file.
+    if pi_mcp_adapter_configured(&settings_path) {
+        capabilities.push(capability(
+            "shared-mcp-config",
+            ToolCapabilityKind::Mcp,
+            ToolCapabilityScope::Global,
+            ToolCapabilityAccess::ReadOnly,
+            ToolCapabilityFormat::Json,
+            home.join(".config/mcp/mcp.json"),
+            "Shared MCP (pi-mcp-adapter)",
+            file_diagnostics(),
+            "Shared configuration for the optional pi-mcp-adapter extension.",
+            ToolCapabilitySourceConfidence::OfficialDocs,
+            ToolCapabilitySourceKind::FeatureSource,
+            None,
+            vec![settings_supporting_source(&settings_path)],
+            runtime_action_gates(
+                "Shared MCP",
+                "~/.config/mcp/mcp.json",
+                &[
+                    ToolCapabilityAction::View,
+                    ToolCapabilityAction::Read,
+                    ToolCapabilityAction::Diagnose,
+                ],
+            ),
+        ));
+    }
     capabilities
-}
-
-fn mcp_config_capability(
-    id: &'static str,
-    source_path: PathBuf,
-    label: &'static str,
-    notes: &'static str,
-    settings_path: &Path,
-) -> ToolCapability {
-    capability(
-        id,
-        ToolCapabilityKind::Mcp,
-        ToolCapabilityScope::Global,
-        ToolCapabilityAccess::ReadOnly,
-        ToolCapabilityFormat::Json,
-        source_path,
-        label,
-        file_diagnostics(),
-        notes,
-        ToolCapabilitySourceConfidence::OfficialDocs,
-        ToolCapabilitySourceKind::FeatureSource,
-        None,
-        vec![settings_supporting_source(settings_path)],
-        runtime_action_gates(
-            label,
-            "pi-mcp-adapter MCP configuration",
-            &[
-                ToolCapabilityAction::View,
-                ToolCapabilityAction::Read,
-                ToolCapabilityAction::Diagnose,
-            ],
-        ),
-    )
 }
 
 fn settings_supporting_source(settings_path: &Path) -> ToolCapabilitySupportingSource {
@@ -323,7 +367,7 @@ fn settings_supporting_source(settings_path: &Path) -> ToolCapabilitySupportingS
         format: ToolCapabilityFormat::Json,
         required: true,
         diagnostics: file_diagnostics(),
-        notes: "The pi-mcp-adapter package declaration gates Pi Agent MCP support.".to_string(),
+        notes: "The package declaration identifies the optional shared MCP source.".to_string(),
     }
 }
 
@@ -374,10 +418,15 @@ fn pi_mcp_adapter_configured(settings_path: &Path) -> bool {
     else {
         return false;
     };
-    packages
-        .iter()
-        .filter_map(package_source)
-        .any(|source| source.contains("pi-mcp-adapter"))
+    packages.iter().filter_map(package_source).any(|source| {
+        let package = source.trim().trim_end_matches('/');
+        let package = package.rsplit('/').next().unwrap_or(package);
+        let package = package.strip_prefix("npm:").unwrap_or(package);
+        matches!(
+            package.split('@').next(),
+            Some("pi-mcp-adapter" | "pi-mcp-adapter.git")
+        )
+    })
 }
 
 fn package_source(package: &Value) -> Option<&str> {
@@ -393,12 +442,6 @@ mod tests {
         project_capabilities, ToolCapabilityAction as ProjectedAction,
         ToolCapabilityExclusionReason, ToolCapabilityModule, ToolCapabilitySourceRole,
     };
-
-    fn write_settings(home: &Path, content: &str) {
-        let settings = home.join(".pi/agent/settings.json");
-        fs::create_dir_all(settings.parent().unwrap()).unwrap();
-        fs::write(settings, content).unwrap();
-    }
 
     #[test]
     fn presence_is_cli_only() {
@@ -416,9 +459,8 @@ mod tests {
     }
 
     #[test]
-    fn runtime_capabilities_without_mcp_adapter_keep_mcp_unavailable() {
+    fn runtime_capabilities_expose_native_mcp_and_settings_without_packages() {
         let tmp = tempfile::tempdir().unwrap();
-        write_settings(tmp.path(), r#"{"packages":[]}"#);
 
         let adapter = create(tmp.path());
         let capabilities = adapter.capabilities();
@@ -469,58 +511,54 @@ mod tests {
                 && projection.allows(&ProjectedAction::View)
         }));
 
-        let mcp_projections =
-            project_capabilities("pi-agent", ToolCapabilityModule::Mcp, &capabilities);
-        let mcp = mcp_projections
-            .iter()
-            .find(|projection| projection.evidence.id == "mcp-adapter")
-            .expect("Pi Agent MCP adapter evidence");
-        assert_eq!(
-            mcp.source_role,
-            ToolCapabilitySourceRole::McpNonActionableEvidence
-        );
-        assert_eq!(
-            mcp.exclusion_reason,
-            Some(ToolCapabilityExclusionReason::Unsupported)
-        );
-        assert!(mcp.evidence.notes.contains("pi-mcp-adapter"));
+        for (module, id, file) in [
+            (ToolCapabilityModule::Mcp, "pi-mcp-config", "mcp.json"),
+            (
+                ToolCapabilityModule::OrdinaryConfig,
+                "ordinary-settings",
+                "settings.json",
+            ),
+        ] {
+            let projections = project_capabilities("pi-agent", module, &capabilities);
+            let source = projections.iter().find(|p| p.evidence.id == id).unwrap();
+            assert!(source.evidence.supporting_sources.is_empty());
+            assert_eq!(
+                Path::new(&source.evidence.source_path),
+                tmp.path().join(".pi/agent").join(file)
+            );
+            assert!(source.allows(&ProjectedAction::View));
+            assert!(source.allows(&ProjectedAction::Edit));
+            assert!(source.allows(&ProjectedAction::Save));
+            assert!(!source.allows(&ProjectedAction::Create));
+        }
     }
 
     #[test]
-    fn runtime_capabilities_with_mcp_adapter_expose_two_global_sources() {
+    fn fallback_and_system_prompt_files_are_existing_only_rule_sources() {
         let tmp = tempfile::tempdir().unwrap();
-        write_settings(
-            tmp.path(),
-            r#"{"packages":[{"source":"npm:pi-mcp-adapter"}]}"#,
-        );
-
+        let config = tmp.path().join(".pi/agent");
+        std::fs::create_dir_all(&config).unwrap();
+        for name in ["AGENTS.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md"] {
+            std::fs::write(config.join(name), name).unwrap();
+        }
         let adapter = create(tmp.path());
-        let capabilities = adapter.capabilities();
-        let mcp_projections =
-            project_capabilities("pi-agent", ToolCapabilityModule::Mcp, &capabilities);
+        let rules = adapter.read_rules().unwrap();
 
-        assert!(mcp_projections.iter().any(|projection| {
-            projection.evidence.id == "shared-mcp-config"
-                && projection.source_role == ToolCapabilitySourceRole::McpGlobalConfig
-                && projection.allows(&ProjectedAction::View)
-                && !projection.allows(&ProjectedAction::Save)
-                && projection
-                    .evidence
-                    .source_path
-                    .ends_with(".config/mcp/mcp.json")
-        }));
-        assert!(mcp_projections.iter().any(|projection| {
-            projection.evidence.id == "pi-mcp-config"
-                && projection.source_role == ToolCapabilitySourceRole::McpGlobalConfig
-                && projection.allows(&ProjectedAction::View)
-                && !projection.allows(&ProjectedAction::Save)
-                && projection
-                    .evidence
-                    .source_path
-                    .ends_with(".pi/agent/mcp.json")
-        }));
-        assert!(!mcp_projections
+        assert_eq!(rules.len(), 4);
+        assert!(rules.iter().any(|rule| rule.label == "CLAUDE.md"));
+        assert!(rules
             .iter()
-            .any(|projection| projection.evidence.id == "mcp-adapter"));
+            .any(|rule| rule.label == "SYSTEM.md · system prompt"));
+        assert!(rules
+            .iter()
+            .any(|rule| rule.label == "APPEND_SYSTEM.md · system prompt"));
+
+        std::fs::remove_file(config.join("CLAUDE.md")).unwrap();
+        assert!(adapter
+            .write_rule(config.join("CLAUDE.md").to_str().unwrap(), "new")
+            .is_err());
+        assert!(adapter
+            .write_rule(config.join("AGENTS.md").to_str().unwrap(), "updated")
+            .is_ok());
     }
 }

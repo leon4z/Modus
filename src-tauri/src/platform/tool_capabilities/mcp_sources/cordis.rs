@@ -1,13 +1,13 @@
-// Purpose: Read the verified literal MCP declarations in the two DeepSeek Harness patches.
+// Purpose: Read and edit literal MCP declarations in the two DeepSeek Harness patches.
 
 use super::ToolCapability;
-use saphyr::{Scalar, Yaml, YamlLoader};
+use saphyr::{MarkedYaml as Yaml, Scalar, YamlData, YamlLoader};
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, SpannedEventReceiver, Tag};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) enum Source {
+pub(crate) enum Source {
     Desktop,
     Home,
 }
@@ -16,10 +16,11 @@ pub(super) enum Source {
 pub(super) struct Entries {
     pub values: BTreeMap<String, Value>,
     pub has_warnings: bool,
+    spans: BTreeMap<String, Span>,
 }
 
 impl Source {
-    pub(super) fn for_capability(capability: &ToolCapability) -> Option<Self> {
+    pub(crate) fn for_capability(capability: &ToolCapability) -> Option<Self> {
         match capability.id.as_str() {
             "dsh-mcp-desktop" => Some(Self::Desktop),
             "dsh-mcp-home" => Some(Self::Home),
@@ -28,24 +29,46 @@ impl Source {
     }
 
     pub(super) fn entries(&self, content: &str) -> Result<Entries, String> {
-        let mut loader = LiteralLoader(YamlLoader::default());
-        loader.0.early_parse(false);
-        Parser::new_from_str(content)
-            .load(&mut loader, true)
-            .map_err(|_| "malformed: Cordis patch YAML")?;
-        if loader.0.error().is_some() {
-            return Err("malformed: Cordis patch YAML".to_string());
-        }
-        let documents = loader.0.into_documents();
+        let documents = parse(content)?;
         match documents.as_slice() {
-            [] | [Yaml::Value(Scalar::Null)] => Ok(Entries::default()),
-            [Yaml::Sequence(rows)] => Ok(match self {
+            []
+            | [Yaml {
+                data: YamlData::Value(Scalar::Null),
+                ..
+            }] => Ok(Entries::default()),
+            [Yaml {
+                data: YamlData::Sequence(rows),
+                ..
+            }] => Ok(match self {
                 Self::Desktop => desktop_entries(rows),
                 Self::Home => home_entries(rows),
             }),
             _ => Err("malformed: expected one Cordis patch sequence".to_string()),
         }
     }
+}
+
+fn parse(content: &str) -> Result<Vec<Yaml<'_>>, String> {
+    let mut loader = LiteralLoader(YamlLoader::default());
+    loader.0.early_parse(false);
+    Parser::new_from_str(content)
+        .load(&mut loader, true)
+        .map_err(|_| "malformed: Cordis patch YAML")?;
+    if loader.0.error().is_some() {
+        return Err("malformed: Cordis patch YAML".to_string());
+    }
+    Ok(loader.0.into_documents())
+}
+
+pub(crate) fn validate_patch(content: &str) -> Result<(), String> {
+    // Unlike an MCP fragment, a complete patch can use anchors and aliases.
+    // Validate its shape without emitting YAML or evaluating Cordis tags.
+    let doc: serde_yaml::Value = serde_yaml::from_str(content)
+        .map_err(|_| "Invalid Cordis patch YAML")?;
+    if !doc.as_sequence().is_some_and(|rows| rows.iter().all(serde_yaml::Value::is_mapping)) {
+        return Err("Expected a Cordis patch sequence of mappings".into());
+    }
+    Ok(())
 }
 
 struct LiteralLoader<'input>(YamlLoader<'input, Yaml<'input>>);
@@ -64,13 +87,13 @@ impl<'input> SpannedEventReceiver<'input> for LiteralLoader<'input> {
                 event = Event::Scalar(Cow::Borrowed(""), ScalarStyle::Plain, 0, Some(tag()))
             }
             Event::MappingStart(anchor, explicit_tag)
-            | Event::SequenceStart(anchor, explicit_tag) => {
-                *anchor = 0;
-                if explicit_tag.is_some() {
+            | Event::SequenceStart(anchor, explicit_tag)
+            | Event::Scalar(_, _, anchor, explicit_tag) => {
+                if *anchor != 0 || explicit_tag.is_some() {
                     *explicit_tag = Some(tag());
                 }
+                *anchor = 0;
             }
-            Event::Scalar(_, _, anchor, _) => *anchor = 0,
             _ => {}
         }
         self.0.on_event(event, span);
@@ -89,8 +112,10 @@ fn desktop_entries(rows: &[Yaml<'_>]) -> Entries {
         entries.has_warnings = true;
         return entries;
     }
-    let Some(Yaml::Mapping(servers)) =
-        field(row, "config").and_then(|config| field(config, "servers"))
+    let Some(Yaml {
+        data: YamlData::Mapping(servers),
+        ..
+    }) = field(row, "config").and_then(|config| field(config, "servers"))
     else {
         entries.has_warnings = true;
         return entries;
@@ -109,7 +134,7 @@ fn home_entries(rows: &[Yaml<'_>]) -> Entries {
         let Some(insert) = field(row, "insert") else {
             continue;
         };
-        let Yaml::Sequence(clients) = insert else {
+        let YamlData::Sequence(clients) = &insert.data else {
             entries.has_warnings = true;
             continue;
         };
@@ -133,7 +158,7 @@ fn home_entries(rows: &[Yaml<'_>]) -> Entries {
 }
 
 fn field<'node, 'input>(node: &'node Yaml<'input>, key: &str) -> Option<&'node Yaml<'input>> {
-    let Yaml::Mapping(mapping) = node else {
+    let YamlData::Mapping(mapping) = &node.data else {
         return None;
     };
     let mut matches = mapping
@@ -184,6 +209,7 @@ fn insert_entry(
             .is_some_and(|text| !text.trim().is_empty() && !text.contains("${"))
     });
     if let Some(value) = value {
+        entries.spans.insert(name.clone(), config.span);
         entries.values.insert(name, value);
     } else {
         entries.has_warnings = true;
@@ -191,23 +217,23 @@ fn insert_entry(
 }
 
 fn into_literal(node: &Yaml<'_>) -> Option<Value> {
-    match node {
-        Yaml::Representation(value, style, None) => into_literal(
+    match &node.data {
+        YamlData::Representation(value, style, None) => into_literal(
             &Yaml::value_from_cow_and_metadata(value.clone(), *style, None),
         ),
-        Yaml::Value(Scalar::String(value)) => Some(Value::String(value.to_string())),
-        Yaml::Value(Scalar::Integer(value)) => Some(Value::from(*value)),
-        Yaml::Value(Scalar::FloatingPoint(value)) => {
+        YamlData::Value(Scalar::String(value)) => Some(Value::String(value.to_string())),
+        YamlData::Value(Scalar::Integer(value)) => Some(Value::from(*value)),
+        YamlData::Value(Scalar::FloatingPoint(value)) => {
             serde_json::Number::from_f64(value.0).map(Value::Number)
         }
-        Yaml::Value(Scalar::Boolean(value)) => Some(Value::Bool(*value)),
-        Yaml::Value(Scalar::Null) => Some(Value::Null),
-        Yaml::Sequence(values) => values
+        YamlData::Value(Scalar::Boolean(value)) => Some(Value::Bool(*value)),
+        YamlData::Value(Scalar::Null) => Some(Value::Null),
+        YamlData::Sequence(values) => values
             .iter()
             .map(into_literal)
             .collect::<Option<Vec<_>>>()
             .map(Value::Array),
-        Yaml::Mapping(mapping) => {
+        YamlData::Mapping(mapping) => {
             let mut object = serde_json::Map::new();
             for (key, value) in mapping {
                 let key = string(key)?;
@@ -221,9 +247,222 @@ fn into_literal(node: &Yaml<'_>) -> Option<Value> {
     }
 }
 
+const INVALID: &str = "Invalid or ambiguous Cordis MCP entry";
+
+impl Source {
+    // Only the selected mapping is replaced. DSH patches may contain other plugins,
+    // comments and executable tags which must never pass through a YAML emitter.
+    pub(super) fn fragment(
+        &self,
+        content: &str,
+        name: &str,
+    ) -> Result<(std::ops::Range<usize>, String), String> {
+        let entries = self.entries(content)?;
+        let span = entries.spans.get(name).ok_or(INVALID)?;
+        // saphyr's string parser counts characters, while str ranges use bytes.
+        let offset = |index| {
+            content
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain([content.len()])
+                .nth(index)
+                .ok_or(INVALID)
+        };
+        let start = offset(span.start.index())?;
+        let mut end = offset(span.end.index())?;
+        let raw = content.get(start..end).ok_or(INVALID)?;
+        if raw.starts_with('{') {
+            if content.as_bytes().get(end) != Some(&b'}') {
+                return Err(INVALID.into());
+            }
+            end += 1;
+        } else {
+            let mut trimmed = raw.trim_end();
+            while let Some((prefix, tail)) = trimmed.rsplit_once('\n') {
+                if !tail.trim_start().starts_with('#') {
+                    break;
+                }
+                trimmed = prefix.trim_end();
+            }
+            end = start + trimmed.len();
+        }
+        let fragment = content.get(start..end).ok_or(INVALID)?;
+        let indent = content[..start].rsplit('\n').next().ok_or(INVALID)?;
+        let text = if fragment.starts_with('{') {
+            fragment.to_owned()
+        } else {
+            if !indent.trim().is_empty() {
+                return Err(INVALID.into());
+            }
+            fragment
+                .lines()
+                .map(|line| line.strip_prefix(indent).unwrap_or(line))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        if literal_fragment(&text).as_ref() != Some(entries.values.get(name).ok_or(INVALID)?) {
+            return Err(INVALID.into());
+        }
+        Ok((start..end, text))
+    }
+
+    pub(crate) fn replace(
+        &self,
+        content: &str,
+        name: &str,
+        fragment: &str,
+    ) -> Result<String, String> {
+        let (range, _) = self.fragment(content, name)?;
+        let value = literal_fragment(fragment).ok_or(INVALID)?;
+        if matches!(self, Self::Home)
+            && value.get("serverName").and_then(Value::as_str) != Some(name)
+        {
+            return Err(INVALID.into());
+        }
+        validate_server(&value)?;
+        let mut expected = self.entries(content)?.values;
+        expected.insert(name.into(), value.clone());
+        let mut updated = content.to_owned();
+        let mut replacement = serde_json::to_string(&value).map_err(|_| INVALID)?;
+        if content[range.clone()].starts_with('{')
+            && !fragment.trim().contains(['\r', '\n'])
+            && fragment.trim().starts_with('{')
+            && fragment.trim().ends_with('}')
+        {
+            replacement = fragment.trim().to_owned();
+        } else if !content[range.clone()].starts_with('{') {
+            let indent = content[..range.start].rsplit('\n').next().ok_or(INVALID)?;
+            if !indent.trim().is_empty() {
+                return Err(INVALID.into());
+            }
+            let newline = if content.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            replacement = fragment
+                .trim()
+                .lines()
+                .collect::<Vec<_>>()
+                .join(&format!("{newline}{indent}"));
+        }
+        updated.replace_range(range, &replacement);
+        if self.entries(&updated)?.values != expected {
+            return Err(INVALID.into());
+        }
+        Ok(updated)
+    }
+}
+
+fn literal_fragment(content: &str) -> Option<Value> {
+    let documents = parse(content).ok()?;
+    let [node] = documents.as_slice() else {
+        return None;
+    };
+    into_literal(node).filter(Value::is_object)
+}
+
+fn validate_server(value: &Value) -> Result<(), String> {
+    let text = |field: &str| {
+        value
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+    };
+    let map = |key: &str| {
+        value.get(key).is_none_or(|m| {
+            m.as_object()
+                .is_some_and(|m| m.values().all(Value::is_string))
+        })
+    };
+    let valid = match text("transport") {
+        Some("stdio") => {
+            text("command").is_some()
+                && map("env")
+                && value
+                    .get("args")
+                    .is_none_or(|v| v.as_array().is_some_and(|a| a.iter().all(Value::is_string)))
+                && value.get("cwd").is_none_or(Value::is_string)
+                && !["url", "headers"].iter().any(|k| value.get(k).is_some())
+        }
+        Some("streamable-http") => {
+            text("url").is_some_and(|v| {
+                reqwest::Url::parse(v)
+                    .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+            }) && map("headers")
+                && !["command", "args", "env", "cwd"]
+                    .iter()
+                    .any(|k| value.get(k).is_some())
+        }
+        _ => false,
+    };
+    if valid && value.get("enabled").is_none_or(Value::is_boolean) {
+        Ok(())
+    } else {
+        Err(INVALID.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_patch_accepts_native_yaml_anchors_and_map_tags() {
+        for valid in ["- &base {id: session-title}\n- *base", "- !!map {id: session-title}", "- id: other\n  config: !!js placeholder()"] {
+            validate_patch(valid).unwrap();
+        }
+    }
+
+    #[test]
+    fn multiline_flow_edits_remain_nested_in_cordis() {
+        let original = "- id: mcp-manager\n  config:\n    servers:\n      example: {transport: stdio, command: node} # keep\n";
+        let updated = Source::Desktop.replace(original, "example", "{\n  transport: stdio,\n  command: python3\n}").unwrap();
+        assert!(updated.ends_with("} # keep\n"));
+        assert_eq!(Source::Desktop.entries(&updated).unwrap().values["example"]["command"], "python3");
+    }
+
+    #[test]
+    fn edits_only_one_literal_mapping_in_block_and_flow_styles() {
+        let block = "# 中文\n- id: other\n  config: !!js example()\n- id: mcp-manager\n  config:\n    servers:\n      test:\n        transport: stdio\n        command: node # local\n        args: [a]\n      # keep\n      sibling: {transport: stdio, command: node}\n";
+        let edited = Source::Desktop
+            .replace(block, "test", "transport: stdio\ncommand: new\nargs: [a]\n")
+            .unwrap();
+        assert_eq!(edited, block.replace("node # local", "new"));
+        let inline = "- insert:\n  - name: '@deepseek-ai/dsh-mcp-client'\n    config: {serverName: test, transport: stdio, command: node} # keep\n";
+        let result = Source::Home
+            .replace(
+                inline,
+                "test",
+                "serverName: test\ntransport: stdio\ncommand: updated",
+            )
+            .unwrap();
+        assert!(result.ends_with("} # keep\n"));
+        assert_eq!(
+            Source::Home.entries(&result).unwrap().values["test"]["command"],
+            "updated"
+        );
+        for bad in [
+            "transport: stdio\ncommand: x",
+            "serverName: test\ntransport: stdio\ncommand: !!js eval()",
+            "{serverName: test, transport: stdio, command: x, url: external}",
+            "{serverName: test, transport: streamable-http, url: file:///x}",
+            "{serverName: test, transport: stdio, command: x, args: bad}",
+            "{serverName: test, transport: stdio, command: x, command: y}",
+        ] {
+            assert!(Source::Home.replace(inline, "test", bad).is_err());
+        }
+        for invalid in [
+            "",
+            "null",
+            "{}",
+            "- 1",
+            "[]\n---\n[]",
+            "- id: one\n  id: two",
+        ] {
+            assert!(validate_patch(invalid).is_err());
+        }
+    }
 
     #[test]
     fn desktop_keeps_literal_servers_and_ignores_executable_values_and_other_rows() {

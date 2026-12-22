@@ -2,7 +2,7 @@
 
 use crate::adapters::ToolAdapter;
 use crate::platform::tool_adapters::declared::{
-    directory_diagnostics, file_diagnostics, DeclaredCapability, DeclaredToolAdapter,
+    directory_diagnostics, file_diagnostics, ide_settings, DeclaredCapability, DeclaredToolAdapter,
 };
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityFormat,
@@ -32,6 +32,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
 
 fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
     vec![
+        ide_settings(home, "CodeBuddy"),
         capability(
             "global-rule",
             ToolCapabilityKind::Rule,
@@ -65,7 +66,7 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
             home.join(".codebuddy/rules"),
             "User Rules",
             directory_diagnostics(),
-            "CodeBuddy GUI creates user-level .mdc rule files under ~/.codebuddy/rules, and local runtime verification confirmed consumption.",
+            "CodeBuddy loads recursive user-level Markdown and MDC rule files under ~/.codebuddy/rules.",
             runtime_action_gates(
                 "CodeBuddy user Rules directory",
                 "~/.codebuddy/rules",
@@ -155,7 +156,7 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::Json,
             home.join(".codebuddy/settings.json"),
-            "Settings",
+            "CodeBuddy Code · settings.json",
             file_diagnostics(),
             "CodeBuddy GUI reloads the user settings file at ~/.codebuddy/settings.json.",
             runtime_action_gates(
@@ -212,23 +213,26 @@ mod tests {
     };
 
     #[test]
-    fn codebuddy_rule_discovery_uses_memory_file_and_mdc_rules_directory() {
+    fn codebuddy_rule_discovery_uses_memory_file_and_recursive_rule_directory() {
         let tmp = tempfile::tempdir().unwrap();
         let config_dir = tmp.path().join(".codebuddy");
         std::fs::create_dir_all(config_dir.join("rules/team")).unwrap();
         std::fs::create_dir_all(config_dir.join("skills/demo")).unwrap();
         std::fs::write(config_dir.join("CODEBUDDY.md"), "memory").unwrap();
         std::fs::write(config_dir.join("rules/team/frontend.mdc"), "team").unwrap();
-        std::fs::write(config_dir.join("rules/team/ignored.md"), "ignored").unwrap();
+        std::fs::write(config_dir.join("rules/team/frontend.md"), "markdown").unwrap();
         std::fs::write(config_dir.join("skills/demo/SKILL.md"), "skill").unwrap();
         let adapter = create(tmp.path());
 
         let rules = adapter.read_rules().unwrap();
         let labels: Vec<_> = rules.iter().map(|rule| rule.label.as_str()).collect();
 
-        assert_eq!(labels, vec!["CODEBUDDY.md", "frontend.mdc", "team"]);
+        assert_eq!(
+            labels,
+            vec!["CODEBUDDY.md", "frontend.md", "frontend.mdc", "team"]
+        );
         assert!(rules.iter().any(|rule| rule.group == "team"));
-        assert!(!rules.iter().any(|rule| rule.path.contains("ignored.md")));
+        assert!(rules.iter().any(|rule| rule.path.ends_with("frontend.md")));
         assert!(!rules.iter().any(|rule| rule.path.contains("SKILL.md")));
     }
 

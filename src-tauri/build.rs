@@ -5,7 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=icons/128x128@2x.png");
     println!("cargo:rerun-if-changed=icons/icon.icns");
     println!("cargo:rerun-if-changed=icons/icon.ico");
-    for icon in ["preview", "dev"] {
+    for icon in ["preview", "dev", "preview-dock", "dev-dock"] {
         println!("cargo:rerun-if-changed=icons/{icon}.icns");
         println!("cargo:rerun-if-changed=icons/{icon}.png");
     }

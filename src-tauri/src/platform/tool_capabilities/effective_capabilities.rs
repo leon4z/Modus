@@ -7,6 +7,8 @@ use super::{
 };
 use crate::platform::config::{AppConfig, ToolCapabilityOverrides};
 use crate::platform::tool_catalog::availability::{self, ProtectedSources};
+use crate::platform::tool_catalog::registry::is_trae_desktop;
+use std::borrow::Cow;
 use std::path::Path;
 
 pub fn resolve_effective_capabilities(
@@ -14,13 +16,53 @@ pub fn resolve_effective_capabilities(
     base_capabilities: &[ToolCapability],
     config: &AppConfig,
 ) -> Vec<ToolCapability> {
+    resolve_capability_layers(tool_id, base_capabilities, config).1
+}
+
+// Settings compares overrides with the same native defaults used for discovery.
+pub(crate) fn resolve_capability_layers<'a>(
+    tool_id: &str,
+    base_capabilities: &'a [ToolCapability],
+    config: &AppConfig,
+) -> (Cow<'a, [ToolCapability]>, Vec<ToolCapability>) {
     if !availability::is_available(tool_id) {
-        return Vec::new();
+        return (Cow::Borrowed(&[]), Vec::new());
     }
     let canonical_tool_id =
         crate::platform::tool_catalog::normalization::canonical_tool_id(tool_id);
     let overrides = config.tool_capability_overrides.get(&canonical_tool_id);
-    let mut capabilities = base_capabilities.to_vec();
+    let protected = ProtectedSources::new(config);
+    let mut defaults = Cow::Borrowed(base_capabilities);
+    if is_trae_desktop(&canonical_tool_id)
+        && trae_shared_skills_disabled(base_capabilities, &protected)
+    {
+        defaults.to_mut().retain(|cap| cap.id != "shared-skills");
+    }
+    if canonical_tool_id == "kiro"
+        && base_capabilities
+            .iter()
+            .any(|cap| cap.id == "shared-skills")
+        && !kiro_uses_local_v3(
+            base_capabilities,
+            &protected,
+            crate::platform::tool_adapters::command_exists("kiro-cli"),
+        )
+    {
+        defaults.to_mut().retain(|cap| cap.id != "shared-skills");
+    }
+    if canonical_tool_id == "cursor" {
+        // Resolve the deployment target on refresh, including after a profile is created.
+        let root = |id: &str| base_capabilities.iter().find(|cap| cap.id == id)
+            .and_then(|cap| Path::new(&cap.source_path).parent());
+        if let (Some(tui), Some(desktop)) = (root("grok-skills"), root("dedicated-skills")) {
+            if !protected.blocks(tui, true) && !protected.blocks(desktop, true)
+                && tui.is_dir() && !desktop.exists()
+            {
+                defaults.to_mut().sort_by_key(|cap| cap.id != "grok-skills");
+            }
+        }
+    }
+    let mut capabilities = defaults.to_vec();
     let bounded = crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical_tool_id);
 
     if let Some(overrides) = overrides {
@@ -39,8 +81,8 @@ pub fn resolve_effective_capabilities(
             }
         } else {
             apply_rule_source_override(&mut capabilities, overrides);
-            apply_mcp_config_override(&mut capabilities, overrides);
-            apply_tool_config_override(&mut capabilities, overrides);
+            apply_mcp_config_override(&mut capabilities, overrides, &canonical_tool_id);
+            apply_tool_config_override(&mut capabilities, overrides, &canonical_tool_id);
         }
     }
     if let Some(skill_dir) =
@@ -49,8 +91,51 @@ pub fn resolve_effective_capabilities(
         apply_tool_skill_directory_override(&mut capabilities, skill_dir);
     }
 
-    retain_available_sources(&mut capabilities, &ProtectedSources::new(config));
-    capabilities
+    retain_available_sources(&mut capabilities, &protected);
+    (defaults, capabilities)
+}
+
+// Current interactive Kiro CLI defaults to V3. The IDE and legacy engines
+// must not inherit the CLI scanner's support for personal .agents skills.
+fn kiro_uses_local_v3(
+    capabilities: &[ToolCapability],
+    protected: &ProtectedSources,
+    cli: bool,
+) -> bool {
+    if !cli {
+        return false;
+    }
+    let Some(settings) = capabilities.iter().find(|cap| cap.id == "ordinary-config") else {
+        return false;
+    };
+    let path = Path::new(&settings.source_path);
+    if protected.blocks(path, false) {
+        return false;
+    }
+    match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw).is_ok_and(|settings| {
+            settings.is_object() && settings.get("chat.agentEngine").is_none_or(|v| v == "v3")
+        }),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+// Only a desktop-dependent shared reader carries the regional setting.
+fn trae_shared_skills_disabled(capabilities: &[ToolCapability], protected: &ProtectedSources) -> bool {
+    let Some(settings) = capabilities.iter().find(|cap| cap.id == "shared-skills")
+        .and_then(|cap| cap.supporting_sources.iter().find(|s| s.id == "ordinary-settings"))
+    else {
+        return false;
+    };
+    let path = Path::new(&settings.source_path);
+    if protected.blocks(path, false) || !path.is_file() {
+        return false;
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| super::parse_json_value_for_format(&ToolCapabilityFormat::Jsonc, &raw).ok())
+        .and_then(|value| value.get("AI.skills.enableAgentsDir")?.as_bool())
+        == Some(false)
 }
 
 pub(crate) fn retain_available_sources(
@@ -102,7 +187,10 @@ fn normalized_rule_source_override(
         .normalized_rule_source_type()
         .unwrap_or("directory")
     {
-        "directory" => Some(RuleSourceOverride::Directory(path)),
+        // Discovered entries use absolute paths. Keep the saved preference untouched.
+        "directory" => Some(RuleSourceOverride::Directory(
+            shellexpand::tilde(&path).into_owned(),
+        )),
         _ => None,
     }
 }
@@ -123,6 +211,7 @@ fn apply_tool_skill_directory_override(
     for capability in capabilities.iter_mut().filter(|capability| {
         capability.kind == ToolCapabilityKind::Skill
             && capability.scope == ToolCapabilityScope::Tool
+            && capability.id != "trae-cli-skills"
             && capability.format == ToolCapabilityFormat::SkillDirectory
             && capability.supporting_sources.is_empty()
     }) {
@@ -137,18 +226,55 @@ fn apply_tool_skill_directory_override(
 fn apply_mcp_config_override(
     capabilities: &mut Vec<ToolCapability>,
     overrides: &ToolCapabilityOverrides,
+    tool_id: &str,
 ) {
-    if let Some(source_path) = overrides.normalized_mcp_config_path() {
-        capabilities.push(user_configured_mcp_config(source_path));
+    let Some(source_path) = overrides.normalized_mcp_config_path() else {
+        return;
+    };
+    let mut custom = user_configured_mcp_config(source_path);
+    // A Pi path override changes the file location, not the native JSON schema.
+    if tool_id == "pi-agent" {
+        custom.id = "pi-custom-mcp-config".into();
+        custom.format = ToolCapabilityFormat::Json;
+        capabilities.push(custom);
+    } else if is_trae_desktop(tool_id)
+        && matches!(custom.format, ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc)
+    {
+        if let Some((_, section)) = custom.source_path.split_once('#') {
+            if matches!(section, "mcpServers" | "servers") {
+                custom.format = ToolCapabilityFormat::Jsonc;
+                custom.label = section.into();
+            }
+            capabilities.push(custom);
+            return;
+        }
+        for (id, section) in [
+            ("user-configured-mcp-config", "mcpServers"),
+            ("user-configured-launcher-mcp", "servers"),
+        ] {
+            let mut source = custom.clone();
+            source.id = id.into();
+            source.source_path = format!("{}#{section}", custom.source_path);
+            source.format = ToolCapabilityFormat::Jsonc;
+            source.label = section.into();
+            capabilities.push(source);
+        }
+    } else {
+        capabilities.push(custom);
     }
 }
 
 fn apply_tool_config_override(
     capabilities: &mut Vec<ToolCapability>,
     overrides: &ToolCapabilityOverrides,
+    tool_id: &str,
 ) {
     if let Some(source_path) = overrides.normalized_tool_config_path() {
-        capabilities.push(user_configured_tool_config(source_path));
+        let mut custom = user_configured_tool_config(source_path);
+        if tool_id == "pi-agent" {
+            custom.format = ToolCapabilityFormat::Json;
+        }
+        capabilities.push(custom);
     }
 }
 
@@ -448,6 +574,60 @@ mod tests {
         tool_capability, ToolCapabilitySupportingSource, ToolCapabilitySupportingSourceRole,
     };
 
+    #[test]
+    fn custom_rule_root_uses_the_same_absolute_path_as_its_files() {
+        let overrides = ToolCapabilityOverrides {
+            custom_rule_source_path: Some("~/custom-rules".into()),
+            ..Default::default()
+        };
+        let mut capabilities = vec![];
+        apply_rule_source_override(&mut capabilities, &overrides);
+        let source = &capabilities[0];
+        let root = super::super::capability_declared_source_path(source).unwrap();
+        assert!(root.is_absolute());
+        assert_eq!(root, Path::new(&source.source_path));
+        assert_eq!(
+            overrides.custom_rule_source_path.as_deref(),
+            Some("~/custom-rules")
+        );
+    }
+
+    #[test]
+    fn kiro_shared_skills_require_cli_and_recheck_the_engine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let adapter = crate::adapters::kiro::create(tmp.path());
+        let protected = ProtectedSources::new(&AppConfig::default());
+        let read = |cli| kiro_uses_local_v3(&adapter.capabilities(), &protected, cli);
+        let file = tmp.path().join(".kiro/settings/cli.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        assert!(!read(false));
+        assert!(read(true));
+        std::fs::write(&file, r#"{"chat.agentEngine":"v2"}"#).unwrap();
+        assert!(!read(true));
+        std::fs::write(&file, r#"{"chat.agentEngine":"v3"}"#).unwrap();
+        assert!(read(true));
+        std::fs::write(&file, "{").unwrap();
+        assert!(!read(true));
+    }
+
+    #[test]
+    fn grok_primary_skill_root_tracks_profile_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let registry = crate::adapters::ToolRegistry::for_config_test(
+            crate::adapters::cursor::create(tmp.path()),
+            true,
+        );
+        let primary = || {
+            registry.detect_all_for_config(&AppConfig::default())[0]
+                .skills_dir
+                .clone()
+        };
+        std::fs::create_dir(tmp.path().join(".grok")).unwrap();
+        assert!(primary().ends_with(".grok/skills"));
+        std::fs::create_dir(tmp.path().join(".cursor")).unwrap();
+        assert!(primary().ends_with(".cursor/skills"));
+    }
+
     fn rule_capability() -> ToolCapability {
         tool_capability(
             "global-rule",
@@ -707,15 +887,15 @@ mod tests {
     fn user_configured_tool_skill_directory_does_not_mutate_compound_source() {
         let mut config = AppConfig::default();
         config.tool_paths.insert(
-            "trae-solo-cn".to_string(),
+            "trae-cn".to_string(),
             ToolPaths {
                 config_dir: String::new(),
-                skills_dir: "/tmp/custom-trae-solo-cn-skills".to_string(),
+                skills_dir: "/tmp/custom-trae-cn-skills".to_string(),
             },
         );
         let base = vec![compound_skill_capability()];
 
-        let effective = resolve_effective_capabilities("trae-solo-cn", &base, &config);
+        let effective = resolve_effective_capabilities("trae-cn", &base, &config);
         let compound = effective
             .iter()
             .find(|capability| capability.id == "compound-skills")
@@ -725,7 +905,7 @@ mod tests {
         assert!(!compound.supporting_sources.is_empty());
 
         let skill_projections =
-            project_capabilities("trae-solo-cn", ToolCapabilityModule::Skills, &effective);
+            project_capabilities("trae-cn", ToolCapabilityModule::Skills, &effective);
         let user_projection = skill_projections
             .iter()
             .find(|projection| projection.evidence.id == "user-configured-tool-skill-directory")
@@ -737,7 +917,7 @@ mod tests {
         assert!(user_projection.allows(&ToolCapabilityAction::Install));
         assert_eq!(
             user_projection.evidence.source_path,
-            "/tmp/custom-trae-solo-cn-skills"
+            "/tmp/custom-trae-cn-skills"
         );
     }
 

@@ -1,5 +1,6 @@
 <script>
   // SettingsModule owns the Settings page behavior while the main page remains the section shell.
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import OnlineTranslationSettings from "./OnlineTranslationSettings.svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
@@ -94,6 +95,7 @@
     setToolPath,
     listCapabilityProjections,
     summarizeRuleSourceState,
+    isWorkBuddy,
     usesBoundedUserSources,
   } from "$lib/features/tools/index.js";
   import { invalidateSkillInventory } from "$lib/features/skills/index.js";
@@ -1020,6 +1022,8 @@
 
   /** @param {any} tool */
   function customGlobalRuleTarget(tool) {
+    // The current account can coincide with a pinned file until the next switch.
+    if (isWorkBuddy(tool.id)) return rawCustomGlobalRuleTarget(tool);
     return customPathValue(rawCustomGlobalRuleTarget(tool), globalRuleDefaultTarget(tool));
   }
 
@@ -1055,6 +1059,7 @@
 
   /** @param {any} tool */
   function effectiveGlobalRuleTarget(tool) {
+    if (isWorkBuddy(tool.id)) return customGlobalRuleTarget(tool) || globalRuleDefaultTarget(tool);
     const state = ruleSourceState(tool);
     return state.globalRuleFile || globalRuleDefaultTarget(tool);
   }
@@ -1083,23 +1088,19 @@
       return projectionSourcePath(source) || $t("settings.tools.value_missing");
     }
     if (effectiveGlobalRuleTarget(tool)) return sharedInjectionLabel(tool.id, effectiveGlobalRuleTarget(tool));
+    if (isWorkBuddy(tool.id)) return $t("rules.tool.account_unavailable");
     if (state.sourceType === "directory" && state.sourcePath) return $t("settings.tools.value_missing");
     if (globalRuleFileIsUnconfigured(tool)) return $t("settings.tools.value_missing");
     return $t("settings.tools.value_unsupported");
   }
 
-  /** @param {any} tool */
-  function ruleSourceDisplayValue(tool) {
-    const state = ruleSourceState(tool);
-    if (state.sourcePath) return state.sourcePath;
-    if (ruleDirectoryIsUnconfigured(tool)) return $t("settings.tools.value_missing");
-    return $t("settings.tools.value_unsupported");
-  }
-
-  /** @param {any} tool */
-  function defaultRuleSourceDisplayValue(tool) {
-    const state = summarizeRuleSourceState(tool, {});
-    if (state.sourcePath) return state.sourcePath;
+  /** @param {any} tool @param {Record<string, any>} [overrides] */
+  function ruleSourceDisplayValue(tool, overrides = settingsCapabilityOverrides) {
+    const state = summarizeRuleSourceState(tool, overrides);
+    if (state.sourcePaths.length) return state.sourcePaths.join("\n");
+    if (state.hasFixedRuleFiles) {
+      return $t(isWorkBuddy(tool.id) ? "settings.tools.fixed_rule_files_by_account" : "settings.tools.fixed_rule_files");
+    }
     if (ruleDirectoryIsUnconfigured(tool)) return $t("settings.tools.value_missing");
     return $t("settings.tools.value_unsupported");
   }
@@ -1164,16 +1165,16 @@
   /** @param {any} tool @param {string} value */
   function setGlobalRuleTarget(tool, value) {
     const trimmed = String(value || "").trim();
-    const certified = getCertifiedGlobalRuleTarget(tool);
+    const pinned = trimmed && (isWorkBuddy(tool.id) || trimmed !== getCertifiedGlobalRuleTarget(tool));
     const nextTarget = { ...settingsInjectionTargets };
-    if (trimmed && trimmed !== certified) {
+    if (pinned) {
       nextTarget[tool.id] = trimmed;
     } else {
       delete nextTarget[tool.id];
     }
     settingsInjectionTargets = nextTarget;
     setCapabilityOverride(tool.id, {
-      customGlobalRuleTarget: trimmed && trimmed !== certified ? trimmed : null,
+      customGlobalRuleTarget: pinned ? trimmed : null,
     });
   }
 
@@ -1813,7 +1814,7 @@
       items.push({
         label: $t("settings.tools.label_rule_directory"),
         current: customRuleSourcePath(tool),
-        next: defaultRuleSourceDisplayValue(tool),
+        next: ruleSourceDisplayValue(tool, {}),
       });
     }
     if (customGlobalRuleTarget(tool)) {
@@ -1941,22 +1942,22 @@
 
 <div class="view-panel">
   <div class="view-fixed-header">
-    <div class="view-header settings-header-row" data-tauri-drag-region>
-      <h2 class="settings-page-title" data-tauri-drag-region>{$t("sidebar.settings")}</h2>
+    <div class="view-header management-header-row" data-tauri-drag-region>
+      <h2 class="management-header-title" data-tauri-drag-region>{$t("sidebar.settings")}</h2>
       {#if !activeLogViewer}
-        <div class="level1-tabs level1-tabs--settings-pair">
-          <button type="button" class="l1-tab" class:active={$activeSettingsTab === "general"} onclick={() => setSettingsTab("general")}>
+        <div use:slidingPill class="content-tabs" aria-label={$t("sidebar.settings")}>
+          <button type="button" class="content-tab" class:active={$activeSettingsTab === "general"} onclick={() => setSettingsTab("general")}>
             <Settings2 size={14} />
             {$t("settings.tab.general")}
           </button>
-          <button type="button" class="l1-tab" class:active={$activeSettingsTab === "tools"} onclick={() => setSettingsTab("tools")}>
+          <button type="button" class="content-tab" class:active={$activeSettingsTab === "tools"} onclick={() => setSettingsTab("tools")}>
             <Wrench size={14} />
             {$t("settings.tab.tools")}
           </button>
         </div>
       {/if}
 
-      <div class="settings-header-right">
+      <div class="header-actions management-header-actions">
         {#if !activeLogViewer && $activeSettingsTab === "tools"}
           <Tooltip label={$t("settings.tools.add_title")} placement="bottom-end" maxWidth="240px">
             <button
@@ -2156,7 +2157,7 @@
               </div>
             </div>
             <div class="settings-row-right">
-              <div class="segmented-control">
+              <div use:slidingPill class="segmented-control">
                 <button class="segmented-btn" class:active={$theme === "system"} onclick={() => changeTheme("system")}>{$t("settings.appearance.system")}</button>
                 <button class="segmented-btn" class:active={$theme === "light"} onclick={() => changeTheme("light")}>{$t("settings.appearance.light")}</button>
                 <button class="segmented-btn" class:active={$theme === "dark"} onclick={() => changeTheme("dark")}>{$t("settings.appearance.dark")}</button>
@@ -2176,7 +2177,7 @@
               </div>
             </div>
             <div class="settings-row-right">
-              <div class="segmented-control">
+              <div use:slidingPill class="segmented-control">
                 <button class="segmented-btn" class:active={$languagePreference === "system"} onclick={() => switchLanguage("system")}>{$t("settings.language.system")}</button>
                 <button class="segmented-btn" class:active={$languagePreference === "zh"} onclick={() => switchLanguage("zh")}>{$t("settings.language.zh")}</button>
                 <button class="segmented-btn" class:active={$languagePreference === "en"} onclick={() => switchLanguage("en")}>English</button>
@@ -2281,7 +2282,7 @@
                 <div class="settings-translation-grid">
                   <div class="settings-translation-field">
                     <span>{$t("settings.translation.mode")}</span>
-                    <div class="segmented-control settings-translation-provider-control" role="group" aria-label={$t("settings.translation.mode")}>
+                    <div use:slidingPill class="segmented-control settings-translation-provider-control" role="group" aria-label={$t("settings.translation.mode")}>
                       {#each ["system", "free-online", "ai"] as mode}
                         <button
                           type="button"
@@ -2318,7 +2319,7 @@
                   {:else if translationProviderConfig.mode === "ai"}
                     <label class="settings-translation-field">
                       <span>{$t("settings.translation.provider")}</span>
-                      <div class="segmented-control settings-translation-provider-control">
+                      <div use:slidingPill class="segmented-control settings-translation-provider-control">
                         <button
                           type="button"
                           class="segmented-btn"
@@ -2373,8 +2374,6 @@
               </div>
             {/if}
           </div>
-          <div class="settings-divider"></div>
-
         </div>
       </div>
     {/if}
@@ -2411,8 +2410,17 @@
                       {#if tool.presence_app_detected}
                         <span class="st-presence-badge">APP</span>
                       {/if}
+                      {#if tool.presence_ide_detected}
+                        <span class="st-presence-badge">IDE</span>
+                      {/if}
                       {#if tool.presence_cli_detected}
-                        <span class="st-presence-badge">CLI</span>
+                        {#if tool.id === "trae" || tool.id === "trae-cn"}
+                          <Tooltip label={$t("settings.tools.trae_shared_cli")} placement="bottom">
+                            <span class="st-presence-badge">CLI</span>
+                          </Tooltip>
+                        {:else}
+                          <span class="st-presence-badge">CLI</span>
+                        {/if}
                       {/if}
                     </div>
                   </div>
@@ -2494,7 +2502,7 @@
                       {/if}
                     </div>
                   {:else}
-                    <span class="st-field-value">{ruleSourceDisplayValue(tool)}</span>
+                    <span class="st-field-value rule-source-value">{ruleSourceDisplayValue(tool)}</span>
                     {#if ruleDirectorySourceLabel(tool)}
                       <span class="st-source-badge" class:st-source-badge--override={Boolean(customRuleSourcePath(tool))}>{ruleDirectorySourceLabel(tool)}</span>
                     {/if}
@@ -2552,9 +2560,9 @@
                   {/if}
                 </div>
                 <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_shared_skill_direct_read")}</span>
+                  <span class="st-field-label">{$t("settings.tools.label_shared_skill_direct_read")}{#if tool.id === "kiro" && tool.presence_cli_detected} · CLI 3.7.1+ V3{/if}</span>
                   {#if settingsEditingId === tool.id && canEditSharedSkillValue(tool)}
-                    <div class="segmented-control st-inline-segmented">
+                    <div use:slidingPill class="segmented-control st-inline-segmented">
                       <button type="button" class="segmented-btn" class:active={sharedSkillEffectiveValue(tool) === true} onclick={() => setSharedSkillDirectReadMode(tool, true)}>{$t("settings.tools.direct_read_yes")}</button>
                       <button type="button" class="segmented-btn" class:active={sharedSkillEffectiveValue(tool) === false} onclick={() => setSharedSkillDirectReadMode(tool, false)}>{$t("settings.tools.direct_read_no")}</button>
                     </div>
@@ -2742,7 +2750,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_shared_skill_direct_read")}</span>
                   {#if settingsEditingId === customTool.id}
-                    <div class="segmented-control st-inline-segmented">
+                    <div use:slidingPill class="segmented-control st-inline-segmented">
                       <button type="button" class="segmented-btn" class:active={customToolSharedSkillDirectRead(customTool) === true} onclick={() => setCustomToolField(customTool.id, "shared_skill_direct_read", true)}>{$t("settings.tools.direct_read_yes")}</button>
                       <button type="button" class="segmented-btn" class:active={customToolSharedSkillDirectRead(customTool) === false} onclick={() => setCustomToolField(customTool.id, "shared_skill_direct_read", false)}>{$t("settings.tools.direct_read_no")}</button>
                     </div>
@@ -2850,7 +2858,7 @@
         </div>
         <div class="add-tool-field">
           <span class="add-tool-label">{$t("settings.tools.label_shared_skill_direct_read")}</span>
-          <div class="segmented-control st-inline-segmented add-tool-segmented">
+          <div use:slidingPill class="segmented-control st-inline-segmented add-tool-segmented">
             <button type="button" class="segmented-btn" class:active={newTool.shared_skill_direct_read === true} onclick={() => (newTool = { ...newTool, shared_skill_direct_read: true })}>{$t("settings.tools.direct_read_yes")}</button>
             <button type="button" class="segmented-btn" class:active={newTool.shared_skill_direct_read === false} onclick={() => (newTool = { ...newTool, shared_skill_direct_read: false })}>{$t("settings.tools.direct_read_no")}</button>
           </div>
@@ -2923,7 +2931,7 @@
             <div class="reset-defaults-row">
               <span class="reset-defaults-label">{item.label}</span>
               <span class="reset-defaults-value">{item.current || "—"}</span>
-              <span class="reset-defaults-value">{item.next || "—"}</span>
+              <span class="reset-defaults-value" class:rule-source-value={item.next?.includes("\n")}>{item.next || "—"}</span>
             </div>
           {/each}
         </div>
@@ -2939,37 +2947,36 @@
 {/if}
 
 <style>
-  .settings-group-card { background: var(--bg-card); border-radius: 16px; border: 1px solid var(--border-color); overflow: hidden; display: flex; flex-direction: column; }
-  .settings-list-row { display: flex; justify-content: space-between; align-items: center; padding: 18px 20px; transition: background 0.2s; }
-  .settings-list-row:hover { background: var(--bg-hover); }
+  .settings-group-card { background: var(--bg-group); border-radius: var(--radius-panel); overflow: hidden; display: flex; flex-direction: column; }
+  .settings-list-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; }
   .settings-list-row--translation { flex-direction: column; align-items: stretch; gap: 12px; }
   .settings-translation-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
-  .settings-row-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
-  .settings-icon { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; font-size: 18px; background: rgba(150, 150, 150, 0.08); border-radius: 8px; }
+  .settings-row-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .settings-icon { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; font-size: 15px; background: var(--bg-hover); border-radius: 8px; flex-shrink: 0; }
   .settings-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .settings-title { font-size: 14px; font-weight: 600; color: var(--color-text-main); }
-  .settings-desc { font-size: 11px; color: var(--color-text-muted); opacity: 0.8; }
+  .settings-title { font-size: 13px; font-weight: 500; color: var(--color-text-main); }
+  .settings-desc { font-size: 11px; color: var(--color-text-muted); }
   .settings-runtime-marker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; margin-top: 2px; }
-  .settings-runtime-badge { max-width: 140px; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(59,130,246,0.35); background: rgba(59,130,246,0.08); color: #3b82f6; font-size: 10px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .settings-runtime-desc { color: var(--color-text-muted); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+  .settings-runtime-badge { max-width: 140px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .settings-runtime-desc { color: var(--color-text-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
   .settings-update-status { max-width: 560px; color: var(--color-text-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-  .settings-update-status--available { color: #f59e0b; }
-  .settings-update-status--failed { color: #dc2626; }
-  .settings-update-status--restart { color: #059669; }
+  .settings-update-status--available { color: var(--color-warning); }
+  .settings-update-status--failed { color: var(--color-danger); }
+  .settings-update-status--restart { color: var(--color-success); }
   .settings-row-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .settings-row-right--translation { width: 100%; justify-content: flex-start; padding-left: 52px; box-sizing: border-box; }
+  .settings-row-right--translation { width: 100%; justify-content: flex-start; padding-left: 44px; box-sizing: border-box; }
   .settings-translation-grid { display: flex; flex-direction: column; gap: 10px; width: min(100%, 640px); }
   .settings-translation-field { min-width: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; }
   .settings-translation-header-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 28px; cursor: pointer; }
-  .settings-translation-field span { font-size: 10px; color: var(--color-text-muted); line-height: 1.4; }
+  .settings-translation-field span { font-size: 11px; color: var(--color-text-muted); line-height: 1.4; }
   .settings-translation-hint { padding-left: 108px; color: var(--color-text-muted); font-size: 12px; line-height: 1.6; }
   .settings-language-packs { display: flex; align-items: center; gap: 5px; }
   .settings-translation-provider-control { height: var(--control-height); min-height: var(--control-height); justify-content: stretch; }
   .settings-translation-provider-control .segmented-btn { flex: 1 1 0; min-width: 0; min-height: 0; height: 100%; padding: 0 8px; }
-  .settings-translation-message { margin-top: 2px; color: #3b82f6; font-size: 11px; line-height: 1.45; }
+  .settings-translation-message { margin-top: 2px; color: var(--accent); font-size: 11px; line-height: 1.45; }
   .settings-switch { display: inline-flex; align-items: center; gap: 8px; color: var(--color-text-muted); font-size: 11px; white-space: nowrap; cursor: pointer; }
-  .settings-divider { height: 1px; background: var(--border-color); margin: 0 20px; }
-  .inject-msg { font-size: 11px; color: #60a5fa; padding: 6px 10px; background: rgba(96,165,250,0.08); border-radius: 8px; margin-bottom: 10px; }
+  .settings-divider { height: 1px; background: var(--border-color); margin: 0 16px; }
+  .inject-msg { font-size: 11px; color: var(--accent); padding: 6px 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; margin-bottom: 10px; }
   .settings-log-scroll { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .settings-log-viewer-wrap { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
   .settings-log-viewer-wrap :global(.file-viewer-shell) { flex: 1 1 0; min-height: 0; }
@@ -2981,27 +2988,27 @@
     word-break: break-all;
   }
   .settings-log-days { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; padding: 0 2px; }
-  .settings-log-day { min-height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-hover); color: var(--color-text-muted); font-size: 11px; cursor: pointer; }
-  .settings-log-day.active { color: var(--color-text-main); border-color: var(--border-active); background: var(--bg-active); }
+  .settings-log-day { min-height: 28px; padding: 0 10px; border-radius: 999px; border: 0; background: var(--bg-subtle); color: var(--color-text-muted); font-size: 11px; cursor: pointer; }
+  .settings-log-day.active { color: var(--color-text-main); background: var(--toolbar-pill-selected); }
   .settings-log-empty,
   .settings-log-truncated { color: var(--color-text-muted); font-size: 11px; }
-  .settings-log-truncated { padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(245, 158, 11, 0.28); color: #f59e0b; background: rgba(245, 158, 11, 0.08); }
+  .settings-log-truncated { padding: 3px 8px; border-radius: 999px; color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 8%, transparent); }
 
   .st-section { margin-bottom: 28px; }
-  .st-card { background: var(--bg-card); border-radius: 16px; padding: 0; overflow: hidden; border: 1px solid var(--border-color); }
+  .st-card { background: var(--bg-group); border-radius: var(--radius-panel); padding: 0; overflow: hidden; }
   .st-divider { height: 1px; background: var(--border-color); margin: 0 16px; }
   .st-row { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; }
-  .st-row-block { padding: 4px 18px 14px; border-radius: 12px; transition: background 0.2s, box-shadow 0.2s; }
-  .st-row-block--focused { background: rgba(245, 158, 11, 0.08); box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.28); }
-  .st-row-block .st-row { padding: 10px 0; }
+  .st-row-block { padding: 4px 16px; transition: background 0.2s, box-shadow 0.2s; }
+  .st-row-block--focused { background: color-mix(in srgb, var(--color-warning) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 28%, transparent); }
+  .st-row-block .st-row { padding: 6px 0; }
   .st-row-left { flex: 1; min-width: 0; }
   .st-row-left--tool { display: flex; align-items: center; gap: 8px; }
   .st-row-main { min-width: 0; }
-  .st-row-title { display: flex; align-items: center; min-width: 0; font-size: 15px; font-weight: 600; color: var(--color-text-main); }
+  .st-row-title { display: flex; align-items: center; min-width: 0; font-size: 13px; font-weight: 500; color: var(--color-text-main); }
   .st-row-tool-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .st-row-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; margin-left: 16px; }
   .st-row-expand-btn,
-  .st-row-action-btn { width: 28px; height: 28px; border-radius: 7px; }
+  .st-row-action-btn { width: 28px; height: 28px; border-radius: 8px; }
   .st-edit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
   .st-edit-actions :global(.btn) {
@@ -3009,34 +3016,35 @@
     min-height: var(--control-height);
     transition: none;
   }
-  .st-toggle { position: relative; display: inline-block; width: 42px; height: 24px; cursor: pointer; }
+  .st-toggle { position: relative; display: inline-block; width: 36px; height: 16px; cursor: pointer; }
   .st-toggle input { opacity: 0; width: 0; height: 0; }
-  .st-toggle-slider { position: absolute; inset: 0; background: var(--border-color); border-radius: 12px; transition: background 0.25s; }
-  .st-toggle-slider::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: transform 0.25s; }
-  .st-toggle input:checked + .st-toggle-slider { background: #3b82f6; }
-  .st-toggle input:checked + .st-toggle-slider::before { transform: translateX(18px); }
+  .st-toggle-slider { position: absolute; inset: 0; background: var(--switch-off); border-radius: 999px; transition: background 0.25s; }
+  .st-toggle-slider::before { content: ""; position: absolute; width: 22px; height: 13px; left: 1.5px; top: 1.5px; background: #fff; border-radius: 999px; transition: transform 0.25s; }
+  .st-toggle input:checked + .st-toggle-slider { background: var(--accent); }
+  .st-toggle input:checked + .st-toggle-slider::before { transform: translateX(11px); }
 
-  .st-fields { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; margin-top: 4px; }
+  .st-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 0; padding: 4px 0 10px; }
   .st-field-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 22px; }
   .st-fields--editing .st-field-row { grid-template-columns: 120px minmax(0, 1fr) auto; }
   .st-field-label { font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
-  .st-field-value { min-width: 0; font-size: 11px; color: var(--color-text-muted); font-family: "SF Mono", monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .st-field-attention { max-width: 160px; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(245, 158, 11, 0.24); color: #f59e0b; background: rgba(245, 158, 11, 0.08); font-size: 10px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .st-source-badge { max-width: 140px; justify-self: end; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border-color); color: var(--color-text-muted); font-size: 10px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .st-source-badge--override { border-color: rgba(59,130,246,0.35); color: #3b82f6; background: rgba(59,130,246,0.08); }
+  .st-field-value { min-width: 0; font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .st-field-value.rule-source-value, .reset-defaults-value.rule-source-value { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+  .st-field-attention { max-width: 160px; padding: 2px 7px; border-radius: 999px; color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 8%, transparent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-source-badge { max-width: 140px; justify-self: end; padding: 2px 7px; border-radius: 999px; color: var(--color-text-muted); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--bg-subtle); }
+  .st-source-badge--override { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
   .st-field-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
   .st-inline-segmented { min-width: 0; justify-self: start; }
-  .st-presence-badge { flex-shrink: 0; margin-left: 8px; padding: 1px 6px; border-radius: 5px; border: 1px solid rgba(59, 130, 246, 0.28); color: #2563eb; background: rgba(59, 130, 246, 0.08); font-size: 9px; line-height: 1.4; font-weight: 600; }
-  .st-badge-custom { font-size: 9px; padding: 1px 6px; background: rgba(245,158,11,0.12); color: #f59e0b; border-radius: 3px; margin-left: 6px; font-weight: 400; }
+  .st-presence-badge { flex-shrink: 0; margin-left: 8px; padding: 1px 6px; border-radius: 4px; color: var(--color-text-muted); background: var(--bg-subtle); font-size: 10px; line-height: 1.4; font-weight: 500; }
+  .st-badge-custom { font-size: 10px; padding: 1px 6px; background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); border-radius: 4px; margin-left: 6px; font-weight: 400; }
 
-  .settings-input { width: 100%; min-width: 0; background: var(--bg-input); color: var(--color-text-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 6px 10px; font-size: 11px; font-family: "SF Mono", monospace; outline: none; transition: border-color 0.15s, background 0.15s; }
+  .settings-input { width: 100%; min-width: 0; background: var(--bg-input); color: var(--color-text-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 6px 10px; font-size: 11px; font-family: var(--font-mono); outline: none; transition: border-color 0.15s, background 0.15s; }
   .settings-input:focus { border-color: var(--border-active); }
   .settings-input::placeholder { color: var(--color-text-muted); opacity: 0.4; }
-  .btn-delete { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; min-height: var(--control-height); padding: 0 12px; background: var(--bg-danger); color: #ef4444; border: none; border-radius: 8px; cursor: pointer; transition: background 0.15s, color 0.15s; box-sizing: border-box; }
-  .btn-delete:hover { background: rgba(239,68,68,0.16); color: #dc2626; }
-  .st-picker-btn { width: 28px; height: 28px; border-radius: 7px; align-self: center; }
+  .btn-delete { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; min-height: var(--control-height); padding: 0 12px; background: var(--bg-danger); color: var(--color-danger); border: none; border-radius: 8px; cursor: pointer; transition: background 0.15s, color 0.15s; box-sizing: border-box; }
+  .btn-delete:hover { background: color-mix(in srgb, var(--color-danger) 16%, transparent); color: var(--color-danger); }
+  .st-picker-btn { width: 28px; height: 28px; border-radius: 8px; align-self: center; }
 
-  .modal-overlay { position: fixed; inset: 0; background: var(--overlay-bg); display: flex; align-items: center; justify-content: center; z-index: 1000; backdrop-filter: var(--overlay-filter); -webkit-backdrop-filter: var(--overlay-filter); }
+  .modal-overlay { position: fixed; inset: 0; background: var(--overlay-bg); display: flex; align-items: center; justify-content: center; z-index: 1000; }
   .add-tool-modal { max-width: 680px; width: min(94vw, 680px); }
   .add-tool-modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
   .add-tool-title-block { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 6px; }
@@ -3047,13 +3055,13 @@
   .add-tool-field label,
   .add-tool-label { font-size: 11px; font-weight: 500; color: var(--color-text-muted); }
   .add-tool-required-label { display: inline-flex; align-items: center; gap: 3px; width: fit-content; }
-  .required-mark { color: #ef4444; font-weight: 600; }
+  .required-mark { color: var(--color-danger); font-weight: 600; }
   .add-tool-path-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
   .add-tool-path-row .settings-input { min-width: 0; box-sizing: border-box; }
   .add-tool-segmented { width: min(100%, 260px); }
-  .add-tool-source-hint { display: flex; width: 100%; box-sizing: border-box; align-items: flex-start; gap: 8px; border: 1px solid color-mix(in srgb, #f59e0b 42%, transparent); border-radius: 8px; background: color-mix(in srgb, #f59e0b 10%, transparent); color: #b45309; font-size: 12px; line-height: 1.45; padding: 9px 10px; }
+  .add-tool-source-hint { display: flex; width: 100%; box-sizing: border-box; align-items: flex-start; gap: 8px; border-radius: 8px; background: color-mix(in srgb, var(--color-warning) 10%, transparent); color: var(--color-warning); font-size: 12px; line-height: 1.45; padding: 9px 10px; }
   .add-tool-source-hint :global(svg) { flex: 0 0 auto; margin-top: 1px; }
-  .add-tool-source-hint.ready { border-color: color-mix(in srgb, var(--color-accent) 36%, transparent); background: color-mix(in srgb, var(--color-accent) 10%, transparent); color: var(--color-accent); }
+  .add-tool-source-hint.ready { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
   .add-tool-modal-footer { display: flex; justify-content: flex-end; gap: 12px; }
   .reset-defaults-modal { max-width: 560px; width: min(92vw, 560px); }
   .reset-defaults-modal-header { display: flex; justify-content: space-between; align-items: center; }
@@ -3063,10 +3071,10 @@
   .reset-defaults-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .reset-defaults-head,
   .reset-defaults-row { display: grid; grid-template-columns: 108px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; }
-  .reset-defaults-head { color: var(--color-text-muted); font-size: 10px; }
+  .reset-defaults-head { color: var(--color-text-muted); font-size: 11px; }
   .reset-defaults-row { padding: 7px 0; border-top: 1px solid var(--border-color); }
   .reset-defaults-label { color: var(--color-text-main); font-size: 11px; white-space: nowrap; }
-  .reset-defaults-value { min-width: 0; color: var(--color-text-muted); font-size: 11px; font-family: "SF Mono", monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reset-defaults-value { min-width: 0; color: var(--color-text-muted); font-size: 11px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .reset-defaults-modal-footer { display: flex; justify-content: flex-end; gap: 12px; }
 
 </style>

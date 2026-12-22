@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ruleApiMocks = vi.hoisted(() => ({
   writeRule: vi.fn(),
+  previewRuleChange: vi.fn().mockResolvedValue({ revision: "rev", identity: "file-id" }),
 }));
 const appLoggerMocks = vi.hoisted(() => ({
   logAppEvent: vi.fn(),
@@ -46,10 +47,24 @@ describe("RuleEditor", () => {
     cleanup();
   });
 
+  it.each(["opencode", "trae", "codex", "pi-agent"])("keeps the %s draft when the original changed", async (toolId) => {
+    const user = userEvent.setup();
+    ruleApiMocks.writeRule.mockRejectedValueOnce("configuration_changed");
+    const rule = { label: "Rule", path: "/tmp/rule.md", content: "original", identity: "file-id" };
+    render(RuleEditor, { rule, toolId, onClose: vi.fn() });
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    await replaceSourceEditorText(user, "draft");
+    await user.click(screen.getByRole("button", { name: "保存更改" }));
+    expect(await screen.findByText(/规则文件已变化/)).toBeInTheDocument();
+    expect(ruleApiMocks.writeRule).toHaveBeenCalledWith(toolId, rule.path, "draft", "original", "rev");
+    expect(screen.getByRole("textbox")).toHaveTextContent("draft");
+  });
+
   it("uses the shared line-numbered editor for rule files", async () => {
     const user = userEvent.setup();
     const rule = {
       label: "Demo Rule",
+      identity: "file-id",
       path: "/tmp/rule.md",
       content: "first\nsecond",
     };
@@ -68,7 +83,7 @@ describe("RuleEditor", () => {
     await user.click(screen.getByRole("button", { name: "保存更改" }));
 
     await waitFor(() => {
-      expect(ruleApiMocks.writeRule).toHaveBeenCalledWith("codex", "/tmp/rule.md", "updated");
+      expect(ruleApiMocks.writeRule).toHaveBeenCalledWith("codex", "/tmp/rule.md", "updated", "first\nsecond", "rev");
     });
   });
 });

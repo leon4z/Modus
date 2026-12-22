@@ -2,7 +2,7 @@
 
 use crate::adapters::ToolAdapter;
 use crate::platform::tool_adapters::declared::{
-    directory_diagnostics, file_diagnostics, DeclaredCapability, DeclaredToolAdapter,
+    agents_markdown_target, directory_diagnostics, file_diagnostics, ide_settings, DeclaredCapability, DeclaredToolAdapter,
 };
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityActionEvidence,
@@ -23,12 +23,15 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
             capabilities(home),
         )
         .with_skills_dir(home.join(".kiro/skills"))
-        .with_mac_app(home, "dev.kiro.desktop", None),
+        .with_mac_app(home, "dev.kiro.desktop", None)
+        .with_detection_commands(&["kiro-cli"]),
     )
 }
 
 fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
     vec![
+        ide_settings(home, "Kiro"),
+        agents_markdown_target(&home.join(".kiro/steering")),
         capability(
             "global-steering",
             ToolCapabilityKind::Rule,
@@ -38,7 +41,7 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
             home.join(".kiro/steering"),
             "Global steering",
             directory_diagnostics(),
-            "Kiro loads user-level global steering Markdown files from ~/.kiro/steering; Modus treats the directory as native rule files, not as a single Global Rule injection target.",
+            "Kiro loads user-level global steering Markdown files from ~/.kiro/steering.",
             ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
             runtime_action_gates(
                 "Kiro global steering directory",
@@ -108,19 +111,6 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
             ),
         ),
         capability(
-            "shared-skills",
-            ToolCapabilityKind::Skill,
-            ToolCapabilityScope::Shared,
-            ToolCapabilityAccess::Unsupported,
-            ToolCapabilityFormat::Unknown,
-            PathBuf::new(),
-            "Shared Skills",
-            vec![ToolSourceDiagnosticState::Unsupported],
-            "Kiro does not automatically load shared Agent Skills from ~/.agents/skills in the verified installed environment.",
-            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-            vec![],
-        ),
-        capability(
             "mcp-config",
             ToolCapabilityKind::Mcp,
             ToolCapabilityScope::Global,
@@ -143,19 +133,24 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
                 ],
             ),
         ),
-        capability(
+        crate::platform::tool_adapters::declared::native_user_source(
             "ordinary-config",
             ToolCapabilityKind::OrdinaryConfig,
             ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Unsupported,
-            ToolCapabilityFormat::Unknown,
-            PathBuf::new(),
-            "Configuration",
-            vec![ToolSourceDiagnosticState::Unsupported],
-            "No single general user-level Kiro ordinary configuration file is verified for the installed Kiro Agent environment.",
-            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-            vec![],
+            ToolCapabilityFormat::Json,
+            &home.join(".kiro/settings/cli.json"),
+            "CLI · cli.json",
+            &[ToolCapabilityAction::Edit, ToolCapabilityAction::Save],
         ),
+        crate::platform::tool_adapters::declared::native_user_source(
+                "shared-skills",
+                ToolCapabilityKind::Skill,
+                ToolCapabilityScope::Shared,
+                ToolCapabilityFormat::SkillDirectory,
+                &crate::platform::env::generic_skills_dir(),
+                "Kiro CLI 3.7.1+ · V3",
+                &[ToolCapabilityAction::Copy],
+            ),
     ]
 }
 
@@ -199,16 +194,6 @@ mod tests {
     };
 
     #[test]
-    fn presence_is_currently_app_only() {
-        let adapter = create(Path::new("/Users/example"));
-        let presence = adapter.presence();
-
-        assert!(!presence.cli_detected);
-        assert_ne!(presence.label, "CLI");
-        assert_ne!(presence.label, "APP+CLI");
-    }
-
-    #[test]
     fn runtime_capabilities_are_adapter_owned_and_snapshot_free() {
         let adapter = create(Path::new("/Users/example"));
         let capabilities = adapter.capabilities();
@@ -243,19 +228,6 @@ mod tests {
                 && projection.allows(&ProjectedAction::Install)
                 && projection.evidence.source_path == "/Users/example/.kiro/skills"
         }));
-        let shared_skills = skill_projections
-            .iter()
-            .find(|projection| projection.evidence.id == "shared-skills")
-            .expect("Kiro shared Skills evidence");
-        assert_eq!(
-            shared_skills.source_role,
-            ToolCapabilitySourceRole::SkillNonActionableEvidence
-        );
-        assert_eq!(
-            shared_skills.exclusion_reason,
-            Some(ToolCapabilityExclusionReason::Unsupported)
-        );
-
         let mcp_projections =
             project_capabilities("kiro", ToolCapabilityModule::Mcp, &capabilities);
         assert!(mcp_projections.iter().any(|projection| {
@@ -266,19 +238,14 @@ mod tests {
 
         let config_projections =
             project_capabilities("kiro", ToolCapabilityModule::OrdinaryConfig, &capabilities);
-        let ordinary_config = config_projections
+        assert!(config_projections
             .iter()
-            .find(|projection| projection.evidence.id == "ordinary-config")
-            .expect("Kiro ordinary config boundary");
-        assert_eq!(
-            ordinary_config.source_role,
-            ToolCapabilitySourceRole::OrdinaryConfigNonActionableEvidence
-        );
-        assert_eq!(
-            ordinary_config.exclusion_reason,
-            Some(ToolCapabilityExclusionReason::Unsupported)
-        );
-        assert!(!ordinary_config.allows(&ProjectedAction::Save));
+            .any(|p| p.allows(&ProjectedAction::Save)
+                && p.evidence.source_path.ends_with(".kiro/settings/cli.json")));
+        assert!(config_projections
+            .iter()
+            .any(|p| p.allows(&ProjectedAction::Save)
+                && p.evidence.source_path.ends_with("Kiro/User/settings.json")));
     }
 
     #[test]
@@ -289,13 +256,18 @@ mod tests {
         std::fs::create_dir_all(&steering).unwrap();
         std::fs::create_dir_all(&skills).unwrap();
         std::fs::write(steering.join("always.md"), "steering").unwrap();
+        std::fs::write(steering.join("legacy.MD"), "legacy").unwrap();
         std::fs::write(skills.join("SKILL.md"), "skill").unwrap();
         let adapter = create(tmp.path());
 
         let rules = adapter.read_rules().unwrap();
 
         assert!(rules.iter().any(|rule| rule.label == "always.md"));
+        assert!(rules.iter().any(|rule| rule.label == "legacy.MD"));
         assert!(!rules.iter().any(|rule| rule.path.contains("SKILL.md")));
+        assert!(adapter
+            .write_rule(steering.join("new.MD").to_str().unwrap(), "no")
+            .is_err());
     }
 
     #[test]

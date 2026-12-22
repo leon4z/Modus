@@ -1,10 +1,11 @@
 // Purpose: Own Dashboard aggregation over detected and managed tools.
 
 use super::*;
+use crate::adapters::capability_projections::ToolCapabilityAction;
 use crate::adapters::skills::scan_skills_dir;
 use crate::adapters::{RuleFormat, RuleSource, ToolRegistry};
 use crate::domains::mcp::get_mcp_diagnostics_for_config_domain;
-use crate::domains::skills::resolved_detected_tool_skills_dir;
+use crate::domains::skills::tool_skill_roots;
 use crate::domains::tools::active_managed_tool_ids;
 use std::collections::HashSet;
 
@@ -35,14 +36,15 @@ pub(crate) fn get_dashboard_for_config(
         }
 
         let skill_count = if tool.detected {
-            resolved_detected_tool_skills_dir(tool)
+            tool_skill_roots(tool, &[ToolCapabilityAction::View])
+                .into_iter()
                 .map(|dir| {
                     scan_skills_dir(&dir, &tool.id)
                         .into_iter()
                         .filter(|skill| !skill.broken_symlink)
                         .count()
                 })
-                .unwrap_or(0)
+                .sum::<usize>()
         } else {
             0
         };

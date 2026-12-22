@@ -22,11 +22,20 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
     } else {
         declared_home(home, dsh_home_value.as_deref(), ".dsh")
     };
-    let agents_home = enabled.then(|| resolve_home(
-        home,
-        std::env::var_os("DSH_AGENTS_HOME").as_deref(),
-        ".agents",
-    )).flatten();
+    let agents_override = std::env::var_os("DSH_AGENTS_HOME");
+    let agents_home = if enabled {
+        match agents_override
+            .as_deref()
+            .and_then(OsStr::to_str)
+            .map(str::trim)
+        {
+            Some("") => Some(home.join(".agents")),
+            Some("~") => Some(home.to_owned()),
+            _ => resolve_home(home, agents_override.as_deref(), ".agents"),
+        }
+    } else {
+        None
+    };
     let mut adapter = DeclaredToolAdapter::new(
         definition.id,
         definition.name,
@@ -96,7 +105,7 @@ fn capabilities(home: Option<&Path>, agents_home: Option<&Path>) -> Vec<Declared
                 Format::Markdown,
                 &home.join("AGENTS.md"),
                 "Global rules",
-                &[Action::Inject],
+                &[Action::Create, Action::Edit, Action::Save, Action::Inject],
             ),
             native_user_source(
                 "skills",
@@ -105,7 +114,7 @@ fn capabilities(home: Option<&Path>, agents_home: Option<&Path>) -> Vec<Declared
                 Format::SkillDirectory,
                 &home.join("skills"),
                 "Skills",
-                &[Action::Copy, Action::Edit, Action::Save, Action::Delete],
+                &[Action::Copy, Action::Edit, Action::Save, Action::Delete, Action::Uninstall],
             ),
             native_user_source(
                 "dsh-mcp-desktop",
@@ -114,7 +123,7 @@ fn capabilities(home: Option<&Path>, agents_home: Option<&Path>) -> Vec<Declared
                 Format::Yaml,
                 &home.join("profiles/desktop/cordis.patch.yml#cordis-desktop-servers"),
                 "Desktop profile",
-                &[],
+                &[Action::Edit, Action::Save],
             ),
             native_user_source(
                 "dsh-mcp-home",
@@ -123,11 +132,40 @@ fn capabilities(home: Option<&Path>, agents_home: Option<&Path>) -> Vec<Declared
                 Format::Yaml,
                 &home.join("cordis.patch.yml#cordis-user-insert"),
                 "User override",
-                &[],
+                &[Action::Edit, Action::Save],
+            ),
+            native_user_source(
+                "dsh-config-desktop",
+                Kind::OrdinaryConfig,
+                Scope::Global,
+                Format::Yaml,
+                &home.join("profiles/desktop/cordis.patch.yml"),
+                "Desktop · cordis.patch.yml",
+                &[Action::Edit, Action::Save],
+            ),
+            native_user_source(
+                "dsh-config-home",
+                Kind::OrdinaryConfig,
+                Scope::Global,
+                Format::Yaml,
+                &home.join("cordis.patch.yml"),
+                "User · cordis.patch.yml",
+                &[Action::Edit, Action::Save],
             ),
         ]);
     }
     if let Some(agents_home) = agents_home {
+        if home.is_some_and(|root| normalized_path(root) != normalized_path(agents_home)) {
+            sources.push(native_user_source(
+                "shared-agents",
+                Kind::Rule,
+                Scope::Global,
+                Format::Markdown,
+                &agents_home.join("AGENTS.md"),
+                "Shared · AGENTS.md",
+                &[Action::Edit, Action::Save],
+            ));
+        }
         let shared = agents_home.join("skills");
         let mut source = native_user_source(
             "shared-skills",
@@ -188,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn native_rules_and_skills_are_writable_while_mcp_sources_are_read_only() {
+    fn native_mcp_and_settings_are_scoped_to_the_same_two_patches() {
         let sources = capabilities(Some(Path::new("/alternate/dsh")), None);
         let source = |id| sources.iter().find(|source| source.id == id).unwrap();
         assert!(source("global-rules")
@@ -203,6 +241,29 @@ mod tests {
         assert_eq!(mcp.len(), 2);
         assert!(mcp
             .iter()
-            .all(|cap| cap.access == ToolCapabilityAccess::ReadOnly));
+            .all(|cap| cap.access == ToolCapabilityAccess::Writable));
+        for cap in mcp {
+            assert!(sources.iter().any(|file| file.kind == Kind::OrdinaryConfig
+                && cap.source_path.split('#').next() == Some(file.source_path.as_str())));
+        }
+    }
+
+    #[test]
+    fn shared_instructions_do_not_duplicate_or_redirect_local_injection() {
+        let root = Path::new("/example/local");
+        let shared = Path::new("/example/shared");
+        assert!(!capabilities(Some(root), Some(root))
+            .iter()
+            .any(|cap| cap.id == "shared-agents"));
+        let sources = capabilities(Some(root), Some(shared));
+        let other = sources
+            .iter()
+            .find(|cap| cap.id == "shared-agents")
+            .unwrap();
+        assert_eq!(other.source_path, "/example/shared/AGENTS.md");
+        assert!(!other
+            .action_evidence
+            .iter()
+            .any(|action| action.action == Action::Inject));
     }
 }

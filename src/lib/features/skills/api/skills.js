@@ -38,9 +38,10 @@ export async function readSkillFile(skillPath, relativePath) {
  * @param {string} skillPath
  * @param {string} relativePath
  * @param {string} content
+ * @param {string} expectedContent Content shown when editing started
  */
-export async function writeSkillFile(skillPath, relativePath, content) {
-  return invoke("write_skill_file", { skillPath, relativePath, content });
+export async function writeSkillFile(skillPath, relativePath, content, expectedContent) {
+  return invoke("write_skill_file", { skillPath, relativePath, content, expectedContent });
 }
 
 /**
@@ -150,17 +151,19 @@ export async function executeRenameSkillSource(skillName, sourcePath, newSkillNa
 /**
  * @param {string} skillName
  * @param {string} toolId
+ * @param {string | null} [sourcePath=null]
  */
-export async function previewUninstall(skillName, toolId) {
-  return invoke("uninstall_skill_v2", { skillName, toolId, dryRun: true });
+export async function previewUninstall(skillName, toolId, sourcePath = null) {
+  return invoke("uninstall_skill_v2", { skillName, toolId, sourcePath, dryRun: true });
 }
 
 /**
  * @param {string} skillName
  * @param {string} toolId
+ * @param {string | null} [sourcePath=null]
  */
-export async function executeUninstall(skillName, toolId) {
-  return invoke("uninstall_skill_v2", { skillName, toolId, dryRun: false });
+export async function executeUninstall(skillName, toolId, sourcePath = null) {
+  return invoke("uninstall_skill_v2", { skillName, toolId, sourcePath, dryRun: false });
 }
 
 /**
@@ -199,18 +202,37 @@ export async function executeCleanupDuplicateSkillSources(skillName, keepSourceP
   return invoke("cleanup_duplicate_skill_sources", { skillName, keepSourcePath, deleteSourcePaths, dryRun: false });
 }
 
-/**
- * @param {string} skillName
- * @param {boolean} [allowGenericWrite=false]
- */
-export async function previewDelete(skillName, allowGenericWrite = false) {
-  return invoke("delete_skill_v2", { skillName, dryRun: true, allowGenericWrite });
+export function skillDestinations() {
+  return invoke("skill_destinations");
 }
 
-/**
- * @param {string} skillName
- * @param {boolean} [allowGenericWrite=false]
- */
-export async function executeDelete(skillName, allowGenericWrite = false) {
-  return invoke("delete_skill_v2", { skillName, dryRun: false, allowGenericWrite });
+/** @param {string} id @param {string} root @param {string} name @param {string} content */
+export function createLocalSkill(id, root, name, content) {
+  return invoke("create_local_skill", { id, root, name, content });
+}
+
+/** @param {string} source @param {string} relative @param {boolean} folder */
+export function createSkillEntry(source, relative, folder) {
+  return invoke("create_skill_entry", { source, relative, folder });
+}
+
+/** @param {string} name @param {string} path @param {boolean} remove @param {string | null} [expected] */
+export function changeSharedSource(name, path, remove, expected = null) {
+  return invoke("change_shared_source", { name, path, remove, expected });
+}
+
+/** @param {string} path */
+export async function revealSkill(path) {
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  return revealItemInDir(path);
+}
+
+/** @param {string} left @param {string} right @returns {Promise<string>} */
+export function diffSkillText(left, right) {
+  return invoke("diff_skill_text", {left, right});
+}
+
+/** @param {string} source @param {string} relative @param {{trash: {folder: boolean}} | {rename: string}} action */
+export function changeSkillEntry(source, relative, action) {
+  return invoke("change_skill_entry", {source, relative, action});
 }

@@ -138,6 +138,54 @@ describe("ConfigPanel", () => {
     activeToolId.set(null);
   });
 
+  it("shows OpenCode load order and opens the chosen original file", async () => {
+    tools.set([{ id: "opencode", name: "OpenCode", detected: true, capabilities: [{ kind: "ordinary_config", access: "writable" }] }]);
+    managedToolIds.set(["opencode"]);
+    activeToolId.set("opencode");
+    const files = ["config.json", "opencode.json", "opencode.jsonc"].map((label, index) => ({
+      ...writableFile, id: String(index), label, path: `/test/${label}`, format: "jsonc",
+    }));
+    files.push({ ...files[0], id: "opencode-cli", label: "V2 · cli.json", path: "/test/cli.json" });
+    apiMocks.listConfigFiles.mockResolvedValue(files);
+    apiMocks.readConfigFile.mockResolvedValue({ ...files[1], content: "{}" });
+    render(ConfigPanel);
+    expect(await screen.findByText(/config.json → opencode.json → opencode.jsonc/)).toBeInTheDocument();
+    expect(screen.getByText("V2 · cli.json")).toBeInTheDocument();
+    expect(screen.queryByText(/opencode.jsonc →/)).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByText("opencode.json"));
+    expect(apiMocks.readConfigFile).toHaveBeenCalledWith("opencode", "1");
+  });
+
+  it.each(["qoder", "qoder-cn"])("shows one %s shared settings file alongside IDE settings", async id => {
+    tools.set([{ id, name: id, detected: true, presence_cli_detected: false }]);
+    managedToolIds.set([id]);
+    activeToolId.set(id);
+    const app = { ...writableFile, id: "ordinary-settings", path: "/home/." + id + "/settings.json" };
+    const ide = { ...writableFile, id: "ide-settings", path: "/home/User/settings.json" };
+    apiMocks.listConfigFiles.mockResolvedValue([app, { ...app, id: "alias" }, ide]);
+    apiMocks.readConfigFile.mockResolvedValue({ ...app, content: "{}" });
+    render(ConfigPanel);
+    const card = await screen.findByRole("button", { name: /settings.json.*APP \/ CLI/ });
+    expect(screen.getAllByText("settings.json")).toHaveLength(2);
+    expect(screen.getByText("IDE")).toBeVisible();
+    await fireEvent.click(card);
+    expect(apiMocks.readConfigFile).toHaveBeenCalledWith(id, "ordinary-settings");
+    expect(await screen.findByText("APP / CLI")).toBeVisible();
+  });
+
+  it("hides the client marker on a sole Antigravity file even if registered twice", async () => {
+    tools.set([{ id: "antigravity-2", name: "Antigravity", detected: true }]);
+    managedToolIds.set(["antigravity-2"]);
+    activeToolId.set("antigravity-2");
+    const file = { ...writableFile, id: "cli-settings", path: "/test/cli/settings.json", label: "CLI · settings.json" };
+    apiMocks.listConfigFiles.mockResolvedValue([file, { ...file, id: "ide-settings" }]);
+    apiMocks.readConfigFile.mockResolvedValue({ ...file, content: "{}" });
+    render(ConfigPanel);
+    expect(await screen.findByText("settings.json")).toBeVisible();
+    expect(screen.queryByText(/^(IDE|CLI)$/)).toBeNull();
+    expect(apiMocks.readConfigFile).toHaveBeenCalledTimes(1);
+  });
+
   it("shows registered configuration file cards without raw content", async () => {
     const { container } = render(ConfigPanel);
 
@@ -186,13 +234,37 @@ describe("ConfigPanel", () => {
 
     await screen.findByRole("textbox");
     expect(screen.queryByRole("button", { name: /^settings\.json\b/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to list" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox")).toHaveTextContent("\"model\"");
     expect(container.querySelector(".file-viewer-title")?.textContent).toBe("settings.json");
     expect(container.querySelector(".file-viewer-subtitle")?.textContent).toBe("~/.claude/settings.json");
     expect(container.querySelector(".file-viewer-shell")).toHaveClass("variant-single-file");
     expect(container.querySelector(".file-viewer-navigation")).toBeNull();
     expect(container.querySelector(".content-editor")).toHaveClass("unframed");
+  });
+
+  it.each(["list", "read"])("ignores a previous tool's late %s after switching to a missing file", async phase => {
+    tools.set([{ id: "codex", name: "Codex", detected: true }, { id: "github-copilot", name: "GitHub Copilot", detected: true }]);
+    managedToolIds.set(["codex", "github-copilot"]);
+    let finish = () => {};
+    const slowResponse = new Promise(resolve => {
+      finish = () => resolve(phase === "list" ? [writableFile] : { ...writableFile, content: "{}" });
+    });
+    apiMocks.listConfigFiles.mockResolvedValueOnce(phase === "list" ? slowResponse : [writableFile])
+      .mockResolvedValueOnce([missingFile]);
+    if (phase === "read") apiMocks.readConfigFile.mockResolvedValueOnce(slowResponse);
+    render(ConfigPanel);
+    const pending = phase === "list" ? apiMocks.listConfigFiles : apiMocks.readConfigFile;
+    await waitFor(() => expect(pending).toHaveBeenCalledTimes(1));
+    activeToolId.set("github-copilot");
+    await screen.findByText("This configuration file is missing");
+
+    finish();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.getByText("/tmp/missing.json")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Back to list" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMocks.readConfigFile).toHaveBeenCalledTimes(phase === "list" ? 0 : 1);
   });
 
   it("opens an existing file and cancels editing without saving", async () => {
@@ -243,15 +315,59 @@ describe("ConfigPanel", () => {
     expect(apiMocks.saveConfigFile).not.toHaveBeenCalled();
   });
 
-  it("shows missing files as unavailable without reading them", async () => {
+  it("opens a missing Copilot settings file directly with its path and no list navigation", async () => {
+    locale.set("zh");
+    tools.set([{ id: "github-copilot", name: "GitHub Copilot", detected: true }]);
+    managedToolIds.set(["github-copilot"]);
+    activeToolId.set("github-copilot");
+    const file = { ...missingFile, id: "ordinary-settings", path: "/Users/visual/.copilot/settings.json" };
+    apiMocks.listConfigFiles.mockResolvedValueOnce([file]);
+    render(ConfigPanel);
+
+    await screen.findByText("此配置文件不存在");
+    expect(screen.getByText("settings.json")).toBeVisible();
+    expect(screen.getByText("~/.copilot/settings.json")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "返回列表" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMocks.readConfigFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the single-file header on a failed read without showing a back or edit button", async () => {
+    apiMocks.listConfigFiles.mockResolvedValueOnce([writableFile]);
+    apiMocks.readConfigFile.mockRejectedValueOnce("Permission denied");
+    render(ConfigPanel);
+
+    await screen.findByText("This configuration file could not be opened");
+    expect(screen.getByText("Permission denied")).toBeVisible();
+    expect(screen.getByText("settings.json")).toBeVisible();
+    expect(screen.getByText("~/.claude/settings.json")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Back to list" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("uses the same header navigation for missing and readable files from a list", async () => {
     const user = userEvent.setup();
     render(ConfigPanel);
 
     await user.click(await screen.findByRole("button", { name: /missing\.json/ }));
 
     await screen.findByText("This configuration file is missing");
+    expect(screen.getByText("missing.json")).toBeVisible();
+    expect(screen.getByText("/tmp/missing.json")).toBeVisible();
     expect(apiMocks.readConfigFile).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    const back = screen.getByRole("button", { name: "Back to list" });
+    expect(back.closest(".file-viewer-titlebar")).toContainElement(screen.getByText("missing.json"));
+    await user.click(back);
+
+    await user.click(await screen.findByRole("button", { name: /^settings\.json\b/ }));
+    await screen.findByRole("textbox");
+    const backFromEditor = screen.getByRole("button", { name: "Back to list" });
+    expect(backFromEditor.closest(".file-viewer-titlebar")).toContainElement(screen.getByText("settings.json"));
+    await user.click(backFromEditor);
+    expect(await screen.findByRole("button", { name: /missing\.json/ })).toBeVisible();
   });
 
   it("shows read-only, unknown, and unsupported states without edit actions", async () => {
@@ -273,6 +389,33 @@ describe("ConfigPanel", () => {
     expect(apiMocks.readConfigFile).toHaveBeenCalledWith("codex", "readonly");
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByText("1 lines")).not.toBeInTheDocument();
+  });
+
+  it("keeps the OpenCode revision across saves and reloads a conflict only after cancel", async () => {
+    const user = userEvent.setup();
+    tools.set([{ id: "opencode", name: "OpenCode", detected: true }]);
+    managedToolIds.set(["opencode"]);
+    activeToolId.set("opencode");
+    const file = { ...writableFile, id: "ordinary-config", path: "/test/opencode.jsonc", format: "jsonc" };
+    apiMocks.listConfigFiles.mockResolvedValue([file]);
+    apiMocks.readConfigFile
+      .mockResolvedValueOnce({ ...file, content: "{}", revision: "first" })
+      .mockResolvedValueOnce({ ...file, content: '{"model":"external"}', revision: "external" });
+    apiMocks.saveConfigFile.mockResolvedValueOnce({ revision: "second" }).mockRejectedValueOnce("configuration_changed");
+    render(ConfigPanel);
+    for (const [model, revision] of [["saved", "first"], ["draft", "second"]]) {
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      const content = JSON.stringify({ model });
+      await replaceSourceEditorText(user, content);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(apiMocks.saveConfigFile).toHaveBeenLastCalledWith("opencode", file.id, content, revision);
+    }
+    await screen.findByText(/Your draft is still here/);
+    expect(screen.getByRole("textbox")).toHaveTextContent("draft");
+    expect(apiMocks.readConfigFile).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("external"));
+    expect(apiMocks.readConfigFile).toHaveBeenCalledTimes(2);
   });
 
   it("shows validation errors returned by save", async () => {
@@ -308,6 +451,9 @@ describe("ConfigPanel", () => {
     await screen.findByText("This configuration file could not be opened");
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to list" }));
+    await screen.findByRole("button", { name: /^settings\.json\b/ });
+    expect(apiMocks.listConfigFiles).toHaveBeenCalledTimes(2);
   });
 
   it("saves valid edits and reloads file metadata", async () => {
@@ -320,7 +466,7 @@ describe("ConfigPanel", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByText("Saved");
-    expect(apiMocks.saveConfigFile).toHaveBeenCalledWith("codex", "settings", "{}");
+    expect(apiMocks.saveConfigFile).toHaveBeenCalledWith("codex", "settings", "{}", undefined);
     expect(apiMocks.listConfigFiles).toHaveBeenCalledTimes(2);
   });
 });

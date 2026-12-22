@@ -232,21 +232,20 @@ const toolSelectorManyTools = [
   },
   {
     id: "cursor",
-    name: "Cursor",
+    name: "Grok Build",
     detected: true,
     config_dir: "/Users/visual/.cursor",
     skills_dir: "/Users/visual/.cursor/skills",
     capabilities: [
       {
-        id: "user-rules",
+        id: "cursor-user-rules",
         kind: "rule",
         scope: "global",
-        access: "unsupported",
-        format: "unknown",
-        source_path: "",
-        label: "User Rules",
-        source_confidence: "official_docs",
-        notes: "Cursor User Rules are app-internal settings and do not expose a stable file-backed sync target.",
+        access: "writable",
+        format: "mdc",
+        source_path: "/Users/visual/.cursor/rules",
+        label: "Cursor · rules",
+        source_confidence: "certified_local_product_behavior",
       },
       {
         id: "tool-skills",
@@ -288,7 +287,7 @@ const toolSelectorManyTools = [
   },
   {
     id: "trae",
-    name: "Trae",
+    name: "TRAE",
     detected: true,
     config_dir: "/Users/visual/.trae",
     skills_dir: "",
@@ -934,6 +933,15 @@ function mcpConfigSourcesFixture(toolId) {
 }
 
 function managedRulesStateFixture() {
+  if (getVisualVerificationState() === "rules-tool-override") {
+    return {
+      summary: { managed_targets: 2, requires_sync_targets: 0, drifted_targets: 0, unresolved_targets: 0, pending_source_rule_sets: 0 },
+      targets: [
+        { tool_id: "codex", tool_name: "Codex", target_path:"/Users/visual/.codex/AGENTS.override.md", classification:"in_sync", reason:"in_sync", can_write:true },
+        { tool_id:"claude-code", tool_name:"Claude Code", target_path:"/Users/visual/.claude/CLAUDE.md", classification:"in_sync", reason:"in_sync", can_write:true },
+      ]
+    };
+  }
   if (getVisualVerificationState() === "rule-missing-file") {
     return {
       summary: {
@@ -1067,6 +1075,13 @@ const commandFixtures = {
     if (usesExtendedToolSet()) {
       tools.push(...clone(toolSelectorManyTools));
     }
+    if (state === "rules-tool-override") {
+      const codex = tools.find((/** @type {any} */ tool) => tool.id === "codex");
+      const primary = codex?.capabilities?.find((/** @type {any} */ c) => c.id === "global-rule");
+      if (primary) primary.source_path = "/Users/visual/.codex/AGENTS.override.md";
+      codex?.rule_sources?.push({ label: "AGENTS.override.md", path: "/Users/visual/.codex/AGENTS.override.md",
+        group: "Global", content: "# Local overrides\n\nApply team conventions." });
+    }
     if (state === "rules-tool-multiple") {
       const codex = tools.find((/** @type {any} */ tool) => tool.id === "codex");
       if (codex) {
@@ -1151,11 +1166,12 @@ const commandFixtures = {
 	  list_default_rules: () => clone(defaultRules),
 	  save_default_rule: () => true,
 	  delete_default_rule: () => true,
+  preview_rule_change: ({ toolId, path } = {}) => ({ path, tools: [toolId], warnings: [], revision: "sample", identity: "sample-file" }),
 	  inject_default_rules: () => true,
 	  copy_rule: () => true,
 	  read_rule_content: ({ path } = {}) => {
-	    const sources = fixtureTools.flatMap((tool) => tool.rule_sources || []);
-	    return sources.find((source) => source.path === path)?.content || "# Visual rule\n";
+	    const sources = commandFixtures.list_tools().flatMap((/** @type {any} */ tool) => tool.rule_sources || []);
+	    return { identity: "sample-file", content: sources.find((/** @type {any} */ source) => source.path === path)?.content || "# Visual rule\n" };
 	  },
 	  get_default_rule_injection_baselines: () => {
 	    if (getVisualVerificationState() === "rule-issue") {

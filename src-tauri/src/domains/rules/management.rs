@@ -4,6 +4,7 @@ use super::*;
 use crate::adapters::{
     capability_matches_eligible_global_rule_target, ToolCapabilityAccess, ToolRegistry,
 };
+use crate::domains::tools::canonical_active_tool_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -39,28 +40,6 @@ pub(crate) fn all_rule_tool_ids(
     config: &app_config::AppConfig,
 ) -> Vec<String> {
     crate::domains::tools::active_managed_tool_ids_for_config(registry, config)
-}
-
-fn canonical_active_rule_tool_id(
-    registry: &ToolRegistry,
-    config: &app_config::AppConfig,
-    tool_id: &str,
-) -> Result<String, String> {
-    let registry_ids = registry.tool_ids();
-    let canonical = canonical_tool_id(tool_id, &registry_ids);
-    if all_rule_tool_ids(registry, config).contains(&canonical) {
-        Ok(canonical)
-    } else {
-        Err(format!("Tool is not enabled for management: {}", tool_id))
-    }
-}
-
-fn tool_name_map(registry: &ToolRegistry) -> HashMap<String, String> {
-    registry
-        .detect_all()
-        .into_iter()
-        .map(|tool| (tool.id, tool.name))
-        .collect()
 }
 
 pub(crate) fn extract_managed_block(existing: &str) -> ManagedBlockParse {
@@ -159,7 +138,7 @@ fn active_pending_rule_targets(
     )
 }
 
-fn persisted_rule_relationship_tool_ids(
+pub(super) fn persisted_rule_relationship_tool_ids(
     rule: &app_config::DefaultRule,
     all_tool_ids: &[String],
 ) -> Vec<String> {
@@ -381,42 +360,27 @@ fn classify_target(
             true,
             Some(message),
         ),
+        // A saved rule can already be on disk even if this installation never injected it.
         (Some(expected), ManagedBlockParse::Present(current_block))
             if managed_blocks_equivalent(&current_block, expected) =>
         {
-            if source_pending {
-                (
-                    ManagedRuleTargetClassification::RequiresSync,
-                    ManagedRuleTargetReason::PendingSource,
-                    true,
-                    None,
-                )
-            } else {
-                (
-                    ManagedRuleTargetClassification::InSync,
-                    ManagedRuleTargetReason::InSync,
-                    true,
-                    None,
-                )
-            }
+            (
+                ManagedRuleTargetClassification::InSync,
+                ManagedRuleTargetReason::InSync,
+                true,
+                None,
+            )
         }
-        (Some(_), ManagedBlockParse::Present(_)) => {
+        (Some(_), ManagedBlockParse::Present(_)) => (
+            ManagedRuleTargetClassification::Drifted,
             if source_pending {
-                (
-                    ManagedRuleTargetClassification::Drifted,
-                    ManagedRuleTargetReason::PendingSource,
-                    true,
-                    None,
-                )
+                ManagedRuleTargetReason::PendingSource
             } else {
-                (
-                    ManagedRuleTargetClassification::Drifted,
-                    ManagedRuleTargetReason::ManagedBlockDrift,
-                    true,
-                    None,
-                )
-            }
-        }
+                ManagedRuleTargetReason::ManagedBlockDrift
+            },
+            true,
+            None,
+        ),
         (Some(_), ManagedBlockParse::Missing) => (
             ManagedRuleTargetClassification::RequiresSync,
             ManagedRuleTargetReason::MissingManagedBlock,
@@ -450,8 +414,13 @@ pub(crate) fn get_managed_rules_state_for_config(
     let mut normalized_config = config.clone();
     crate::platform::tool_catalog::normalization::normalize_config(&mut normalized_config);
     let config = &normalized_config;
-    let all_tool_ids = all_rule_tool_ids(registry, config);
-    let tool_names = tool_name_map(registry);
+    // Detection probes every tool on disk, so take ids and names from a single pass.
+    let detected_tools = registry.detect_all_for_config(config);
+    let all_tool_ids = crate::domains::tools::active_managed_tool_ids(&detected_tools, config);
+    let tool_names: HashMap<String, String> = detected_tools
+        .into_iter()
+        .map(|tool| (tool.id, tool.name))
+        .collect();
     let mut rule_sets = vec![];
     let mut target_rule_ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut target_rule_names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -572,43 +541,18 @@ pub(crate) fn get_managed_rules_state_for_config(
             });
             continue;
         }
-        if !target_path_buf.exists() && !capability.can_write {
-            targets.push(ManagedRuleTargetState {
-                tool_id: tool_id.clone(),
-                tool_name: tool_names
-                    .get(&tool_id)
-                    .cloned()
-                    .unwrap_or_else(|| tool_id.clone()),
-                target_path: Some(target_path_raw),
-                rule_set_ids: target_rule_ids
-                    .get(&tool_id)
-                    .map(|ids| ids.iter().cloned().collect())
-                    .unwrap_or_default(),
-                rule_set_names: target_rule_names
-                    .get(&tool_id)
-                    .map(|ids| ids.iter().cloned().collect())
-                    .unwrap_or_default(),
-                classification: ManagedRuleTargetClassification::Unresolved,
-                reason: ManagedRuleTargetReason::FileMissing,
-                can_read: capability.can_read,
-                can_write: capability.can_write,
-                source_pending,
-                has_managed_block: false,
-                expected_block,
-                current_block: None,
-                message: Some("Rule target file does not exist".to_string()),
-            });
-            continue;
-        }
-        let target_exists = target_path_buf.exists();
-        let file_content = if target_exists {
-            std::fs::read_to_string(&target_path_buf)
-        } else {
-            Ok(String::new())
-        };
-        let current = match file_content {
-            Ok(content) => extract_managed_block(&content),
+        // exists() also returns false on lookup errors. Only a missing writable file can be created.
+        let (current, target_exists) = match std::fs::read_to_string(&target_path_buf) {
+            Ok(content) => (extract_managed_block(&content), true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && capability.can_write => {
+                (ManagedBlockParse::Missing, false)
+            }
             Err(err) => {
+                let reason = if err.kind() == std::io::ErrorKind::NotFound {
+                    ManagedRuleTargetReason::FileMissing
+                } else {
+                    ManagedRuleTargetReason::UnreadableTarget
+                };
                 targets.push(ManagedRuleTargetState {
                     tool_id: tool_id.clone(),
                     tool_name: tool_names
@@ -625,7 +569,7 @@ pub(crate) fn get_managed_rules_state_for_config(
                         .map(|ids| ids.iter().cloned().collect())
                         .unwrap_or_default(),
                     classification: ManagedRuleTargetClassification::Unresolved,
-                    reason: ManagedRuleTargetReason::UnreadableTarget,
+                    reason,
                     can_read: capability.can_read,
                     can_write: capability.can_write,
                     source_pending,
@@ -681,16 +625,10 @@ pub(crate) fn get_managed_rules_state_for_config(
         });
     }
 
-    let unmanaged_tool_rule_count = registry
-        .detect_all()
-        .into_iter()
-        .map(|tool| tool.rule_sources.len())
-        .sum();
     let summary = summarize_managed_state(&rule_sets, &targets);
     ManagedRulesState {
         rule_sets,
         targets,
-        unmanaged_tool_rule_count,
         summary,
     }
 }
@@ -744,7 +682,7 @@ pub(crate) fn adopt_rule_management_targets_domain(
         .position(|rule| rule.id == rule_id)
         .ok_or_else(|| format!("Rule set not found: {}", rule_id))?;
     for tool_id in &requested {
-        match validate_writable_target(registry, &config, tool_id) {
+        match validate_writable_target(registry, &config, tool_id, &all_tool_ids) {
             Ok(()) => succeeded.push(tool_id.clone()),
             Err(message) => failed.push(ManagedRulesActionFailure {
                 tool_id: tool_id.clone(),
@@ -782,7 +720,7 @@ pub(crate) fn sync_managed_rule_targets_domain(
     let config = app_config::load_config();
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for tool_id in &requested {
-        let canonical_tool_id = match canonical_active_rule_tool_id(registry, &config, tool_id) {
+        let canonical_tool_id = match canonical_active_tool_id(registry, &config, tool_id) {
             Ok(canonical) => canonical,
             Err(message) => {
                 failed.push(ManagedRulesActionFailure {
@@ -815,13 +753,24 @@ pub(crate) fn sync_managed_rule_targets_domain(
         group_tool_ids.sort();
         group_tool_ids.dedup();
     }
-    for group_tool_ids in groups.values() {
+    for (path, group_tool_ids) in &groups {
         let primary_tool_id = group_tool_ids[0].clone();
-        match inject_default_rules_for_tools_domain(
+        let result = preview::inspect(
             registry,
-            primary_tool_id.clone(),
-            group_tool_ids.clone(),
-        ) {
+            &primary_tool_id,
+            path,
+            preview::Operation::Inject,
+            "",
+        )
+        .and_then(|review| {
+            if !review.warnings.is_empty()
+                || !review.tools.iter().all(|t| group_tool_ids.contains(t))
+            {
+                return Err("preview_required".into());
+            }
+            preview::apply_injection(review, &primary_tool_id)
+        });
+        match result {
             Ok(_) => succeeded.extend(group_tool_ids.iter().cloned()),
             Err(message) => failed.push(ManagedRulesActionFailure {
                 tool_id: primary_tool_id,
@@ -847,6 +796,7 @@ pub(crate) fn leave_rule_management_targets_domain(
     tool_ids: Vec<String>,
     remove_managed_block: bool,
     dry_run: bool,
+    mut checked: Option<preview::Preview>,
 ) -> Result<ManagedRulesActionResult, String> {
     let requested = unique_sorted(tool_ids);
     let mut config = app_config::load_config();
@@ -860,15 +810,38 @@ pub(crate) fn leave_rule_management_targets_domain(
     let mut succeeded = vec![];
 
     for tool_id in &requested {
-        if let Err(message) = validate_writable_target(registry, &config, tool_id) {
+        if let Err(message) = validate_writable_target(registry, &config, tool_id, &all_tool_ids) {
             failed.push(ManagedRulesActionFailure {
                 tool_id: tool_id.clone(),
                 message,
             });
             continue;
         }
+        if remove_managed_block {
+            let id = canonical_tool_id(tool_id, &all_tool_ids);
+            let target = resolve_effective_global_rule_target(registry, &config, &id)
+                .ok_or("No injection target")?;
+            let owners = preview::owners(
+                registry,
+                &config,
+                &all_tool_ids,
+                Path::new(&target.expanded_key()),
+            );
+            if owners != vec![(id, rule_id.clone())] || rule_id != "common_rule" {
+                failed.push(ManagedRulesActionFailure {
+                    tool_id: tool_id.clone(),
+                    message: "shared_block".into(),
+                });
+                continue;
+            }
+        }
         if remove_managed_block && !dry_run {
-            if let Err(message) = remove_managed_block_from_target(registry, &config, tool_id) {
+            if let Err(message) = remove_managed_block_from_target(
+                registry,
+                &config,
+                &canonical_tool_id(tool_id, &all_tool_ids),
+                checked.take(),
+            ) {
                 failed.push(ManagedRulesActionFailure {
                     tool_id: tool_id.clone(),
                     message,
@@ -909,31 +882,56 @@ fn remove_managed_block_from_target(
     registry: &ToolRegistry,
     config: &app_config::AppConfig,
     tool_id: &str,
+    checked: Option<preview::Preview>,
 ) -> Result<(), String> {
     let target = resolve_effective_global_rule_target(registry, config, tool_id)
         .ok_or_else(|| format!("No injection target configured for {}", tool_id))?;
     let expanded = shellexpand::tilde(&target.raw_path).to_string();
     let path = PathBuf::from(expanded);
-    if !path.exists() {
-        return Ok(());
+    use crate::platform::config_writeback::{Snapshot, STALE_EDIT};
+    let snapshot = match checked {
+        Some(p) if p.path == path => p.snapshot.ok_or(STALE_EDIT)?,
+        Some(_) => return Err(STALE_EDIT.into()),
+        None if !path.exists() => return Ok(()),
+        None => Snapshot::open_direct(&path)?,
+    };
+    let existing = &snapshot.content;
+    let block = match extract_managed_block(existing) {
+        ManagedBlockParse::Malformed(message) => {
+            return Err(format!("Managed rule markers are malformed: {}", message))
+        }
+        ManagedBlockParse::Missing => return Ok(()),
+        ManagedBlockParse::Present(block) => block,
+    };
+    let active = all_rule_tool_ids(registry, config);
+    let expected = build_managed_rules_block(
+        &community_default_rules(&config.default_rules),
+        tool_id,
+        &active,
+    );
+    if !expected.is_some_and(|text| managed_blocks_equivalent(&block, &text)) {
+        return Err("changed_block".into());
     }
-    let existing = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    if let ManagedBlockParse::Malformed(message) = extract_managed_block(&existing) {
-        return Err(format!("Managed rule markers are malformed: {}", message));
+    let cleaned = remove_block(existing);
+    if crate::platform::tool_catalog::registry::is_workbuddy(tool_id)
+        && target.source == EffectiveGlobalRuleTargetSource::CertifiedDefault
+    {
+        let adapter = registry.get_adapter(tool_id).ok_or("Missing WorkBuddy adapter")?;
+        crate::adapters::workbuddy::check_default(&adapter.config_dir(), &path)?;
     }
-    let cleaned = remove_block(&existing);
-    if cleaned != existing {
-        std::fs::write(&path, cleaned).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    preview::replace(&path, tool_id, Some(&snapshot), &cleaned)
 }
 
-fn validate_writable_target(
+pub(super) fn validate_writable_target(
     registry: &ToolRegistry,
     config: &app_config::AppConfig,
     tool_id: &str,
+    active: &[String],
 ) -> Result<(), String> {
-    let canonical_tool_id = canonical_active_rule_tool_id(registry, config, tool_id)?;
+    let canonical_tool_id = canonical_tool_id(tool_id, active);
+    if !active.contains(&canonical_tool_id) {
+        return Err(format!("Tool is not enabled for management: {}", tool_id));
+    }
     let target = resolve_effective_global_rule_target(registry, config, &canonical_tool_id)
         .ok_or_else(|| format!("No injection target configured for {}", tool_id))?;
     let expanded = shellexpand::tilde(&target.raw_path).to_string();
@@ -1384,6 +1382,7 @@ mod tests {
             &config,
             "tool-b".to_string(),
             vec!["tool-b".to_string()],
+            None,
         );
 
         assert!(result.unwrap_err().contains("not enabled"));
@@ -1466,13 +1465,20 @@ mod tests {
         let preview_state = get_managed_rules_state_for_config(&present_registry, &config);
         assert_eq!(preview_state.targets.len(), 1);
 
-        assert!(canonical_active_rule_tool_id(&absent_registry, &config, "tool-a").is_err());
-        assert!(validate_writable_target(&absent_registry, &config, "tool-a").is_err());
+        assert!(canonical_active_tool_id(&absent_registry, &config, "tool-a").is_err());
+        assert!(validate_writable_target(
+            &absent_registry,
+            &config,
+            "tool-a",
+            &all_rule_tool_ids(&absent_registry, &config)
+        )
+        .is_err());
         let result = inject_default_rules_for_tools_with_config(
             &absent_registry,
             &config,
             "tool-a".to_string(),
             vec!["tool-a".to_string()],
+            None,
         );
 
         assert!(result.unwrap_err().contains("not enabled"));
@@ -1536,6 +1542,50 @@ mod tests {
             state.targets[0].classification,
             ManagedRuleTargetClassification::InSync
         );
+    }
+
+    #[test]
+    fn scan_uses_actual_blocks_when_the_saved_rule_differs_from_its_baseline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path_a = tmp.path().join("A.md");
+        let path_b = tmp.path().join("B.md");
+        let registry = ToolRegistry::from_adapters_for_tests(vec![
+            Box::new(RuleStateTestAdapter::new(
+                "tool-a",
+                ToolCapabilityAccess::Writable,
+                path_a.to_string_lossy().into_owned(),
+            )),
+            Box::new(RuleStateTestAdapter::new(
+                "tool-b",
+                ToolCapabilityAccess::Writable,
+                path_b.to_string_lossy().into_owned(),
+            )),
+        ]);
+        let mut config = test_config(&path_a, default_rule(None, "already on disk"));
+        config.default_rule_injection_baselines.common_rule =
+            rule_fingerprint(&default_rule(None, "previous"));
+        let block = format!("{MARKER_START}\n## Global\n\nalready on disk\n{MARKER_END}");
+        std::fs::write(&path_a, format!("local text\n{block}")).unwrap();
+        std::fs::write(&path_b, block.replace("already on disk", "previous")).unwrap();
+
+        let mixed = get_managed_rules_state_for_config(&registry, &config);
+        assert_eq!(mixed.summary.affected_tool_ids, ["tool-b"]);
+        assert_eq!(mixed.summary.in_sync_targets, 1);
+        assert_eq!(mixed.summary.drifted_targets, 1);
+        assert_eq!(mixed.targets[0].reason, ManagedRuleTargetReason::InSync);
+        assert_eq!(
+            mixed.targets[1].reason,
+            ManagedRuleTargetReason::PendingSource
+        );
+
+        let legacy = block
+            .replace(MARKER_START, LEGACY_MARKER_START)
+            .replace(MARKER_END, LEGACY_MARKER_END);
+        std::fs::write(&path_b, &legacy).unwrap();
+        let matching = get_managed_rules_state_for_config(&registry, &config);
+        assert_eq!(matching.summary.in_sync_targets, 2);
+        assert!(matching.summary.affected_tool_ids.is_empty());
+        assert_eq!(std::fs::read_to_string(path_b).unwrap(), legacy);
     }
 
     #[test]
@@ -1645,6 +1695,30 @@ mod tests {
             by_tool["tool-c"].classification,
             ManagedRuleTargetClassification::RequiresSync
         );
+    }
+
+    #[test]
+    fn scan_does_not_suggest_creation_when_a_parent_is_not_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("not-a-directory");
+        std::fs::write(&parent, "local file").unwrap();
+        let path = parent.join("RULES.md");
+        let registry =
+            ToolRegistry::from_adapters_for_tests(vec![Box::new(RuleStateTestAdapter::new(
+                "tool-a",
+                ToolCapabilityAccess::Writable,
+                path.to_string_lossy().into_owned(),
+            ))]);
+        let config = test_config(&path, default_rule(None, "managed"));
+
+        let state = get_managed_rules_state_for_config(&registry, &config);
+
+        assert_eq!(
+            state.targets[0].reason,
+            ManagedRuleTargetReason::UnreadableTarget
+        );
+        assert_eq!(state.summary.unresolved_targets, 1);
+        assert_eq!(state.summary.requires_sync_targets, 0);
     }
 
     #[test]
@@ -1904,7 +1978,6 @@ mod tests {
         let state = get_managed_rules_state_for_config(&registry, &config);
 
         assert!(state.targets.is_empty());
-        assert_eq!(state.unmanaged_tool_rule_count, 1);
         assert_eq!(state.summary.managed_targets, 0);
     }
 
@@ -2007,7 +2080,7 @@ mod tests {
             default_rule(Some(vec!["tool-a".to_string()]), "managed"),
         );
 
-        let result = remove_managed_block_from_target(&registry, &config, "tool-a");
+        let result = remove_managed_block_from_target(&registry, &config, "tool-a", None);
 
         assert!(result.unwrap_err().contains("malformed"));
         assert_eq!(std::fs::read_to_string(&rule_path).unwrap(), malformed);

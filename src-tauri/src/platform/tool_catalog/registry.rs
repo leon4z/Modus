@@ -152,15 +152,11 @@ const TRAE_CAPABILITIES: &[ToolCapabilityDefinition] = &[];
 
 const TRAE_CN_CAPABILITIES: &[ToolCapabilityDefinition] = &[];
 
-const TRAE_SOLO_CAPABILITIES: &[ToolCapabilityDefinition] = &[];
-
-const TRAE_SOLO_CN_CAPABILITIES: &[ToolCapabilityDefinition] = &[];
-
 const DEFINITIONS: &[ToolDefinition] = &[
     ToolDefinition {
         id: "cursor",
-        aliases: &[],
-        name: "Cursor",
+        aliases: &["grok-build", "grok"],
+        name: "Grok Build",
         icon: "cursor",
         config_dir: PathTemplate::Home(".cursor"),
         skills_dir: None,
@@ -246,6 +242,17 @@ const DEFINITIONS: &[ToolDefinition] = &[
         capabilities: QODER_CAPABILITIES,
     },
     ToolDefinition {
+        id: "qoder-cn",
+        aliases: &["qoderclicn", "qodercn"],
+        name: "Qoder CN",
+        icon: "qoder",
+        config_dir: PathTemplate::Home(".qoder-cn"),
+        skills_dir: None,
+        supports_generic_skills: false,
+        allow_external_generic_symlink: false,
+        capabilities: QODER_CAPABILITIES,
+    },
+    ToolDefinition {
         id: "opencode",
         aliases: &["open-code", "open_code"],
         name: "OpenCode",
@@ -273,6 +280,17 @@ const DEFINITIONS: &[ToolDefinition] = &[
         name: "WorkBuddy",
         icon: "workbuddy",
         config_dir: PathTemplate::Home(".workbuddy"),
+        skills_dir: None,
+        supports_generic_skills: false,
+        allow_external_generic_symlink: false,
+        capabilities: WORKBUDDY_CAPABILITIES,
+    },
+    ToolDefinition {
+        id: "workbuddy-ai",
+        aliases: &["workbuddy_ai"],
+        name: "WorkBuddy AI",
+        icon: "workbuddy",
+        config_dir: PathTemplate::Home(".workbuddy-ai"),
         skills_dir: None,
         supports_generic_skills: false,
         allow_external_generic_symlink: false,
@@ -347,7 +365,7 @@ const DEFINITIONS: &[ToolDefinition] = &[
     ToolDefinition {
         id: "trae",
         aliases: &[],
-        name: "Trae",
+        name: "TRAE",
         icon: "trae",
         config_dir: PathTemplate::Home(".trae"),
         skills_dir: None,
@@ -358,35 +376,13 @@ const DEFINITIONS: &[ToolDefinition] = &[
     ToolDefinition {
         id: "trae-cn",
         aliases: &["trae_cn"],
-        name: "Trae CN",
+        name: "TRAE CN",
         icon: "trae",
         config_dir: PathTemplate::Home(".trae-cn"),
         skills_dir: None,
         supports_generic_skills: false,
         allow_external_generic_symlink: false,
         capabilities: TRAE_CN_CAPABILITIES,
-    },
-    ToolDefinition {
-        id: "trae-solo",
-        aliases: &["trae_solo"],
-        name: "Trae Solo",
-        icon: "trae",
-        config_dir: PathTemplate::Home(".trae"),
-        skills_dir: None,
-        supports_generic_skills: false,
-        allow_external_generic_symlink: false,
-        capabilities: TRAE_SOLO_CAPABILITIES,
-    },
-    ToolDefinition {
-        id: "trae-solo-cn",
-        aliases: &["trae_solo_cn"],
-        name: "Trae Solo CN",
-        icon: "trae",
-        config_dir: PathTemplate::Home(".trae-cn"),
-        skills_dir: None,
-        supports_generic_skills: false,
-        allow_external_generic_symlink: false,
-        capabilities: TRAE_SOLO_CN_CAPABILITIES,
     },
     ToolDefinition {
         id: "windsurf",
@@ -419,6 +415,14 @@ pub(crate) fn known_ids() -> Vec<String> {
         .iter()
         .map(|definition| definition.id.to_string())
         .collect()
+}
+
+pub(crate) fn is_workbuddy(tool_id: &str) -> bool {
+    matches!(tool_id, "workbuddy" | "workbuddy-ai")
+}
+
+pub(crate) fn is_trae_desktop(tool_id: &str) -> bool {
+    matches!(tool_id, "trae" | "trae-cn")
 }
 
 pub(crate) fn uses_bounded_user_sources(tool_id: &str) -> bool {
@@ -502,8 +506,6 @@ mod tests {
         assert_eq!(canonical_id("hermes"), "hermes-agent");
         assert_eq!(canonical_id("pi_agent"), "pi-agent");
         assert_eq!(canonical_id("pi"), "pi-agent");
-        assert_eq!(canonical_id("trae_solo"), "trae-solo");
-        assert_eq!(canonical_id("trae_solo_cn"), "trae-solo-cn");
         assert_eq!(canonical_id("codex"), "codex");
     }
 
@@ -561,14 +563,14 @@ mod tests {
         for tool_id in [
             "cursor",
             "qoder",
+            "qoder-cn",
             "opencode",
             "codebuddy",
             "hermes-agent",
             "workbuddy",
+            "workbuddy-ai",
             "trae",
             "trae-cn",
-            "trae-solo",
-            "trae-solo-cn",
         ] {
             let tool = definition(tool_id).unwrap();
             assert!(
@@ -611,33 +613,6 @@ mod tests {
         assert!(
             trae_cn.capabilities.is_empty(),
             "Trae CN runtime capabilities are owned by the adapter boundary"
-        );
-        let trae_solo = definition("trae_solo").unwrap();
-        assert_eq!(trae_solo.id, "trae-solo");
-        assert_eq!(
-            trae_solo.config_dir.resolve_string(&home),
-            "/Users/example/.trae"
-        );
-        assert!(trae_solo.skills_dir.is_none());
-        assert!(!trae_solo.supports_generic_skills);
-        assert!(!trae_solo.allow_external_generic_symlink);
-        assert!(
-            trae_solo.capabilities.is_empty(),
-            "Trae Solo runtime capabilities are owned by the adapter boundary"
-        );
-
-        let trae_solo_cn = definition("trae-solo-cn").unwrap();
-        assert_eq!(trae_solo_cn.id, "trae-solo-cn");
-        assert_eq!(
-            trae_solo_cn.config_dir.resolve_string(&home),
-            "/Users/example/.trae-cn"
-        );
-        assert!(trae_solo_cn.skills_dir.is_none());
-        assert!(!trae_solo_cn.supports_generic_skills);
-        assert!(!trae_solo_cn.allow_external_generic_symlink);
-        assert!(
-            trae_solo_cn.capabilities.is_empty(),
-            "Trae Solo CN runtime capabilities are owned by the adapter boundary"
         );
     }
 

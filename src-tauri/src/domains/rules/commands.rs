@@ -6,15 +6,47 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::State;
 
+use super::preview::Operation;
+
+#[tauri::command]
+pub fn preview_rule_change(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    tool_id: String,
+    path: String,
+    operation: Operation,
+    content: String,
+) -> Result<preview::Preview, String> {
+    let registry = registry.lock().unwrap();
+    preview::inspect(&registry, &tool_id, &path, operation, &content)
+}
+
 #[tauri::command]
 pub fn write_rule(
     registry: State<'_, Mutex<ToolRegistry>>,
     tool_id: String,
     path: String,
     content: String,
-) -> Result<(), String> {
+    expected_content: String,
+    revision: String,
+) -> Result<Option<String>, String> {
     let registry = registry.lock().unwrap();
-    write_rule_domain(&registry, tool_id, path, content)
+    let checked = preview::verify(
+        &registry,
+        &tool_id,
+        &path,
+        Operation::Save,
+        &content,
+        &revision,
+    )?;
+    files::save_snapshot(
+        &registry,
+        &tool_id,
+        &path,
+        &content,
+        &expected_content,
+        checked.snapshot,
+    )?;
+    Ok(preview::identity(&checked.path).ok())
 }
 
 #[tauri::command]
@@ -23,9 +55,19 @@ pub fn create_rule_file(
     tool_id: String,
     path: String,
     content: String,
-) -> Result<(), String> {
+    revision: String,
+) -> Result<Option<String>, String> {
     let registry = registry.lock().unwrap();
-    create_rule_file_domain(&registry, tool_id, path, content)
+    let checked = preview::verify(
+        &registry,
+        &tool_id,
+        &path,
+        Operation::Create,
+        &content,
+        &revision,
+    )?;
+    create_rule_file_domain(&registry, tool_id, path, content)?;
+    Ok(preview::identity(&checked.path).ok())
 }
 
 #[tauri::command]
@@ -44,9 +86,23 @@ pub fn delete_rule_entry(
     tool_id: String,
     path: String,
     dry_run: bool,
+    revision: Option<String>,
 ) -> Result<RuleFileChangePreview, String> {
     let registry = registry.lock().unwrap();
-    delete_rule_entry_domain(&registry, tool_id, path, dry_run)
+    if dry_run {
+        return plan_rule_delete(&registry, tool_id, path);
+    }
+    let checked = preview::verify(
+        &registry,
+        &tool_id,
+        &path,
+        Operation::Delete,
+        "",
+        revision.as_deref().unwrap_or(""),
+    )?;
+    let entry = checked.entry.ok_or("missing deletion preview")?;
+    entry.apply(&tool_id)?;
+    Ok(entry.listing)
 }
 
 #[tauri::command]
@@ -55,22 +111,57 @@ pub fn rename_rule_entry(
     tool_id: String,
     path: String,
     new_name: String,
+    revision: String,
 ) -> Result<String, String> {
     let registry = registry.lock().unwrap();
-    rename_rule_entry_domain(&registry, tool_id, path, new_name)
+    let checked = preview::verify(
+        &registry,
+        &tool_id,
+        &path,
+        Operation::Rename,
+        &new_name,
+        &revision,
+    )?;
+    checked
+        .entry
+        .ok_or("missing rename preview")?
+        .apply(&tool_id)
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
 pub fn copy_rule(
     registry: State<'_, Mutex<ToolRegistry>>,
-    _source_tool_id: String,
+    source_tool_id: String,
+    revision: String,
     target_tool_id: String,
     target_path: String,
     content: String,
     append: bool,
 ) -> Result<(), String> {
     let registry = registry.lock().unwrap();
-    copy_rule_domain(&registry, target_tool_id, target_path, content, append)
+    crate::platform::tool_catalog::availability::require_tool(&source_tool_id)?;
+    let op = if append {
+        Operation::Append
+    } else {
+        Operation::Copy
+    };
+    let checked = preview::verify(
+        &registry,
+        &target_tool_id,
+        &target_path,
+        op,
+        &content,
+        &revision,
+    )?;
+    files::copy_snapshot(
+        &registry,
+        &target_tool_id,
+        &target_path,
+        &content,
+        append,
+        checked.snapshot,
+    )
 }
 
 #[tauri::command]
@@ -83,17 +174,17 @@ pub fn diff_rules(
     diff_rules_domain(left_content, left_label, right_content, right_label)
 }
 
-#[tauri::command]
-pub fn read_rule_content(path: String) -> Result<String, String> {
+#[tauri::command(async)]
+pub fn read_rule_content(path: String) -> Result<OpenedRule, String> {
     read_rule_content_domain(path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_default_rules() -> Vec<app_config::DefaultRule> {
     list_default_rules_domain()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_default_rule_injection_baselines() -> app_config::DefaultRuleInjectionBaselines {
     get_default_rule_injection_baselines_domain()
 }
@@ -119,12 +210,22 @@ pub fn delete_default_rule(rule_id: String) -> Result<(), String> {
 pub fn inject_default_rules(
     registry: State<'_, Mutex<ToolRegistry>>,
     tool_id: String,
+    expected_path: String,
+    revision: String,
 ) -> Result<String, String> {
     let registry = registry.lock().unwrap();
-    inject_default_rules_domain(&registry, tool_id)
+    let checked = preview::verify(
+        &registry,
+        &tool_id,
+        &expected_path,
+        Operation::Inject,
+        "",
+        &revision,
+    )?;
+    preview::apply_injection(checked, &tool_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_managed_rules_state(
     registry: State<'_, Mutex<ToolRegistry>>,
 ) -> Result<ManagedRulesState, String> {
@@ -158,18 +259,36 @@ pub fn leave_rule_management_targets(
     tool_ids: Vec<String>,
     remove_managed_block: bool,
     dry_run: Option<bool>,
+    revision: Option<String>,
+    expected_path: Option<String>,
 ) -> Result<ManagedRulesActionResult, String> {
     let registry = registry.lock().unwrap();
+    let checked = if remove_managed_block && !dry_run.unwrap_or(false) {
+        if tool_ids.len() != 1 || rule_id != "common_rule" {
+            return Err("Invalid rule removal".into());
+        }
+        Some(preview::verify(
+            &registry,
+            &tool_ids[0],
+            expected_path.as_deref().unwrap_or(""),
+            Operation::Remove,
+            "",
+            revision.as_deref().unwrap_or(""),
+        )?)
+    } else {
+        None
+    };
     leave_rule_management_targets_domain(
         &registry,
         rule_id,
         tool_ids,
         remove_managed_block,
         dry_run.unwrap_or(false),
+        checked,
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_injection_targets() -> HashMap<String, String> {
     get_injection_targets_domain()
 }

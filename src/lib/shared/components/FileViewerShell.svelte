@@ -223,7 +223,7 @@
     overflow: hidden;
     background: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-radius: 12px;
+    border-radius: var(--radius-panel);
     --file-viewer-header-height: 48px;
   }
   .file-viewer-navigation {
@@ -232,7 +232,7 @@
     min-height: 0;
     min-width: 0;
     display: flex;
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-group);
   }
   .file-viewer-navigation-resize {
     width: 12px;
@@ -256,15 +256,14 @@
     justify-content: center;
     padding: 0;
     border: none;
-    border-radius: 8px;
+    border-radius: 50%;
     background: transparent;
     color: var(--color-text-muted);
     cursor: pointer;
     box-sizing: border-box;
-    opacity: 0.42;
     box-shadow: none;
     -webkit-app-region: no-drag;
-    transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease;
   }
   .file-viewer-navigation-boundary-control {
     position: absolute;
@@ -278,12 +277,10 @@
   .file-viewer-navigation-boundary-toggle:hover {
     background: var(--bg-hover);
     color: var(--color-text-main);
-    opacity: 1;
   }
   .file-viewer-navigation-boundary-toggle:focus-visible {
-    outline: 1px solid var(--toolbar-control-border-active);
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
-    opacity: 1;
   }
   .navigation-collapsed .file-viewer-navigation-boundary-control {
     left: 8px;
@@ -306,7 +303,6 @@
     min-height: var(--file-viewer-header-height);
     padding: 6px 16px;
     border-bottom: 1px solid var(--border-color);
-    background: var(--bg-panel);
     box-sizing: border-box;
   }
   .navigation-collapsed .file-viewer-titlebar {
@@ -346,7 +342,7 @@
     color: var(--color-text-main);
   }
   .file-viewer-back-btn:focus-visible {
-    outline: 2px solid var(--border-active);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
   .file-viewer-back-btn:disabled {
@@ -395,7 +391,7 @@
     opacity: 0.82;
   }
   .file-viewer-subtitle.mono {
-    font-family: SFMono-Regular, Consolas, monospace;
+    font-family: var(--font-mono);
   }
   .file-viewer-mode,
   .file-viewer-badge {
@@ -405,14 +401,14 @@
     min-height: 20px;
     padding: 0 7px;
     border-radius: 999px;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     color: var(--color-text-muted);
     background: var(--bg-subtle);
   }
   .file-viewer-mode {
-    color: #b45309;
-    background: rgba(245, 158, 11, 0.12);
+    color: var(--color-warning);
+    background: color-mix(in srgb, var(--color-warning) 12%, transparent);
   }
   .file-viewer-actions {
     display: inline-flex;
@@ -432,9 +428,7 @@
     align-items: center;
     gap: 8px;
     min-height: 42px;
-    padding: 8px 18px;
-    border-bottom: 1px solid var(--border-color);
-    background: var(--bg-card);
+    padding: 8px 16px 0;
     box-sizing: border-box;
   }
   .file-viewer-content {

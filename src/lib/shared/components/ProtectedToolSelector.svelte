@@ -1,4 +1,5 @@
 <script>
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { onDestroy, onMount, tick } from "svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
@@ -83,6 +84,7 @@
 
 <div
   bind:this={rootElement}
+  use:slidingPill
   class="tool-selector-capsule {className}"
   data-mode={mode}
   role="group"
@@ -133,13 +135,13 @@
     min-height: var(--header-ghost-control-size, 32px);
     padding: 2px;
     color: var(--color-text-muted);
-    background: var(--bg-elevated-subtle);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
+    background: var(--toolbar-pill-bg);
+    border-radius: 999px;
     box-sizing: border-box;
     overflow: visible;
     flex: 0 0 auto;
     -webkit-app-region: no-drag;
+    box-shadow: var(--toolbar-pill-shadow);
   }
 
   .tool-selector-capsule[data-mode="icon"] {
@@ -164,16 +166,16 @@
     min-width: 36px;
     height: 28px;
     padding: 0 10px;
-    color: var(--color-text-muted);
+    color: var(--color-text-main);
     background: transparent;
     border: 0;
-    border-radius: 9px;
+    border-radius: 999px;
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 400;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+    transition: background 0.15s ease;
     box-sizing: border-box;
     flex: 0 0 auto;
   }
@@ -189,7 +191,6 @@
   }
 
   .tool-selector-capsule__segment:hover {
-    color: var(--color-text-main);
     background: var(--bg-hover);
   }
 
@@ -199,10 +200,7 @@
   }
 
   .tool-selector-capsule__segment.is-active {
-    color: var(--color-text-main);
-    background: var(--bg-card);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-    font-weight: 600;
+    background: var(--toolbar-pill-selected);
   }
 
   .tool-selector-capsule__segment:disabled {
@@ -218,8 +216,4 @@
     min-width: 0;
   }
 
-  :global([data-theme="dark"]) .tool-selector-capsule__segment.is-active {
-    background: var(--bg-card);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-  }
 </style>

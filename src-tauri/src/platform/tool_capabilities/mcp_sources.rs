@@ -10,7 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod antigravity_json;
-mod cordis;
+pub(crate) mod cordis;
+mod source_text;
 
 #[derive(Default)]
 pub(crate) struct ParsedMcpSource {
@@ -87,17 +88,6 @@ fn json_value_at_path<'a>(value: &'a JsonValue, path: &[String]) -> Option<&'a J
     Some(current)
 }
 
-fn json_value_at_path_mut<'a>(
-    value: &'a mut JsonValue,
-    path: &[String],
-) -> Option<&'a mut JsonValue> {
-    let mut current = value;
-    for segment in path {
-        current = current.get_mut(segment)?;
-    }
-    Some(current)
-}
-
 fn json_mcp_servers<'a>(
     value: &'a JsonValue,
     raw_source_path: &str,
@@ -105,22 +95,6 @@ fn json_mcp_servers<'a>(
     for path in candidate_paths(raw_source_path) {
         if let Some(servers) = json_value_at_path(value, &path).and_then(|value| value.as_object())
         {
-            return Some((servers, path));
-        }
-    }
-    None
-}
-
-fn json_mcp_servers_mut<'a>(
-    value: &'a mut JsonValue,
-    raw_source_path: &str,
-) -> Option<(&'a mut JsonMap<String, JsonValue>, Vec<String>)> {
-    for path in candidate_paths(raw_source_path) {
-        if json_value_at_path(value, &path)
-            .and_then(|value| value.as_object())
-            .is_some()
-        {
-            let servers = json_value_at_path_mut(value, &path)?.as_object_mut()?;
             return Some((servers, path));
         }
     }
@@ -230,6 +204,92 @@ pub(crate) fn parse_mcp_source_for_capability(
 }
 
 pub(crate) fn parse_mcp_source_content(capability: &ToolCapability, content: &str) -> Result<ParsedMcpSource, String> {
+    if matches!(capability.id.as_str(), "grok-tui-mcp" | "trae-cli-mcp") {
+        return parse_client_toml(content, capability.id == "trae-cli-mcp");
+    }
+    if capability.id == "shared-mcp-config" {
+        let value = parse_json_value_for_format(&capability.format, content)?;
+        if !value.is_object() || value.get("mcpServers").is_some_and(|map| !map.is_object()) {
+            return Err("malformed: invalid shared MCP configuration".into());
+        }
+        let mut result = ParsedMcpSource::default();
+        if let Some((entries, _)) = json_mcp_servers(&value, &capability.source_path) {
+            for (name, entry) in entries {
+                if entry.is_object() {
+                    result.servers.push(safe_literal_summary(name, entry));
+                } else {
+                    result.has_warnings = true;
+                }
+            }
+        }
+        return Ok(result);
+    }
+    if is_pi_mcp_config(capability) {
+        let mut result = ParsedMcpSource::default();
+        for (name, raw) in json_mcp_entries(content, "mcpServers")? {
+            let Ok(value) = serde_json::from_str::<JsonValue>(raw.get()) else {
+                result.has_warnings = true;
+                continue;
+            };
+            if !value.is_object() {
+                result.has_warnings = true;
+                continue;
+            }
+            let mut summary = safe_literal_summary(&name, &value);
+            match pi_transport(&value) {
+                Ok(transport) => summary.server_type = transport.into(),
+                Err(_) => {
+                    summary.server_type = "unknown".into();
+                    result.has_warnings = true;
+                }
+            }
+            result.servers.push(summary);
+        }
+        return Ok(result);
+    }
+    if let Some(key) = jsonc_mcp_key(&capability.format, &capability.source_path) {
+        let normalized = super::normalize_jsonc(content)?;
+        let (entries, nested) = json_mcp_section(&normalized, &key)?;
+        let mut result = ParsedMcpSource::default();
+        for (name, entry) in entries {
+            let value: JsonValue =
+                serde_json::from_str(entry.get()).map_err(|_| "malformed: MCP entry")?;
+            if !value.is_object() {
+                result.has_warnings = true;
+                continue;
+            }
+            let mut summary = safe_literal_summary(&name, &value);
+            if key == "mcp"
+                || matches!(
+                    capability.id.as_str(),
+                    "qoder-cli-mcp" | "cursor-desktop-mcp"
+                )
+            {
+                let disabled = value.get("disabled").and_then(JsonValue::as_bool) == Some(true);
+                summary.enabled = if nested || capability.id == "qoder-cli-mcp" {
+                    !disabled
+                } else {
+                    value
+                        .get("enabled")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(!disabled)
+                };
+                summary.activation_state = if summary.enabled {
+                    McpServerActivationState::Enabled
+                } else {
+                    McpServerActivationState::Disabled
+                };
+                if value.get("type").is_none() && value.get("url").is_some() {
+                    summary.server_type = "http".into();
+                }
+            }
+            if let Some(env) = value.get("environment").and_then(JsonValue::as_object) {
+                summary.env_keys = env.keys().cloned().collect();
+            }
+            result.servers.push(summary);
+        }
+        return Ok(result);
+    }
     if let Some(source) = cordis::Source::for_capability(capability) {
         let entries = source.entries(content)?;
         return Ok(ParsedMcpSource {
@@ -278,6 +338,87 @@ pub(crate) fn parse_mcp_source_content(capability: &ToolCapability, content: &st
     })
 }
 
+pub(crate) fn validate_trae_config(content: &str) -> Result<(), String> {
+    if parse_client_toml(content, true)?.has_warnings {
+        return Err("malformed: invalid TRAE CLI MCP server".into());
+    }
+    Ok(())
+}
+
+fn valid_trae_server(server: &toml::Value) -> bool {
+    let text = |key: &str| {
+        server
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    };
+    let transport = (text("command") && server.get("url").is_none())
+        || (text("url") && server.get("command").is_none());
+    transport
+        && server.get("enabled").is_none_or(toml::Value::is_bool)
+        && server.get("args").is_none_or(|args| {
+            args.as_array()
+                .is_some_and(|a| a.iter().all(toml::Value::is_str))
+        })
+        && ["env", "http_headers"].iter().all(|key| {
+            server.get(*key).is_none_or(|values| {
+                values
+                    .as_table()
+                    .is_some_and(|v| v.values().all(toml::Value::is_str))
+            })
+        })
+}
+
+fn parse_client_toml(content: &str, trae: bool) -> Result<ParsedMcpSource, String> {
+    let config: toml::Value = content.parse().map_err(|_| "malformed: invalid TOML")?;
+    let mut result = ParsedMcpSource::default();
+    let Some(servers) = config.get("mcp_servers") else {
+        return Ok(result);
+    };
+    let disabled = (!trae)
+        .then(|| config.get("disabled_mcp_servers"))
+        .flatten()
+        .and_then(toml::Value::as_array);
+    for (name, server) in servers.as_table().ok_or("malformed: invalid mcp_servers")? {
+        if !server.is_table() || (trae && !valid_trae_server(server)) {
+            result.has_warnings = true;
+            continue;
+        }
+        let value =
+            serde_json::to_value(server).map_err(|_| "malformed: invalid TOML MCP entry")?;
+        let mut summary = safe_literal_summary(name, &value);
+        if value.get("type").is_none() && value.get("url").is_some() {
+            summary.server_type = "http".into();
+        }
+        summary.enabled = value.get("enabled").and_then(JsonValue::as_bool) != Some(false)
+            && !disabled
+                .is_some_and(|list| list.iter().any(|id| id.as_str() == Some(name.as_str())));
+        summary.activation_state = if summary.enabled {
+            McpServerActivationState::Enabled
+        } else {
+            McpServerActivationState::Disabled
+        };
+        result.servers.push(summary);
+    }
+    Ok(result)
+}
+
+fn client_toml_path() -> [String; 1] {
+    ["mcp_servers".to_string()]
+}
+
+fn client_toml_fragment(content: &str, name: &str) -> Result<String, String> {
+    source_text::toml_fragment(content, &client_toml_path(), name)
+}
+
+pub(crate) fn replace_client_toml_fragment(
+    content: &str,
+    name: &str,
+    next: &str,
+) -> Result<String, String> {
+    source_text::replace_toml(content, &client_toml_path(), name, next, false)
+}
+
 fn safe_http_origin(value: &str) -> Option<String> {
     if value.contains("${") {
         return None;
@@ -300,6 +441,62 @@ fn safe_literal_summary(name: &str, value: &JsonValue) -> McpServerInfo {
     summary.activation_state = McpServerActivationState::Unknown;
     summary.url = summary.url.as_deref().and_then(safe_http_origin);
     summary
+}
+
+pub(crate) fn is_pi_mcp_config(capability: &ToolCapability) -> bool {
+    matches!(capability.id.as_str(), "pi-mcp-config" | "pi-custom-mcp-config")
+}
+
+// Pi uses a URL in preference to a command when the transport is implicit.
+// Never evaluate environment references or shell-backed values during inspection.
+fn pi_transport(value: &JsonValue) -> Result<&'static str, &'static str> {
+    for field in ["env", "headers"] {
+        if value.get(field).is_some_and(|map| {
+            !map.as_object()
+                .is_some_and(|items| items.values().all(JsonValue::is_string))
+        }) {
+            return Err("Pi MCP environment and header values must be strings");
+        }
+    }
+    let kind = value.get("type").map(|v| v.as_str().unwrap_or_default());
+    match kind {
+        Some("http" | "streamable-http") | None if value.get("url").is_some() => {
+            let url = value["url"]
+                .as_str()
+                .and_then(|s| reqwest::Url::parse(s).ok());
+            if !url.is_some_and(|url| matches!(url.scheme(), "http" | "https")) {
+                return Err("Pi MCP requires an HTTP or HTTPS URL");
+            }
+            Ok("streamable-http")
+        }
+        Some("stdio") | None
+            if value
+                .get("command")
+                .and_then(JsonValue::as_str)
+                .is_some_and(|s| !s.trim().is_empty()) =>
+        {
+            if value.get("args").is_some_and(|args| {
+                !args
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(JsonValue::is_string))
+            }) {
+                return Err("Pi MCP arguments must be an array of strings");
+            }
+            Ok("stdio")
+        }
+        _ => Err("Pi MCP requires a stdio command or a streamable HTTP URL"),
+    }
+}
+
+pub(crate) fn replace_pi_fragment(content: &str, name: &str, next: &str) -> Result<String, String> {
+    let range = json_mcp_range(content, "mcpServers", name)?;
+    let next = next.trim();
+    unique_object(next)?;
+    let value = serde_json::from_str(next).map_err(|_| "Invalid Pi MCP entry")?;
+    pi_transport(&value)?;
+    let mut saved = content.to_owned();
+    saved.replace_range(range, next);
+    Ok(saved)
 }
 
 fn antigravity_address(value: &JsonValue) -> Result<Option<&str>, String> {
@@ -366,85 +563,113 @@ fn toml_value_at_path<'a>(value: &'a toml::Value, path: &[String]) -> Option<&'a
     Some(current)
 }
 
-fn toml_value_at_path_mut<'a>(
-    value: &'a mut toml::Value,
-    path: &[String],
-) -> Option<&'a mut toml::Value> {
-    let mut current = value;
-    for segment in path {
-        current = current.get_mut(segment)?;
+fn jsonc_mcp_key(format: &ToolCapabilityFormat, path: &str) -> Option<String> {
+    if *format != ToolCapabilityFormat::Jsonc {
+        return None;
     }
-    Some(current)
+    source_locator(path).filter(|key| matches!(key.as_str(), "mcp" | "mcpServers" | "servers"))
 }
 
-fn toml_mcp_servers<'a>(
-    value: &'a toml::Value,
-    raw_source_path: &str,
-) -> Option<(&'a toml::value::Table, Vec<String>)> {
-    for path in candidate_paths(raw_source_path) {
-        if let Some(servers) = toml_value_at_path(value, &path).and_then(|value| value.as_table()) {
-            return Some((servers, path));
+type JsonEntries<'a> = std::collections::BTreeMap<String, &'a serde_json::value::RawValue>;
+
+fn unique_object(normalized: &str) -> Result<JsonEntries<'_>, String> {
+    use serde::de::{MapAccess, Visitor};
+    use serde::Deserializer;
+
+    // A name may recur across files, but cannot identify one of two entries in the same file.
+    struct Entries;
+    impl<'de> Visitor<'de> for Entries {
+        type Value = JsonEntries<'de>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("MCP entries with unique names")
         }
-    }
-    None
-}
 
-fn toml_mcp_servers_mut<'a>(
-    value: &'a mut toml::Value,
-    raw_source_path: &str,
-) -> Option<(&'a mut toml::value::Table, Vec<String>)> {
-    for path in candidate_paths(raw_source_path) {
-        if toml_value_at_path(value, &path)
-            .and_then(|value| value.as_table())
-            .is_some()
-        {
-            let servers = toml_value_at_path_mut(value, &path)?.as_table_mut()?;
-            return Some((servers, path));
-        }
-    }
-    None
-}
-
-fn nested_toml_fragment(path: &[String], server_name: &str, server: toml::Value) -> toml::Value {
-    let mut current = toml::Value::Table({
-        let mut table = toml::value::Table::new();
-        table.insert(server_name.to_string(), server);
-        table
-    });
-    for segment in path.iter().rev() {
-        let mut table = toml::value::Table::new();
-        table.insert(segment.clone(), current);
-        current = toml::Value::Table(table);
-    }
-    current
-}
-
-fn toml_fragment_server(
-    fragment: &toml::Value,
-    raw_source_path: &str,
-    server_name: &str,
-) -> Option<toml::Value> {
-    toml_mcp_servers(fragment, raw_source_path)
-        .and_then(|(servers, _)| servers.get(server_name).cloned())
-        .or_else(|| {
-            candidate_paths("").into_iter().find_map(|path| {
-                toml_value_at_path(fragment, &path)
-                    .and_then(|value| value.as_table())
-                    .and_then(|servers| servers.get(server_name))
-                    .cloned()
-            })
-        })
-        .or_else(|| {
-            let table = fragment.as_table()?;
-            if table.contains_key("command")
-                || table.contains_key("type")
-                || table.contains_key("url")
-            {
-                Some(fragment.clone())
-            } else {
-                None
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut result = JsonEntries::new();
+            while let Some((key, raw)) = map.next_entry()? {
+                if result.insert(key, raw).is_some() {
+                    return Err(serde::de::Error::custom("duplicate MCP name"));
+                }
             }
-        })
+            Ok(result)
+        }
+    }
+    let mut input = serde_json::Deserializer::from_str(normalized);
+    let entries = (&mut input).deserialize_map(Entries)
+        .map_err(|_| "malformed: invalid or ambiguous MCP configuration")?;
+    input.end().map_err(|_| "malformed: trailing data in MCP configuration")?;
+    Ok(entries)
+}
+
+// In V1 a server can itself be named "servers". Only descend into a
+// server map, never the command or environment of a single V1 entry.
+fn json_mcp_section<'a>(normalized: &'a str, key: &str) -> Result<(JsonEntries<'a>, bool), String> {
+    let entries = json_mcp_entries(normalized, key)?;
+    if key == "mcp" {
+        if let Some(section) = entries.get("servers") {
+            let inner = unique_object(section.get())?;
+            let legacy = inner.iter().any(|(field, raw)| match field.as_str() {
+                "type" | "url" | "command" | "enabled" => !raw.get().starts_with('{'),
+                _ => false,
+            });
+            if !legacy {
+                if !inner.values().all(|raw| raw.get().starts_with('{')) {
+                    return Err("malformed: ambiguous OpenCode MCP configuration".into());
+                }
+                return Ok((inner, true));
+            }
+        }
+    }
+    Ok((entries, false))
+}
+
+pub(crate) fn uses_nested_mcp(capability: &ToolCapability, full: &str) -> bool {
+    jsonc_mcp_key(&capability.format, &capability.source_path).as_deref() == Some("mcp")
+        && super::normalize_jsonc(full)
+            .and_then(|text| json_mcp_section(&text, "mcp").map(|(_, nested)| nested))
+            .unwrap_or(false)
+}
+
+fn json_mcp_entries<'a>(normalized: &'a str, key: &str) -> Result<JsonEntries<'a>, String> {
+    match unique_object(normalized)?.get(key) {
+        Some(section) => unique_object(section.get()),
+        None => Ok(JsonEntries::new()),
+    }
+}
+
+// The normalized copy keeps offsets into the original, including non-ASCII comments.
+fn json_mcp_range(
+    normalized: &str,
+    key: &str,
+    name: &str,
+) -> Result<std::ops::Range<usize>, String> {
+    let (entries, _) = json_mcp_section(normalized, key)?;
+    let raw = entries
+        .get(name)
+        .ok_or("MCP server configuration was not found")?
+        .get();
+    let start = raw.as_ptr() as usize - normalized.as_ptr() as usize;
+    Ok(start..start + raw.len())
+}
+
+/// The section that currently holds the servers. Sources without a locator can have several candidates.
+pub(crate) fn server_section(capability: &ToolCapability, content: &str) -> String {
+    let raw = &capability.source_path;
+    let path = match capability.format {
+        ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => {
+            parse_json_value_for_format(&capability.format, content).ok()
+        }
+        ToolCapabilityFormat::Yaml => serde_yaml::from_str(content).ok(),
+        ToolCapabilityFormat::Toml => {
+            return source_text::toml_path(raw, content)
+                .unwrap_or_default()
+                .join(".");
+        }
+        _ => None,
+    }
+    .and_then(|value: JsonValue| json_mcp_servers(&value, raw).map(|(_, path)| path));
+    path.unwrap_or_default().join(".")
 }
 
 pub fn extract_server_fragment(
@@ -455,31 +680,15 @@ pub fn extract_server_fragment(
 ) -> Result<String, String> {
     match format {
         ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => {
-            let value = parse_json_value_for_format(format, content)?;
-            let server = json_mcp_servers(&value, raw_source_path)
-                .and_then(|(servers, _)| servers.get(server_name))
-                .ok_or("MCP server configuration was not found")?;
-            serde_json::to_string_pretty(server).map_err(|error| error.to_string())
+            let range = source_text::json_range(format, raw_source_path, content, server_name)?;
+            Ok(content[range].to_string())
         }
         ToolCapabilityFormat::Toml => {
-            let value: toml::Value = content
-                .parse()
-                .map_err(|error: toml::de::Error| format!("Invalid TOML: {}", error))?;
-            let (servers, path) = toml_mcp_servers(&value, raw_source_path)
-                .ok_or("MCP server collection was not found")?;
-            let server = servers
-                .get(server_name)
-                .ok_or("MCP server configuration was not found")?;
-            toml::to_string_pretty(&nested_toml_fragment(&path, server_name, server.clone()))
-                .map_err(|error| error.to_string())
+            let path = source_text::toml_path(raw_source_path, content)?;
+            source_text::toml_fragment(content, &path, server_name)
         }
         ToolCapabilityFormat::Yaml => {
-            let value: JsonValue = serde_yaml::from_str(content)
-                .map_err(|error| format!("Invalid YAML: {}", error))?;
-            let server = json_mcp_servers(&value, raw_source_path)
-                .and_then(|(servers, _)| servers.get(server_name))
-                .ok_or("MCP server configuration was not found")?;
-            serde_yaml::to_string(server).map_err(|error| error.to_string())
+            source_text::yaml_fragment(raw_source_path, content, server_name)
         }
         _ => Err("Unsupported MCP configuration format".to_string()),
     }
@@ -490,13 +699,17 @@ pub(crate) fn extract_capability_fragment(
     content: &str,
     name: &str,
 ) -> Result<String, String> {
+    if matches!(capability.id.as_str(), "grok-tui-mcp" | "trae-cli-mcp") {
+        return client_toml_fragment(content, name);
+    }
+    if is_pi_mcp_config(capability) {
+        return Ok(content[json_mcp_range(content, "mcpServers", name)?].to_owned());
+    }
     if capability.id == "antigravity-mcp" {
         return Ok(antigravity_json::original(content, name)?.get().to_string());
     }
     if let Some(source) = cordis::Source::for_capability(capability) {
-        let entries = source.entries(content)?;
-        let value = entries.values.get(name).ok_or("MCP server configuration was not found")?;
-        return serde_yaml::to_string(value).map_err(|_| "MCP fragment could not be formatted".to_string());
+        return source.fragment(content, name).map(|(_, text)| text);
     }
     extract_server_fragment(&capability.format, &capability.source_path, content, name)
 }
@@ -509,48 +722,23 @@ pub fn replace_server_fragment(
     fragment_content: &str,
 ) -> Result<String, String> {
     match format {
-        ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => {
-            let mut full = parse_json_value_for_format(format, full_content)
-                .map_err(|error| format!("Invalid source: {}", error))?;
-            let next = parse_json_value_for_format(format, fragment_content)?;
-            let (servers, _) = json_mcp_servers_mut(&mut full, raw_source_path)
-                .ok_or("MCP server collection was not found")?;
-            if !servers.contains_key(server_name) {
-                return Err("MCP server configuration was not found".to_string());
-            }
-            servers.insert(server_name.to_string(), next);
-            serde_json::to_string_pretty(&full).map_err(|error| error.to_string())
-        }
+        ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => source_text::replace_json(
+            format,
+            raw_source_path,
+            full_content,
+            server_name,
+            fragment_content,
+        ),
         ToolCapabilityFormat::Toml => {
-            let mut full: toml::Value = full_content
-                .parse()
-                .map_err(|error: toml::de::Error| format!("Invalid source TOML: {}", error))?;
-            let fragment: toml::Value = fragment_content
-                .parse()
-                .map_err(|error: toml::de::Error| format!("Invalid TOML: {}", error))?;
-            let next = toml_fragment_server(&fragment, raw_source_path, server_name)
-                .ok_or("Edited TOML must include the selected MCP server table")?;
-            let (servers, _) = toml_mcp_servers_mut(&mut full, raw_source_path)
-                .ok_or("MCP server collection was not found")?;
-            if !servers.contains_key(server_name) {
-                return Err("MCP server configuration was not found".to_string());
-            }
-            servers.insert(server_name.to_string(), next);
-            toml::to_string_pretty(&full).map_err(|error| error.to_string())
+            let path = source_text::toml_path(raw_source_path, full_content)?;
+            source_text::replace_toml(full_content, &path, server_name, fragment_content, true)
         }
-        ToolCapabilityFormat::Yaml => {
-            let mut full: JsonValue = serde_yaml::from_str(full_content)
-                .map_err(|error| format!("Invalid source YAML: {}", error))?;
-            let next: JsonValue = serde_yaml::from_str(fragment_content)
-                .map_err(|error| format!("Invalid YAML: {}", error))?;
-            let (servers, _) = json_mcp_servers_mut(&mut full, raw_source_path)
-                .ok_or("MCP server collection was not found")?;
-            if !servers.contains_key(server_name) {
-                return Err("MCP server configuration was not found".to_string());
-            }
-            servers.insert(server_name.to_string(), next);
-            serde_yaml::to_string(&full).map_err(|error| error.to_string())
-        }
+        ToolCapabilityFormat::Yaml => source_text::replace_yaml(
+            raw_source_path,
+            full_content,
+            server_name,
+            fragment_content,
+        ),
         _ => Err("Unsupported MCP configuration format for saving".to_string()),
     }
 }
@@ -600,6 +788,53 @@ mod tests {
         assert_eq!(servers[0].name, "demo");
         assert_eq!(servers[0].env_keys, vec!["API_KEY".to_string()]);
         assert!(!format!("{servers:?}").contains("secret"));
+    }
+
+    #[test]
+    fn jsonc_mcp_rejects_ambiguous_names_and_preserves_neighbor_bytes() {
+        let source = r#"{"mcp":{/* 中文 */"one":{}, "two":{"keep":1.234567890123456789},}}"#;
+        let replace = |raw: &str, fragment: &str| {
+            replace_server_fragment(&ToolCapabilityFormat::Jsonc, "#mcp", raw, "one", fragment)
+        };
+        let value = r#"{"enabled":false}"#;
+        assert_eq!(replace(source, value).unwrap(), source.replace("{}", value));
+        assert!(replace(source, "{} // comment }").is_err());
+        assert!(replace(source, "// note\n{}").is_err());
+        assert!(replace(source, "/* note */ {}").is_err());
+        assert!(replace(source, "{/* note */}").is_ok());
+        assert!(replace(r#"{"mcp":{"one":{},"one":{}}}"#, value).is_err());
+        assert!(replace(r#"{"mcp":{"one":{}},"mcp":{}}"#, value).is_err());
+        let capability = mcp_capability("test.json#mcp".into(), ToolCapabilityFormat::Jsonc);
+        let parsed = parse_mcp_source_content(&capability,
+            r#"{"mcp":{"one":{"type":"remote","url":"https://example.org/private-path","environment":{"NAME":"private-value"}}}}"#,
+        ).unwrap();
+        assert_eq!(parsed.servers[0].env_keys, ["NAME"]);
+        assert!(!format!("{:?}", parsed.servers).contains("private-"));
+    }
+
+    #[test]
+    fn opencode_v1_servers_is_a_name_and_v2_servers_is_a_map() {
+        let cap = mcp_capability("opencode.jsonc#mcp".into(), ToolCapabilityFormat::Jsonc);
+        let single = r#"{"mcp":{"servers":{"enabled":false,"type":"local","command":["test"]}}}"#;
+        let server = &parse_mcp_source_content(&cap, single).unwrap().servers[0];
+        assert_eq!(server.name, "servers");
+        assert!(!server.enabled);
+        assert!(!uses_nested_mcp(&cap, single));
+        let nested =
+            r#"{"mcp":{"servers":{"type":{"disabled":true},"servers":{"disabled":false}}}}"#;
+        let parsed = parse_mcp_source_content(&cap, nested).unwrap();
+        assert_eq!(parsed.servers.len(), 2);
+        assert!(parsed
+            .servers
+            .iter()
+            .any(|s| s.name == "type" && !s.enabled));
+        assert!(uses_nested_mcp(&cap, nested));
+        for bad in [
+            r#"{"mcp":{"servers":{"x":{},"x":{}}}}"#,
+            r#"{"mcp":{"servers":{"x":false}}}"#,
+        ] {
+            assert!(parse_mcp_source_content(&cap, bad).is_err());
+        }
     }
 
     #[test]
@@ -702,5 +937,30 @@ command = "deno"
         let path = concrete_source_path(".cursor/mcp.json").expect("expected relative path");
 
         assert!(path.ends_with(".cursor/mcp.json"));
+    }
+
+    #[test]
+    fn trae_invalid_transport_does_not_hide_other_entries() {
+        let text = "[mcp_servers.broken]\nenabled=false\n[mcp_servers.good]\ncommand='test'\n";
+        let parsed = parse_client_toml(text, true).unwrap();
+        assert!(parsed.has_warnings);
+        assert_eq!(parsed.servers.len(), 1);
+        assert_eq!(parsed.servers[0].name, "good");
+        assert!(validate_trae_config(text).is_err());
+    }
+
+    #[test]
+    fn grok_toml_surrounding_and_inline_entries() {
+        for source in [
+            "x = 'a'\n[foo]\nx=3\n[mcp_servers.one]\ncommand='one'\n[mcp_servers.same]\ncommand='before'\n[mcp_servers.same.env]\nK='ok'\n[mcp_servers.two]\ncommand='two'\n",
+            "[mcp_servers]\nsame = { command='before', env = { K='ok' } }\nother={command='two'}\n",
+            "mcp_servers = { same = {command='before'}, other={ command='two'} }\n",
+            "mcp_servers.same.command='before'\nmcp_servers.other.command='two'\n",
+            "[mcp_servers.'a.b']\ncommand='one'\n[mcp_servers.same]\ncommand='before'\n\n[other]\nx=1\n"
+        ] {
+            let snippet = client_toml_fragment(source, "same").unwrap();
+            let saved = replace_client_toml_fragment(source, "same", &snippet.replace("before", "after")).unwrap();
+            assert_eq!(saved, source.replace("before", "after"));
+        }
     }
 }

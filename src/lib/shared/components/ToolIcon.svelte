@@ -40,13 +40,11 @@
     cursor: {
       light: cursorIconLight,
       dark: cursorIconDark,
-      alt: "Cursor Logo",
+      alt: "Grok Build Logo",
       variant: "theme-pair",
     },
-    trae: { src: traeIcon, alt: "Trae Logo", variant: "color" },
-    "trae-cn": { src: traeIcon, alt: "Trae Logo", variant: "color" },
-    "trae-solo": { src: traeIcon, alt: "Trae Solo Logo", variant: "color" },
-    "trae-solo-cn": { src: traeIcon, alt: "Trae Solo CN Logo", variant: "color" },
+    trae: { src: traeIcon, alt: "TRAE Logo", variant: "color" },
+    "trae-cn": { src: traeIcon, alt: "TRAE Logo", variant: "color" },
     "claude-code": { src: claudeCodeIcon, alt: "Claude Code Logo", variant: "color" },
     claude: { src: claudeCodeIcon, alt: "Claude Code Logo", variant: "color" },
     qoder: {
@@ -85,7 +83,8 @@
     },
   };
 
-  let brandIcon = $derived(brandIcons[String(toolId)]);
+  let brandId = $derived(toolId === "qoder-cn" ? "qoder" : toolId === "workbuddy-ai" ? "workbuddy" : String(toolId));
+  let brandIcon = $derived(brandIcons[brandId]);
 </script>
 
 <div class="tool-icon-wrapper {className}" {style} style:width="{size}px" style:height="{size}px" style:display="flex" style:align-items="center" style:justify-content="center">
@@ -126,7 +125,7 @@
     align-items: center;
     justify-content: center;
     color: var(--color-text-muted);
-    background: var(--bg-elevated);
+    background: var(--bg-menu);
     border: 1px solid var(--border-color);
     border-radius: 22%;
   }

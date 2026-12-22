@@ -1,7 +1,6 @@
 // Purpose: Own Rules file read/write/copy workflows while adapters handle tool-specific writes.
 
 use crate::adapters::ToolRegistry;
-use crate::platform::tool_catalog::availability;
 use crate::platform::tool_capabilities::{
     capability_declared_source_path, capability_is_eligible_global_rule_target,
     effective_capabilities, normalized_path,
@@ -11,6 +10,7 @@ use crate::platform::tool_capabilities::{
     },
     ToolCapability, ToolCapabilityAction, ToolCapabilityFormat,
 };
+use crate::platform::tool_catalog::availability;
 use serde::Serialize;
 use std::{
     io::ErrorKind,
@@ -65,7 +65,7 @@ fn effective_rule_capabilities(adapter: &dyn crate::adapters::ToolAdapter) -> Ve
     )
 }
 
-fn effective_rule_capabilities_for_tool(
+pub(super) fn effective_rule_capabilities_for_tool(
     registry: &ToolRegistry,
     tool_id: &str,
 ) -> Result<(String, Vec<ToolCapability>), String> {
@@ -84,22 +84,6 @@ fn effective_rule_capabilities_for_tool(
         .find(|tool| tool.id == canonical && tool.detected)
         .map(|tool| (tool.id, tool.capabilities))
         .ok_or_else(|| format!("Tool not found: {}", tool_id))
-}
-
-fn write_rule_content(
-    registry: &ToolRegistry,
-    tool_id: &str,
-    target_path: &Path,
-    content: &str,
-) -> Result<(), String> {
-    if let Some(adapter) = registry.get_adapter(tool_id) {
-        return adapter.write_rule(&target_path.to_string_lossy(), content);
-    }
-    if let Some(parent) = target_path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create rule directory: {}", e))?;
-    }
-    std::fs::write(target_path, content).map_err(|e| format!("Failed to write rule file: {}", e))
 }
 
 fn capability_source_is_directory(capability: &ToolCapability, source: &Path) -> bool {
@@ -199,6 +183,16 @@ fn rule_directory_allows_action(
     path: &Path,
     action: &ToolCapabilityAction,
 ) -> bool {
+    // Folder actions can modify children, never move or remove a source root.
+    if matches!(action, ToolCapabilityAction::Delete) {
+        let target = normalized_path(path);
+        if capabilities.iter().any(|capability| {
+            capability.kind == crate::platform::tool_capabilities::ToolCapabilityKind::Rule
+                && capability_declared_source_path(capability).as_ref() == Some(&target)
+        }) {
+            return false;
+        }
+    }
     rule_directory_capabilities_matching_path_for_adapter_action(
         adapter_id,
         capabilities,
@@ -223,7 +217,7 @@ fn is_declared_fixed_rule_target(
     })
 }
 
-fn ensure_rule_file_action_path(
+pub(super) fn ensure_rule_file_action_path(
     registry: &ToolRegistry,
     tool_id: &str,
     path: &str,
@@ -257,15 +251,84 @@ fn ensure_rule_directory_action_path(
     }
 }
 
+// A reference can disappear or change owners between opening and saving.
+// It is never a copy destination or a target for an unconditional write.
+fn referenced_rule_owner(
+    registry: &ToolRegistry,
+    tool_id: &str,
+    path: &Path,
+) -> Result<Option<String>, String> {
+    let Some(adapter) = registry.get_adapter(tool_id) else {
+        return Ok(None);
+    };
+    if !matches!(adapter.id(), "opencode" | "trae" | "trae-cn") {
+        return Ok(None);
+    }
+    let caps = effective_rule_capabilities(adapter);
+    if caps.iter().any(|cap| {
+        (cap.id.starts_with("instructions-~/")
+            || matches!(cap.id.as_str(), "trae-cli-agents" | "trae-cli-override"))
+            && Path::new(&cap.source_path) == path
+    }) {
+        let config = crate::platform::config::load_config();
+        return crate::domains::tools::canonical_active_tool_id(registry, &config, tool_id)
+            .map(Some);
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
 pub(crate) fn write_rule_domain(
     registry: &ToolRegistry,
     tool_id: String,
     path: String,
     content: String,
+    expected_content: Option<String>,
 ) -> Result<(), String> {
-    let target_path =
+    let target =
         ensure_rule_file_action_path(registry, &tool_id, &path, ToolCapabilityAction::Save)?;
-    write_rule_content(registry, &tool_id, &target_path, &content)
+    if expected_content.is_none() && !target.exists() {
+        return create_rule_file_domain(registry, tool_id, path, content);
+    }
+    let snapshot = crate::platform::config_writeback::Snapshot::open_direct(&target)?;
+    let expected = if let Some(s) = expected_content {
+        s
+    } else if referenced_rule_owner(registry, &tool_id, &target)?.is_some() {
+        return Err("configuration_changed".into());
+    } else {
+        snapshot.content.clone()
+    };
+    save_snapshot(
+        registry,
+        &tool_id,
+        &path,
+        &content,
+        &expected,
+        Some(snapshot),
+    )
+}
+
+pub(super) fn save_snapshot(
+    registry: &ToolRegistry,
+    tool_id: &str,
+    path: &str,
+    content: &str,
+    expected: &str,
+    snapshot: Option<crate::platform::config_writeback::Snapshot>,
+) -> Result<(), String> {
+    use crate::platform::config_writeback::STALE_EDIT;
+    let target = ensure_rule_file_action_path(registry, tool_id, path, ToolCapabilityAction::Save)?;
+    let owner = referenced_rule_owner(registry, tool_id, &target)?;
+    let original = snapshot.ok_or(STALE_EDIT)?;
+    if original.content != expected {
+        return Err(STALE_EDIT.into());
+    }
+    super::preview::replace(
+        &target,
+        owner.as_deref().unwrap_or(tool_id),
+        Some(&original),
+        content,
+    )
 }
 
 pub(crate) fn create_rule_file_domain(
@@ -279,12 +342,7 @@ pub(crate) fn create_rule_file_domain(
     if target_path.exists() {
         return Err("Rule file already exists".to_string());
     }
-    if let Some(parent) = target_path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create rule directory: {}", e))?;
-    }
-
-    write_rule_content(registry, &tool_id, &target_path, &content)
+    super::preview::replace(&target_path, &tool_id, None, &content)
 }
 
 pub(crate) fn create_rule_directory_domain(
@@ -301,7 +359,7 @@ pub(crate) fn create_rule_directory_domain(
         .map_err(|e| format!("Failed to create rule directory: {}", e))
 }
 
-fn validate_plain_segment(name: &str) -> Result<(), String> {
+pub(super) fn validate_plain_segment(name: &str) -> Result<(), String> {
     let value = name.trim();
     if value.is_empty()
         || value == "."
@@ -398,11 +456,10 @@ fn collect_delete_preview_for_directory_inner(
     Ok(())
 }
 
-pub(crate) fn delete_rule_entry_domain(
+pub(crate) fn plan_rule_delete(
     registry: &ToolRegistry,
     tool_id: String,
     path: String,
-    dry_run: bool,
 ) -> Result<RuleFileChangePreview, String> {
     let (adapter_id, capabilities) = effective_rule_capabilities_for_tool(registry, &tool_id)?;
     let raw_path = expanded_raw_rule_path(&path);
@@ -436,14 +493,12 @@ pub(crate) fn delete_rule_entry_domain(
             preview.deletes.push(file.to_string_lossy().to_string());
             preview.changes.push(preview_delete(&tool_id, file, "file"));
         }
-        if !dry_run {
-            for file in files {
-                std::fs::remove_file(&file)
-                    .map_err(|e| format!("Failed to delete {}: {}", file.display(), e))?;
-            }
-            for dir in dirs {
-                std::fs::remove_dir(&dir)
-                    .map_err(|e| format!("Failed to delete {}: {}", dir.display(), e))?;
+        for dir in dirs {
+            if dir != target_path {
+                preview.deletes.push(dir.to_string_lossy().to_string());
+                preview
+                    .changes
+                    .push(preview_delete(&tool_id, &dir, "directory"));
             }
         }
         return Ok(preview);
@@ -463,19 +518,15 @@ pub(crate) fn delete_rule_entry_domain(
     preview
         .changes
         .push(preview_delete(&tool_id, &target_path, "file"));
-    if !dry_run {
-        std::fs::remove_file(&target_path)
-            .map_err(|e| format!("Failed to delete {}: {}", target_path.display(), e))?;
-    }
     Ok(preview)
 }
 
-pub(crate) fn rename_rule_entry_domain(
+pub(super) fn plan_rule_rename(
     registry: &ToolRegistry,
     tool_id: String,
     path: String,
     new_name: String,
-) -> Result<String, String> {
+) -> Result<PathBuf, String> {
     validate_plain_segment(&new_name)?;
     let (adapter_id, capabilities) = effective_rule_capabilities_for_tool(registry, &tool_id)?;
     let raw_source_path = expanded_raw_rule_path(&path);
@@ -528,17 +579,23 @@ pub(crate) fn rename_rule_entry_domain(
         return Err("Rule file target is not writable for this tool capability".to_string());
     }
 
-    std::fs::rename(&source_path, &target_path).map_err(|e| {
-        format!(
-            "Failed to rename {} to {}: {}",
-            source_path.display(),
-            target_path.display(),
-            e
-        )
-    })?;
-    Ok(target_path.to_string_lossy().to_string())
+    Ok(target_path)
 }
 
+#[cfg(test)]
+pub(crate) fn rename_rule_entry_domain(
+    registry: &ToolRegistry,
+    tool_id: String,
+    path: String,
+    new_name: String,
+) -> Result<String, String> {
+    let change = super::entry::EntryChange::prepare(registry, &tool_id, &path, Some(&new_name))?;
+    change
+        .apply(&tool_id)
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
 pub(crate) fn copy_rule_domain(
     registry: &ToolRegistry,
     target_tool_id: String,
@@ -546,25 +603,60 @@ pub(crate) fn copy_rule_domain(
     content: String,
     append: bool,
 ) -> Result<(), String> {
-    let target_path = ensure_rule_file_action_path(
+    let path = ensure_rule_file_action_path(
         registry,
         &target_tool_id,
         &target_path,
         ToolCapabilityAction::Save,
     )?;
-
-    if append {
-        let existing = std::fs::read_to_string(&target_path).unwrap_or_default();
-        let combined = format!("{}\n\n{}", existing.trim_end(), content);
-        write_rule_content(registry, &target_tool_id, &target_path, &combined)
-    } else {
-        write_rule_content(registry, &target_tool_id, &target_path, &content)
-    }
+    let snapshot = crate::platform::config_writeback::Snapshot::open_direct(&path)?;
+    copy_snapshot(
+        registry,
+        &target_tool_id,
+        &target_path,
+        &content,
+        append,
+        Some(snapshot),
+    )
 }
 
-pub(crate) fn read_rule_content_domain(path: String) -> Result<String, String> {
-    availability::require_path(Path::new(&path), false)?;
-    std::fs::read_to_string(&path).map_err(|e| format!("Failed to read {}: {}", path, e))
+pub(super) fn copy_snapshot(
+    registry: &ToolRegistry,
+    tool: &str,
+    path: &str,
+    content: &str,
+    append: bool,
+    snapshot: Option<crate::platform::config_writeback::Snapshot>,
+) -> Result<(), String> {
+    let target = ensure_rule_file_action_path(registry, tool, path, ToolCapabilityAction::Save)?;
+    if referenced_rule_owner(registry, tool, &target)?.is_some() {
+        return Err("This rule must be edited in place".into());
+    }
+    let original = snapshot.ok_or(crate::platform::config_writeback::STALE_EDIT)?;
+    let text = if append {
+        format!("{}\n\n{}", original.content.trim_end(), content)
+    } else {
+        content.to_owned()
+    };
+    super::preview::replace(&target, tool, Some(&original), &text)
+}
+
+#[derive(Serialize)]
+pub struct OpenedRule {
+    pub content: String,
+    pub identity: Option<String>,
+}
+
+pub(crate) fn read_rule_content_domain(path: String) -> Result<OpenedRule, String> {
+    let path = Path::new(&path);
+    availability::require_path(path, false)?;
+    let identity = super::preview::identity(path).ok();
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+    if super::preview::identity(path).ok() != identity {
+        return Err(crate::platform::config_writeback::STALE_EDIT.into());
+    }
+    Ok(OpenedRule { content, identity })
 }
 
 #[cfg(test)]
@@ -697,11 +789,45 @@ mod tests {
             "rule-test".to_string(),
             rule_path.to_string_lossy().to_string(),
             "new".to_string(),
+            None,
         )
         .unwrap_err();
 
         assert!(err.contains("not writable"));
         assert!(!rule_path.exists());
+    }
+
+    #[test]
+    fn referenced_rules_need_current_text_and_cannot_be_overwritten_by_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dir = home.join(".config/opencode");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(home.join(".trae")).unwrap();
+        std::fs::write(
+            dir.join("opencode.json"),
+            r#"{"instructions":["~/rule.md"]}"#,
+        )
+        .unwrap();
+        for (adapter, file) in [
+            (crate::adapters::opencode::create(home), "rule.md"),
+            (crate::adapters::trae::create(home), ".trae/AGENTS.md"),
+        ] {
+            let id = adapter.id().to_owned();
+            let registry = ToolRegistry::for_config_test(adapter, true);
+            let path = home.join(file);
+            let name = path.to_string_lossy().to_string();
+            std::fs::write(&path, "initial").unwrap();
+            let save = |text: &str, expected| {
+                write_rule_domain(&registry, id.clone(), name.clone(), text.into(), expected)
+            };
+            assert!(save("stale", None).is_err());
+            save("new", Some("initial".into())).unwrap();
+            std::fs::write(&path, "external").unwrap();
+            assert!(save("stale", Some("new".into())).is_err());
+            assert!(copy_rule_domain(&registry, id.clone(), name, "wrong".into(), false).is_err());
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "external");
+        }
     }
 
     #[test]
@@ -721,6 +847,7 @@ mod tests {
             "rule-test".to_string(),
             outside_path.to_string_lossy().to_string(),
             "new".to_string(),
+            None,
         )
         .unwrap_err();
 
@@ -744,6 +871,7 @@ mod tests {
             "rule-test".to_string(),
             rule_path.to_string_lossy().to_string(),
             "new".to_string(),
+            None,
         )
         .unwrap();
 
@@ -962,24 +1090,51 @@ mod tests {
         .unwrap_err();
         assert!(create_err.contains("not writable"));
 
-        let preview = delete_rule_entry_domain(
+        let preview = plan_rule_delete(
             &registry,
             "rule-test".to_string(),
             rule_path.to_string_lossy().to_string(),
-            true,
         )
         .unwrap();
         assert_eq!(preview.deletes.len(), 1);
         assert!(rule_path.exists());
 
-        delete_rule_entry_domain(
+        super::super::entry::EntryChange::prepare(
             &registry,
-            "rule-test".to_string(),
-            rule_path.to_string_lossy().to_string(),
-            false,
+            "rule-test",
+            rule_path.to_str().unwrap(),
+            None,
         )
+        .unwrap()
+        .apply("rule-test")
         .unwrap();
         assert!(!rule_path.exists());
+    }
+
+    #[test]
+    fn rule_source_root_is_not_a_deletable_or_renameable_child() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("rules");
+        let team = root.join("team");
+        std::fs::create_dir_all(&team).unwrap();
+        std::fs::write(team.join("rule.md"), "rule").unwrap();
+        let registry = ToolRegistry::from_adapters_for_tests(vec![Box::new(RuleTestAdapter {
+            access: ToolCapabilityAccess::Writable,
+            source_path: root.display().to_string(),
+            format: ToolCapabilityFormat::Directory,
+            action_evidence: vec![],
+        })]);
+        let id = "rule-test";
+        assert!(plan_rule_delete(&registry, id.into(), root.display().to_string()).is_err());
+        assert!(plan_rule_rename(
+            &registry,
+            id.into(),
+            root.display().to_string(),
+            "other".into(),
+        )
+        .is_err());
+        assert!(plan_rule_delete(&registry, id.into(), team.display().to_string()).is_ok());
+        assert!(team.join("rule.md").exists());
     }
 
     #[test]
@@ -997,11 +1152,10 @@ mod tests {
             action_evidence: vec![],
         })]);
 
-        let err = delete_rule_entry_domain(
+        let err = plan_rule_delete(
             &registry,
             "rule-test".to_string(),
             team_dir.to_string_lossy().to_string(),
-            true,
         )
         .unwrap_err();
 
@@ -1229,6 +1383,7 @@ mod tests {
                 .to_string_lossy()
                 .to_string(),
             "escape".to_string(),
+            None,
         )
         .unwrap_err();
 
@@ -1287,11 +1442,10 @@ mod tests {
             action_evidence: vec![],
         })]);
 
-        let err = delete_rule_entry_domain(
+        let err = plan_rule_delete(
             &registry,
             "rule-test".to_string(),
             rules_dir.join("link").to_string_lossy().to_string(),
-            true,
         )
         .unwrap_err();
 

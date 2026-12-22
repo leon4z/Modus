@@ -1,10 +1,11 @@
 // Purpose: OpenClaw tool adapter for paths, rules, skills, and MCP listings.
 
 use super::{
-    adapter_can_write_path, discover_rule_sources_for_adapter, RuleSource, ToolAdapter,
-    ToolCapability, ToolCapabilityKind,
+    discover_rule_sources_for_adapter, RuleSource, ToolAdapter, ToolCapability, ToolCapabilityKind,
 };
-use crate::platform::tool_adapters::declared::{directory_diagnostics, file_diagnostics};
+use crate::platform::tool_adapters::declared::{
+    directory_diagnostics, existing_rule, file_diagnostics, write_registered_rule,
+};
 use crate::platform::tool_adapters::{command_exists, MacAppInventory, ToolPresence};
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityActionEvidence,
@@ -12,11 +13,19 @@ use crate::platform::tool_capabilities::{
     ToolCapabilitySourceKind, ToolSourceDiagnosticState,
 };
 use crate::platform::tool_catalog::{registry, types::ToolDefinition};
+use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 pub struct OpenClawAdapter {
     home: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OpenClawWorkspaceBinding {
+    pub path: PathBuf,
+    pub agent_ids: Vec<String>,
+    pub is_default: bool,
 }
 
 impl OpenClawAdapter {
@@ -28,13 +37,211 @@ impl OpenClawAdapter {
         registry::definition("openclaw").expect("missing OpenClaw catalog definition")
     }
 
+    fn workspace_path(&self, raw: &str) -> Option<PathBuf> {
+        let raw = raw.trim();
+        if raw.contains(['#', '*', '$', '\0']) {
+            return None;
+        }
+        let path = match raw.strip_prefix("~/") {
+            Some(relative) if Path::new(relative).is_relative() => self.home.join(relative),
+            _ => PathBuf::from(raw),
+        };
+        // lstat follows a directory link when the caller leaves a trailing slash.
+        // Rebuild the path before inspecting each component, without resolving '..'.
+        let path: PathBuf = path.components().collect();
+        if !path.is_absolute()
+            || path == self.home
+            || !path.starts_with(&self.home)
+            || path.components().any(|c| c == Component::ParentDir)
+            || path
+                .ancestors()
+                .take_while(|p| *p != self.home)
+                .any(Path::is_symlink)
+        {
+            return None;
+        }
+        Some(path)
+    }
+
+    // A workspace setting can point at an ordinary project. Only register existing
+    // bootstrap files there, never a recursive directory or a new injection target.
+    fn resolve_configured_workspace_bindings(&self) -> Vec<OpenClawWorkspaceBinding> {
+        let root = self.config_dir();
+        if root.is_symlink()
+            || !crate::platform::tool_catalog::availability::is_available(self.id())
+        {
+            return vec![];
+        }
+        let standard = root.join("workspace");
+        let path = root.join("openclaw.json");
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (!standard.is_symlink() && standard.is_dir())
+                    .then_some(OpenClawWorkspaceBinding {
+                        path: standard,
+                        agent_ids: vec!["main".to_string()],
+                        is_default: true,
+                    })
+                    .into_iter()
+                    .collect();
+            }
+            Ok(meta) if meta.is_file() && meta.len() <= 4 * 1024 * 1024 => {}
+            _ => return vec![],
+        }
+        let Ok(content) = fs::read_to_string(path) else {
+            return vec![];
+        };
+        let Ok(config): Result<Value, _> = jsonc_parser::parse_to_serde_value(
+            &content,
+            &jsonc_parser::ParseOptions {
+                allow_missing_commas: false,
+                ..Default::default()
+            },
+        ) else {
+            return vec![];
+        };
+        if !config.is_object() || config.get("$include").is_some() {
+            return vec![];
+        }
+        let Some(agents) = config.get("agents") else {
+            return (!standard.is_symlink() && standard.is_dir())
+                .then_some(OpenClawWorkspaceBinding {
+                    path: standard,
+                    agent_ids: vec!["main".to_string()],
+                    is_default: true,
+                })
+                .into_iter()
+                .collect();
+        };
+        if !agents.is_object() || agents.get("$include").is_some() {
+            return vec![];
+        }
+        let defaults = agents.get("defaults");
+        if defaults.is_some_and(|d| !d.is_object() || d.get("$include").is_some()) {
+            return vec![];
+        }
+        let configured_base = defaults.and_then(|d| d.get("workspace"));
+        let base = configured_base
+            .and_then(Value::as_str)
+            .and_then(|raw| self.workspace_path(raw));
+        let mut roots = std::collections::BTreeMap::<PathBuf, Vec<String>>::new();
+        let mut default = None;
+        let mut add = |id: &str, row: &Value, primary: bool| {
+            let id = id.trim().to_ascii_lowercase();
+            if id.is_empty()
+                || id.len() > 64
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                || !row.is_object()
+                || row.get("$include").is_some()
+            {
+                return;
+            }
+            let path = match row.get("workspace") {
+                Some(value) => value.as_str().and_then(|raw| self.workspace_path(raw)),
+                None if primary && configured_base.is_none() => Some(standard.clone()),
+                None if primary => base.clone(),
+                None => base.as_ref().map(|dir| dir.join(&id)),
+            };
+            let Some(path) = path.filter(|p| p.is_dir() && !p.is_symlink()) else {
+                return;
+            };
+            if primary {
+                default = Some(path.clone());
+            }
+            roots.entry(path).or_default().push(id);
+        };
+        if let Some(entries) = agents.get("entries") {
+            // Explicit ownership has no implicit first agent.
+            let Some(entries) = entries.as_object() else {
+                return vec![];
+            };
+            for (id, row) in entries {
+                add(id, row, false);
+            }
+        } else {
+            let rows = match agents.get("list") {
+                Some(list) => {
+                    let Some(list) = list.as_array() else {
+                        return vec![];
+                    };
+                    list.as_slice()
+                }
+                None => &[],
+            };
+            let primary = rows
+                .iter()
+                .position(|row| row.get("default") == Some(&Value::Bool(true)))
+                .unwrap_or(0);
+            if rows.is_empty() {
+                add("main", &serde_json::json!({}), true);
+            }
+            for (index, row) in rows.iter().enumerate() {
+                if let Some(id) = row.get("id").and_then(Value::as_str) {
+                    add(
+                        id,
+                        row,
+                        index == primary && agents.get("ownership").is_none(),
+                    );
+                }
+            }
+        }
+        roots
+            .into_iter()
+            .map(|(path, mut agent_ids)| {
+                agent_ids.sort();
+                OpenClawWorkspaceBinding {
+                    is_default: default.as_ref() == Some(&path),
+                    path,
+                    agent_ids,
+                }
+            })
+            .collect()
+    }
+
+    fn configured_workspaces(&self, capabilities: &mut Vec<ToolCapability>) -> Option<PathBuf> {
+        let bindings = self.resolve_configured_workspace_bindings();
+        for binding in &bindings {
+            if capabilities.iter().any(|cap| {
+                cap.kind == ToolCapabilityKind::Rule
+                    && cap.format == ToolCapabilityFormat::Directory
+                    && Path::new(&cap.source_path) == binding.path
+            }) {
+                continue;
+            }
+            for file in [
+                "AGENTS.md",
+                "SOUL.md",
+                "TOOLS.md",
+                "IDENTITY.md",
+                "USER.md",
+                "HEARTBEAT.md",
+                "BOOTSTRAP.md",
+            ] {
+                capabilities.extend(existing_rule(
+                    format!("agent-{}-{file}", binding.agent_ids[0]),
+                    format!("{} · {file}", binding.agent_ids.join(", ")),
+                    &binding.path.join(file),
+                ));
+            }
+        }
+        bindings
+            .into_iter()
+            .find(|binding| binding.is_default)
+            .map(|binding| binding.path)
+    }
+
     fn workspace_rule_dirs(&self) -> Vec<(String, PathBuf)> {
         let config_dir = self.config_dir();
         let mut dirs = vec![];
+        if config_dir.is_symlink() {
+            return dirs;
+        }
         if let Ok(entries) = fs::read_dir(&config_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if !path.is_dir() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     continue;
                 }
                 let Some(name) = path
@@ -43,7 +250,9 @@ impl OpenClawAdapter {
                 else {
                     continue;
                 };
-                if name == "workspace" || name.starts_with("workspace-") {
+                if (name == "workspace" || name.starts_with("workspace-"))
+                    && !name.contains(['#', '*'])
+                {
                     dirs.push((name, path));
                 }
             }
@@ -309,6 +518,117 @@ mod tests {
             .any(|capability| capability.id == "workspace-mac-rules"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn trailing_separators_cannot_hide_a_linked_workspace_or_its_inherited_root() {
+        let home = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join(".openclaw")).unwrap();
+        fs::create_dir(other.path().join("second")).unwrap();
+        for file in ["AGENTS.md", "second/AGENTS.md"] {
+            fs::write(other.path().join(file), "private").unwrap();
+        }
+        std::os::unix::fs::symlink(other.path(), home.path().join("link")).unwrap();
+        let adapter = OpenClawAdapter::new(home.path().to_owned());
+        for workspace in ["~/link", "~/link/", "~/link/."] {
+            let settings = serde_json::json!({"agents":{"defaults":{"workspace":workspace},"list":[{"id":"main"},{"id":"second"}]}});
+            fs::write(home.path().join(".openclaw/openclaw.json"), settings.to_string()).unwrap();
+            assert!(adapter.read_rules().unwrap().is_empty(), "{workspace}");
+            assert!(adapter.write_rule(home.path().join("link/AGENTS.md").to_str().unwrap(), "x").is_err());
+        }
+        assert_eq!(fs::read_to_string(other.path().join("AGENTS.md")).unwrap(), "private");
+    }
+
+    #[test]
+    fn configured_agent_workspaces_are_exact_files_not_recursive_write_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let adapter = OpenClawAdapter::new(home.into());
+        let config = home.join(".openclaw/openclaw.json");
+        for dir in [
+            ".openclaw/workspace",
+            "company/other",
+            "team/ops",
+            "company/ops",
+            "company",
+        ] {
+            fs::create_dir_all(home.join(dir)).unwrap();
+            fs::write(home.join(dir).join("AGENTS.md"), dir).unwrap();
+            fs::write(home.join(dir).join("PRIVATE.md"), "skip").unwrap();
+        }
+        fs::write(
+            &config,
+            r#"{
+          // The first agent is not the default
+          agents: { defaults: { workspace: '~/company' }, list: [
+            {id:'other'}, {id:'lead', default:true, workspace:'~/team/ops'},
+            {id:'another', workspace:'~/company/ops'}, {id:'second',workspace:'~/team/ops'},
+          ] },
+        }"#,
+        )
+        .unwrap();
+        let bindings = adapter.resolve_configured_workspace_bindings();
+        assert_eq!(bindings.len(), 3);
+        assert!(bindings.iter().any(|binding| {
+            binding.agent_ids == ["lead", "second"]
+                && binding.path == home.join("team/ops")
+                && binding.is_default
+        }));
+        let rules = adapter.read_rules().unwrap();
+        assert!(rules.iter().any(|r| r.label == "lead, second · AGENTS.md"));
+        assert_eq!(rules.iter().filter(|r| r.label.contains(" · ")).count(), 3);
+        let path = home.join("team/ops/AGENTS.md");
+        adapter.write_rule(path.to_str().unwrap(), "saved").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "saved");
+        for file in [
+            "team/ops/PRIVATE.md",
+            "team/ops/USER.md",
+            "company/AGENTS.md",
+        ] {
+            assert!(adapter
+                .write_rule(home.join(file).to_str().unwrap(), "x")
+                .is_err());
+        }
+        assert!(!adapter
+            .capabilities()
+            .iter()
+            .any(|cap| cap.has_supported_action(&ToolCapabilityAction::Inject)));
+        fs::write(&config, "{agents:{defaults:{workspace:'~/company'}}}").unwrap();
+        assert!(adapter.write_rule(path.to_str().unwrap(), "stale").is_err());
+        assert!(adapter
+            .read_rules()
+            .unwrap()
+            .iter()
+            .any(|rule| rule.content == "company"));
+        fs::write(
+            &config,
+            "{agents:{entries:{custom:{workspace:'~/team/ops'}}}}",
+        )
+        .unwrap();
+        assert!(adapter
+            .read_rules()
+            .unwrap()
+            .iter()
+            .any(|rule| rule.content == "saved"));
+        fs::write(&config, "{agents:{defaults:{workspace:'/outside'},list:[{id:'main'},{id:'local',workspace:'~/team/ops'}]}}").unwrap();
+        assert!(adapter.read_rules().unwrap().iter().any(|r| r.label == "local · AGENTS.md"));
+        assert!(!adapter.capabilities().iter().any(|cap| cap.has_supported_action(&ToolCapabilityAction::Inject)));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(home.join("team"), home.join("link")).unwrap();
+        for bad in [
+            "~/../elsewhere",
+            "/outside",
+            "~/link/ops",
+            "~/link/",
+            "~/link/.",
+            "relative",
+            "~/",
+            "~/other#x",
+        ] {
+            assert!(adapter.workspace_path(bad).is_none());
+        }
+    }
+
     #[test]
     fn discovers_only_workspace_prefixed_rule_sources() {
         let tmp = tempfile::tempdir().unwrap();
@@ -318,6 +638,7 @@ mod tests {
         std::fs::create_dir_all(config_dir.join("other")).unwrap();
         std::fs::create_dir_all(config_dir.join("skills/demo")).unwrap();
         std::fs::write(config_dir.join("workspace/AGENTS.md"), "agents").unwrap();
+        std::fs::write(config_dir.join("workspace/MEMORY.md"), "sensitive memory").unwrap();
         std::fs::write(config_dir.join("workspace/team/rules.md"), "team").unwrap();
         std::fs::write(config_dir.join("workspace-mac/MAC.md"), "mac").unwrap();
         std::fs::write(config_dir.join("other/OTHER.md"), "other").unwrap();
@@ -346,6 +667,8 @@ mod tests {
             .any(|path| path.ends_with("workspace-mac/MAC.md")));
         assert!(!paths.iter().any(|path| path.contains("OTHER.md")));
         assert!(!paths.iter().any(|path| path.contains("SKILL.md")));
+        assert!(!paths.iter().any(|path| path.ends_with("MEMORY.md")));
+        assert!(!format!("{rules:?}").contains("sensitive memory"));
     }
 
     #[test]
@@ -424,13 +747,7 @@ impl ToolAdapter for OpenClawAdapter {
 
     fn write_rule(&self, path: &str, content: &str) -> Result<(), String> {
         let target = PathBuf::from(shellexpand::tilde(path).to_string());
-        if !adapter_can_write_path(self, ToolCapabilityKind::Rule, &target) {
-            return Err("Rule writing is not enabled for this OpenClaw target".to_string());
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        fs::write(target, content).map_err(|e| e.to_string())
+        write_registered_rule(self, &target, content)
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
@@ -476,12 +793,12 @@ impl ToolAdapter for OpenClawAdapter {
                 ),
             ));
         }
-        let workspace_dir = capabilities.iter().find_map(|capability| {
-            if capability.id == "workspace-rules" {
-                Some(PathBuf::from(capability.source_path.clone()))
-            } else {
-                None
-            }
+        let workspace_dir = self.configured_workspaces(&mut capabilities).filter(|dir| {
+            *dir == self.config_dir().join("workspace")
+                && dir.is_dir()
+                && !dir.is_symlink()
+                && !dir.join("AGENTS.md").is_dir()
+                && !dir.join("AGENTS.md").is_symlink()
         });
         if let Some(workspace_dir) = workspace_dir {
             capabilities.push(capability(

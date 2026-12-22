@@ -65,7 +65,7 @@ Current verified built-in tool support covers:
 - Claude Code
 - Codex
 - CodeBuddy
-- Cursor
+- Grok Build (Cursor)
 - DeepSeek Harness (dsh)
 - GitHub Copilot
 - Hermes Agent
@@ -74,13 +74,13 @@ Current verified built-in tool support covers:
 - OpenCode
 - Pi Agent
 - Qoder
-- Trae
-- Trae CN
-- Trae Solo
-- Trae Solo CN
+- Qoder CN
+- TRAE
+- TRAE CN
 - WorkBuddy
+- WorkBuddy AI
 
-Modus can edit existing Antigravity MCP entries. DeepSeek Harness MCP entries are read-only. Version 1.0.11 pauses Windsurf detection and management while preserving preferences, files, Skill links, and backups. Devin Desktop is not supported.
+Modus can edit existing Antigravity MCP entries. For DeepSeek Harness, Modus can edit existing static MCP entries it can locate in desktop and user configuration files. Version 1.0.11 pauses Windsurf detection and management while preserving preferences, files, Skill links, and backups. Devin Desktop is not supported.
 
 Settings can also register custom local tools by path. Custom tools are user-configured entries and are separate from the built-in support list above.
 

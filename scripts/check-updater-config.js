@@ -65,7 +65,7 @@ for (const [runtime, config, id, name, icon] of [
   ["pre-release", preReleaseConfig, "com.leon4z.modus.pre-release", "Modus Preview", "preview"],
   ["development-sandbox", devConfig, "com.leon4z.modus.dev", "Modus Dev", "dev"],
 ]) {
-  const native = runtime === "release" ? config : editionOverlay(runtime, "darwin");
+  const native = runtime === "release" ? config : editionOverlay(runtime, "build", "darwin");
   if (config.identifier !== id || native.productName !== name || native.app.windows[0].title !== name
     || !native.bundle.icon.includes(`icons/${icon}.icns`)) fail("inconsistent edition " + runtime);
 }

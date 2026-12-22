@@ -1,5 +1,6 @@
 <script>
   // Purpose: Shared compact source/read view-mode switch for file-like content.
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { CodeXml, Eye } from "lucide-svelte";
 
   let {
@@ -16,7 +17,7 @@
     <span class="sr-only">{sourceLabel}</span>
   </span>
 {:else}
-  <div class="source-read-mode-toggle" role="group" aria-label={`${sourceLabel} / ${readLabel}`}>
+  <div use:slidingPill class="source-read-mode-toggle" role="group" aria-label={`${sourceLabel} / ${readLabel}`}>
     <button
       type="button"
       class="mode-btn"
@@ -44,16 +45,17 @@
 
 <style>
   .source-read-mode-toggle {
+    --toolbar-pill-selected: var(--segmented-selected);
+    --pill-radius: var(--segmented-item-radius);
     display: inline-grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 76px;
-    height: 28px;
+    height: 30px;
     flex: 0 0 auto;
     align-items: stretch;
-    background: var(--toolbar-control-bg);
+    background: var(--bg-subtle);
     border-radius: var(--segmented-track-radius);
     padding: var(--segmented-track-padding);
-    border: 1px solid var(--toolbar-control-border);
     overflow: visible;
     box-sizing: border-box;
   }
@@ -68,24 +70,19 @@
     border-radius: var(--segmented-item-radius);
     cursor: pointer;
     background: transparent;
-    color: var(--color-text-muted);
-    transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+    color: var(--color-text-main);
+    transition: background 0.15s ease;
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
-  .mode-btn:hover { color: var(--color-text-main); }
+  .mode-btn:hover { background: var(--bg-hover); }
   .mode-btn.active {
-    background: var(--bg-card);
-    color: var(--color-text-main);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.05);
-  }
-  :global([data-theme="dark"]) .mode-btn.active {
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.25);
+    background: var(--toolbar-pill-selected);
   }
   .mode-btn:focus-visible {
-    outline: 1px solid var(--toolbar-control-border-active);
+    outline: 2px solid var(--accent);
     outline-offset: -1px;
   }
   .source-read-mode-indicator {
@@ -94,14 +91,14 @@
     justify-content: center;
     flex: 0 0 auto;
     min-width: 38px;
-    height: 28px;
+    height: 30px;
     font-size: 11px;
     font-weight: 500;
     color: var(--color-text-main);
     padding: 2px 9px;
     border: none;
-    border-radius: 8px;
-    background: var(--toolbar-control-bg);
+    border-radius: var(--segmented-track-radius);
+    background: var(--bg-subtle);
     white-space: nowrap;
     box-sizing: border-box;
   }

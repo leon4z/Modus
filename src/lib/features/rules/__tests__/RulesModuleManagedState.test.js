@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
+import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +15,7 @@ async function replaceSourceEditorText(user, text) {
 }
 
 const rulesApiMocks = vi.hoisted(() => ({
+  previewRuleChange: vi.fn(),
   createRuleFile: vi.fn(),
   createRuleDirectory: vi.fn(),
   deleteRuleEntry: vi.fn(),
@@ -23,6 +25,7 @@ const rulesApiMocks = vi.hoisted(() => ({
   getManagedRulesState: vi.fn(),
   injectDefaultRules: vi.fn(),
   leaveRuleManagementTargets: vi.fn(),
+  adoptRuleManagementTargets: vi.fn(),
   listDefaultRules: vi.fn(),
   readRuleContent: vi.fn(),
   renameRuleEntry: vi.fn(),
@@ -135,7 +138,6 @@ const driftState = {
       current_block: "current",
     },
   ],
-  unmanaged_tool_rule_count: 1,
   summary: {
     managed_rule_sets: 1,
     managed_targets: 1,
@@ -150,7 +152,7 @@ const driftState = {
 
 const cleanState = {
   ...driftState,
-  targets: [{ ...driftState.targets[0], classification: "in_sync", reason: "in_sync" }],
+  targets: [{ ...driftState.targets[0], classification: "in_sync", reason: "in_sync", current_block: "expected" }],
   summary: {
     ...driftState.summary,
     in_sync_targets: 1,
@@ -174,6 +176,11 @@ describe("RulesModule managed state", () => {
   let managedRulesStateResponse;
 
   beforeEach(() => {
+    rulesApiMocks.previewRuleChange.mockImplementation(async (id, path) => ({ revision: "rev", path, tools: [id], identity: "file-id", warnings: [] }));
+    rulesApiMocks.readRuleContent.mockReset().mockImplementation(async (path) => {
+      const sources = get(toolStores.tools).flatMap((tool) => tool.rule_sources || []);
+      return { content: sources.find((source) => source.path === path)?.content || "", identity: "file-id" };
+    });
     installLocalStorageStub({
       "modus.rules.toolFileNavigation.collapsed": "false",
     });
@@ -246,8 +253,8 @@ describe("RulesModule managed state", () => {
         state,
       });
     });
-    rulesApiMocks.writeRule.mockResolvedValue(undefined);
-    rulesApiMocks.createRuleFile.mockResolvedValue(undefined);
+    rulesApiMocks.writeRule.mockResolvedValue("file-id");
+    rulesApiMocks.createRuleFile.mockResolvedValue("file-id");
     rulesApiMocks.createRuleDirectory.mockResolvedValue(undefined);
     rulesApiMocks.deleteRuleEntry.mockResolvedValue({ deletes: [], changes: [] });
     rulesApiMocks.renameRuleEntry.mockResolvedValue("/codex/rules/renamed.md");
@@ -259,6 +266,176 @@ describe("RulesModule managed state", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it("shows all rule files together without client filters or loading predictions", async () => {
+    const user = userEvent.setup();
+    const path = "/home/.cursor/rules/team/deep.mdc";
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("cursor");
+    toolStores.tools.set([{ id: "cursor", name: "Grok Build", detected: true,
+      rule_sources: [
+        { label: "deep.mdc", path, content: "original" },
+        { label: "other.md", path: "/home/.grok/rules/other.md", content: "other" },
+      ] }]);
+    render(RulesModule);
+    expect(await screen.findByRole("button", { name: "deep.mdc" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "other.md" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByText("Scope and evidence")).not.toBeInTheDocument();
+    await replaceSourceEditorText(user, "draft");
+    expect(rulesApiMocks.previewRuleChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("cursor", path, "draft", "original", "rev"));
+    expect(rulesApiMocks.previewRuleChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires explicit selection and injects a shared file only once", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = { ...driftState,
+      targets: [...driftState.targets, { ...driftState.targets[0], tool_id: "other", tool_name: "Other" }],
+      summary: { ...driftState.summary, affected_tool_ids: ["codex","other"] } };
+    toolStores.tools.set(["codex","other"].map(id => ({ id, name:id, detected:true, rule_sources:[] })));
+    rulesApiMocks.previewRuleChange.mockResolvedValue({ revision: "shared-rev", tools:["codex","other"], warnings:["shared"] });
+    render(RulesModule);
+    await user.click(await screen.findByRole("button",{name:"Inject"}));
+    const modal = (await screen.findByText("Inject Rules")).closest(".modal");
+    const check = within(modal).getByRole("checkbox");
+    expect(check).not.toBeChecked();
+    const button = within(modal).getByRole("button",{name:"Inject"});
+    expect(button).toBeDisabled();
+    await user.click(check);
+    await user.click(button);
+    await waitFor(() => expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledTimes(1));
+    expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex","/codex/AGENTS.md","shared-rev");
+  });
+
+  it("does not acknowledge exceptions while there are unchecked changes", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = { ...driftState,
+      targets: [...driftState.targets, { ...driftState.targets[0], tool_id: "other", tool_name: "Other", can_write: false, reason: "read_only_target" }],
+      summary: { ...driftState.summary, affected_tool_ids: ["codex","other"] } };
+    toolStores.tools.set(["codex","other"].map(id => ({ id, name:id, detected:true, rule_sources:[] })));
+    rulesApiMocks.previewRuleChange.mockResolvedValue({ revision: "rev", tools:["codex"], warnings:["drift"], expected_block:"new" });
+    render(RulesModule);
+    await user.click(await screen.findByRole("button",{name:"Inject"}));
+    const modal = (await screen.findByText("Inject Rules")).closest(".modal");
+    expect(within(modal).getByText("Exceptions")).toBeInTheDocument();
+    expect(within(modal).getByRole("button",{ name:"Inject" })).toBeDisabled();
+    await user.click(within(modal).getByRole("checkbox"));
+    await user.click(within(modal).getByRole("button",{ name:"Review managed block" }));
+    await user.keyboard("{Escape}");
+    expect(within(modal).getByRole("checkbox")).toBeChecked();
+    expect(within(modal).getByRole("button",{ name:"Inject" })).toBeEnabled();
+    expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
+  });
+
+  it("labels Grok sources by registered directory without repeating an injection file or filtering clients", async () => {
+    const id = "cursor";
+    const app = "/Users/visual/.cursor/rules";
+    const cli = "/Users/visual/.grok/rules";
+    const shared = { path: app + "/AGENTS.mdc", label: "AGENTS.mdc", content: "shared body" };
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.tools.set([{
+      id, name: "Grok Build", detected: true,
+      capabilities: [
+        { id: "cursor-user-rules", kind: "rule", format: "mdc", source_path: app },
+        { id: "agents-rule", kind: "rule", format: "mdc", source_path: shared.path },
+        { id: "grok-user-rules", kind: "rule", format: "directory", source_path: cli },
+      ],
+      rule_sources: [shared, { ...shared, label: "also registered" },
+        { path: cli + "/script.md", label: "CLI · script.md", content: "cli body" }],
+    }]);
+    toolStores.activeToolId.set(id);
+    const user = userEvent.setup();
+    render(RulesModule);
+    expect(await screen.findAllByRole("button", { name: /AGENTS.mdc APP \/ CLI/ })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: /script.md CLI/ }));
+    expect(await screen.findByText("cli body")).toBeVisible();
+    expect(screen.getByText("~/.grok/rules/script.md")).toBeVisible();
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("uses identity paired with the opened content even after a stale tree scan", async () => {
+    const user = userEvent.setup();
+    const path = "/codex/AGENTS.md";
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.tools.set([{id:"codex", name:"Codex", detected:true, rule_sources:[{path,label:"AGENTS.md",content:"old"}]}]);
+    rulesApiMocks.readRuleContent.mockResolvedValue({ content:"fresh", identity:"new-id" });
+    rulesApiMocks.previewRuleChange.mockResolvedValue({revision:"rev", path, tools:["codex"], identity:"new-id", warnings:[]});
+    render(RulesModule);
+    await screen.findByText("fresh");
+    await user.click(screen.getByRole("button",{name:"Edit"}));
+    await replaceSourceEditorText(user,"draft");
+    await user.click(screen.getByRole("button",{name:"Save changes"}));
+    await waitFor(() => expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codex",path,"draft","fresh","rev"));
+  });
+
+  it("keeps the draft until a failed initial read has been compared with disk", async () => {
+    const user = userEvent.setup();
+    const path = "/codex/AGENTS.md";
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.tools.set([{ id: "codex", name: "Codex", detected: true,
+      rule_sources: [{ path, label: "AGENTS.md", content: "cached" }] }]);
+    rulesApiMocks.readRuleContent.mockRejectedValueOnce("configuration_changed");
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSourceEditorText(user, "keep this");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(await screen.findByRole("button", { name: "Compare with disk" }));
+    expect(rulesApiMocks.writeRule).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: /Keep draft and use this version/ }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codex", path, "keep this", "cached", "rev"));
+  });
+
+  it("uses the new file identity after save and rejects a replacement before the next save", async () => {
+    const user = userEvent.setup();
+    const path = "/codex/AGENTS.md";
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.tools.set([{ id: "codex", name: "Codex", detected: true,
+      rule_sources: [{ path, label: "AGENTS.md", content: "old" }] }]);
+    rulesApiMocks.readRuleContent.mockResolvedValue({ content: "old", identity: "opened" });
+    rulesApiMocks.writeRule.mockResolvedValueOnce("saved").mockResolvedValueOnce("saved-again");
+    rulesApiMocks.previewRuleChange
+      .mockResolvedValueOnce({ revision: "first", path, identity: "opened", warnings: [] })
+      .mockResolvedValueOnce({ revision: "next", path, identity: "saved", warnings: [] })
+      .mockResolvedValueOnce({ revision: "final", path, identity: "replaced", warnings: [] });
+    render(RulesModule);
+    for (const draft of ["first draft", "second draft", "third draft"]) {
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await replaceSourceEditorText(user, draft);
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+    }
+    expect(await screen.findByRole("button", { name: "Compare with disk" })).toBeInTheDocument();
+    expect(rulesApiMocks.writeRule).toHaveBeenCalledTimes(2);
+    expect(rulesApiMocks.writeRule).toHaveBeenLastCalledWith("codex", path, "second draft", "first draft", "next");
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+  });
+
+  it("keeps a draft when a change to a shared file is cancelled", async () => {
+    const user = userEvent.setup();
+    const path = "/codex/AGENTS.override.md";
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.tools.set([{id:"codex",name:"Codex",detected:true,rule_sources:[{path,label:"AGENTS.override.md",content:"old"}]}]);
+    rulesApiMocks.previewRuleChange.mockResolvedValue({revision:"rev",path,identity:"file-id",tools:["codex","claude-code"],warnings:["shared"]});
+    render(RulesModule);
+    await user.click(await screen.findByRole("button",{name:"Edit"}));
+    await replaceSourceEditorText(user, " ");
+    await user.click(screen.getByRole("button",{name:"Save changes"}));
+    const confirm = await screen.findByRole("button",{name:"Confirm change"});
+    expect(screen.getByText(/Linked tools.*codex, claude-code/)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(confirm).not.toBeInTheDocument();
+    expect(rulesApiMocks.writeRule).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
   });
 
   it("switches the Tool Rules tab away from a disabled active tool", async () => {
@@ -352,6 +529,122 @@ describe("RulesModule managed state", () => {
     expect(await screen.findByPlaceholderText("Search current file tree")).toHaveValue("");
   });
 
+  it("does not propose reinjection after saving a rule already present in all 11 files", async () => {
+    const user = userEvent.setup();
+    const tools = Array.from({ length: 11 }, (_, i) => ({
+      id: `tool-${i}`, name: `Tool ${i}`, detected: true, rule_sources: [],
+    }));
+    toolStores.tools.set(tools);
+    defaultRulesState = [{ id: "common_rule", name: "Global Rules", content: "previous", inject_to: [] }];
+    baselineState.common_rule = defaultRuleFingerprint(defaultRulesState[0]);
+    managedRulesStateResponse = {
+      ...cleanState,
+      targets: tools.map(({ id, name }) => ({
+        ...cleanState.targets[0], tool_id: id, tool_name: name, target_path: `/${id}/AGENTS.md`,
+        expected_block: "previous", current_block: "previous",
+      })),
+    };
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSourceEditorText(user, "already on disk");
+    managedRulesStateResponse = {
+      ...cleanState,
+      targets: managedRulesStateResponse.targets.map(target => ({
+        ...target, current_block: "already on disk", expected_block: "already on disk", source_pending: true,
+      })),
+      summary: { ...cleanState.summary, managed_targets: 11, in_sync_targets: 11 },
+    };
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "View details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
+    expect(rulesApiMocks.setDefaultRuleInjectionBaselines).not.toHaveBeenCalled();
+    expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
+  });
+
+  it("counts only changed tools, opens the first diff and skips matching targets in the preview", async () => {
+    const user = userEvent.setup();
+    toolStores.tools.set(["codex", "other", "broken"].map(id => ({ id, name: id, detected: true, rule_sources: [] })));
+    defaultRulesState[0].managed_targets = ["codex", "other", "broken"];
+    managedRulesStateResponse = {
+      ...driftState,
+      targets: [
+        { ...cleanState.targets[0], tool_id: "other", tool_name: "Other", target_path: "/other/rules.md" },
+        { ...driftState.targets[0], tool_id: "broken", tool_name: "Broken", target_path: "/broken/rules.md",
+          classification: "unresolved", reason: "unreadable_target", current_block: null, can_read: false },
+        driftState.targets[0],
+      ],
+    };
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "View details" }));
+    expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
+    expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
+    expect(screen.queryByText("/other/rules.md")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toHaveAttribute("aria-expanded", "true");
+    expect((await screen.findByText("current")).closest(".diff-line")).toHaveClass("delete");
+    expect(document.querySelector(".rule-issue-diff-lines .insert")).toHaveTextContent("expected");
+    expect(rulesApiMocks.diffRules).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: /Broken/ }));
+    expect(screen.getByText("The target rule file cannot be read.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Inject" }));
+    const modal = (await screen.findByText("Inject Rules")).closest(".modal");
+    expect(within(modal).queryByText("/other/rules.md")).not.toBeInTheDocument();
+    expect(within(modal).getByText("/broken/rules.md")).toBeInTheDocument();
+    expect(rulesApiMocks.previewRuleChange).toHaveBeenCalledTimes(1);
+    expect(rulesApiMocks.previewRuleChange).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "inject");
+  });
+
+  it("drops an update resolved on disk between the banner and preview", async () => {
+    const user = userEvent.setup();
+    render(RulesModule);
+    const inject = await screen.findByRole("button", { name: "Inject" });
+    managedRulesStateResponse = cleanState;
+    await user.click(inject);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument());
+    expect(screen.queryByText("Inject Rules")).not.toBeInTheDocument();
+    expect(rulesApiMocks.previewRuleChange).not.toHaveBeenCalled();
+    expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse stale paths if the scan before the preview fails", async () => {
+    const user = userEvent.setup();
+    render(RulesModule);
+    const inject = await screen.findByRole("button", { name: "Inject" });
+    rulesApiMocks.getManagedRulesState.mockRejectedValueOnce(new Error("scan unavailable"));
+    await user.click(inject);
+    expect(await screen.findByText(/scan unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText("Inject Rules")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
+    expect(rulesApiMocks.previewRuleChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "Inject" })).toBeEnabled();
+    expect(screen.queryByText(/scan unavailable/)).not.toBeInTheDocument();
+  });
+
+  it("opens only the first diff and distinguishes comparison failures from no changes", async () => {
+    const user = userEvent.setup();
+    locale.set("zh");
+    managedRulesStateResponse = {
+      ...driftState,
+      targets: [
+        driftState.targets[0],
+        { ...driftState.targets[0], tool_id: "qoder", tool_name: "Qoder", target_path: "/qoder/AGENTS.md" },
+      ],
+    };
+    rulesApiMocks.diffRules.mockRejectedValueOnce(new Error("diff error"));
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "查看详情" }));
+    expect(screen.getByText("2 个工具待更新")).toBeInTheDocument();
+    expect(await screen.findByText("无法加载差异，请刷新后重试。")).toBeInTheDocument();
+    expect(screen.queryByText("暂无可显示的差异")).not.toBeInTheDocument();
+    expect(rulesApiMocks.diffRules).toHaveBeenCalledTimes(1);
+    const other = screen.getByRole("button", { name: /Qoder.*待更新/ });
+    expect(other).toHaveAttribute("aria-expanded", "false");
+    await user.click(other);
+    expect(await screen.findByText("current")).toBeInTheDocument();
+    expect(rulesApiMocks.diffRules).toHaveBeenCalledTimes(2);
+  });
+
   it("shows one update banner and opens an injection preview for writable targets", async () => {
     const user = userEvent.setup();
     baselineState = {
@@ -367,12 +660,11 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
       expect(screen.queryByText("Managed block drifted")).not.toBeInTheDocument();
     });
-    expect(screen.queryByText("Affects 1 tool")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View details" }));
-    await user.click(screen.getByRole("button", { name: /Codex.*Needs update/ }));
+    expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => {
       expect(rulesApiMocks.diffRules).toHaveBeenCalledWith(
         "current",
@@ -388,6 +680,12 @@ describe("RulesModule managed state", () => {
       expect(screen.getAllByText("...").length).toBeGreaterThan(0);
     });
     expect(screen.getByRole("button", { name: "Hide details" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Codex.*Needs update/ }));
+    expect(screen.queryByText("current")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Hide details" }));
+    await user.click(screen.getByRole("button", { name: "View details" }));
+    expect(screen.getByText("current")).toBeInTheDocument();
+    expect(rulesApiMocks.diffRules).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modalTitle = await screen.findByText("Inject Rules");
@@ -401,10 +699,10 @@ describe("RulesModule managed state", () => {
     await user.click(within(modal).getByRole("button", { name: "Inject" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex");
+      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
       expect(rulesApiMocks.syncManagedRuleTargets).not.toHaveBeenCalled();
       expect(screen.getByText("Injection complete: injected 1 tools")).toBeInTheDocument();
-      expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+      expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
       expect(screen.queryByText("Needs update")).not.toBeInTheDocument();
     });
   });
@@ -441,7 +739,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("Tool rules need update")).toBeInTheDocument();
+    expect(await screen.findByText("1 tool needs a rule update")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View details" }));
 
     expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toBeInTheDocument();
@@ -473,7 +771,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
   });
 
@@ -518,7 +816,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByText("Hermes Agent")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
   });
@@ -584,7 +882,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
     expect(screen.queryByText("Cursor")).not.toBeInTheDocument();
     expect(screen.queryByText("Trae")).not.toBeInTheDocument();
@@ -640,7 +938,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
   });
 
@@ -674,7 +972,11 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    await user.click(await screen.findByRole("button", { name: "Inject" }));
+    await user.click(await screen.findByRole("button", { name: "View details" }));
+    expect(screen.getByText("1 tool needs a new rule file")).toBeInTheDocument();
+    expect(screen.getByText("The target rule file is missing. Confirm injection to create it.")).toBeInTheDocument();
+    expect(rulesApiMocks.diffRules).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
 
     expect(within(modal).getByText("/codex/AGENTS.md")).toBeInTheDocument();
@@ -759,7 +1061,7 @@ describe("RulesModule managed state", () => {
     await user.click(within(modal).getByRole("button", { name: "Inject" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("hermes-agent");
+      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("hermes-agent", "/hermes/SOUL.md", "rev");
     });
   });
 
@@ -792,7 +1094,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await user.click(await screen.findByRole("button", { name: "View details" }));
-    await user.click(screen.getByRole("button", { name: /Codex.*Needs update/ }));
+    expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toHaveAttribute("aria-expanded", "true");
 
     await waitFor(() => {
       expect(rulesApiMocks.diffRules).toHaveBeenCalledWith(
@@ -846,10 +1148,10 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
-    await user.click(screen.getByRole("button", { name: /Codex.*Needs update/ }));
+    expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toHaveAttribute("aria-expanded", "true");
 
     await waitFor(() => {
       expect(rulesApiMocks.diffRules).toHaveBeenCalledWith(
@@ -891,7 +1193,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await user.click(await screen.findByRole("button", { name: "查看详情" }));
-    await user.click(screen.getByRole("button", { name: /Codex.*文件缺失/ }));
+    expect(screen.getByRole("button", { name: /Codex.*文件缺失/ })).toHaveAttribute("aria-expanded", "true");
 
     expect(screen.getByText("目标规则文件不存在。")).toBeInTheDocument();
     expect(screen.queryByText("The target rule file does not exist.")).not.toBeInTheDocument();
@@ -927,7 +1229,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await user.click(await screen.findByRole("button", { name: "查看详情" }));
-    await user.click(screen.getByRole("button", { name: /Codex.*无法更新/ }));
+    expect(screen.getByRole("button", { name: /Codex.*无法更新/ })).toHaveAttribute("aria-expanded", "true");
 
     expect(screen.getByText("没有配置可写入的规则文件。")).toBeInTheDocument();
     expect(screen.queryByText("No injection target is configured for this tool")).not.toBeInTheDocument();
@@ -951,12 +1253,13 @@ describe("RulesModule managed state", () => {
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     await replaceSourceEditorText(user, "next");
+    managedRulesStateResponse = driftState;
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.saveDefaultRule).toHaveBeenCalledWith(expect.objectContaining({ content: "next" }));
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Inject" }));
@@ -964,9 +1267,9 @@ describe("RulesModule managed state", () => {
     await user.click(within(modal).getByRole("button", { name: "Inject" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex");
+      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
       expect(screen.queryByText("Needs update")).not.toBeInTheDocument();
-      expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+      expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     });
   });
@@ -1056,7 +1359,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
     expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toBeInTheDocument();
@@ -1069,14 +1372,14 @@ describe("RulesModule managed state", () => {
     await user.click(within(modal).getByRole("button", { name: "Inject" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex");
-      expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalledWith("trae");
+      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
+      expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalledWith("trae", expect.anything());
       expect(rulesApiMocks.setDefaultRuleInjectionBaselines).toHaveBeenLastCalledWith(expect.objectContaining({
         common_rule: defaultRuleFingerprint(defaultRulesState[0]),
       }));
       expect(screen.queryByRole("button", { name: /Codex.*Needs update/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Trae.*Cannot update/ })).not.toBeInTheDocument();
-      expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+      expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
     });
 
     toolStores.tools.set([
@@ -1098,7 +1401,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
     expect(screen.queryByRole("button", { name: /Trae.*Cannot update/ })).not.toBeInTheDocument();
@@ -1109,7 +1412,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
     });
     const nextRoundViewDetails = screen.queryByRole("button", { name: "View details" });
     if (nextRoundViewDetails) await user.click(nextRoundViewDetails);
@@ -1174,7 +1477,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
@@ -1184,7 +1487,7 @@ describe("RulesModule managed state", () => {
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
-      expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+      expect(screen.queryByText("1 tool needs attention")).not.toBeInTheDocument();
       expect(screen.getByText("No injectable targets this round; exceptions hidden until the next change")).toBeInTheDocument();
     });
 
@@ -1193,7 +1496,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
     expect(screen.getByRole("button", { name: /Trae.*Cannot update/ })).toBeInTheDocument();
@@ -1234,7 +1537,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codex", "/Users/leon/.codex/AGENTS.md", "# Tool Rule\n\ntwo");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codex", "/Users/leon/.codex/AGENTS.md", "# Tool Rule\n\ntwo", "# Tool Rule\n\none", "rev");
     });
 
     expect(screen.queryByRole("button", { name: "Custom" })).not.toBeInTheDocument();
@@ -1420,7 +1723,7 @@ describe("RulesModule managed state", () => {
         ],
       },
     ]);
-    rulesApiMocks.readRuleContent.mockResolvedValue("# Fresh");
+    rulesApiMocks.readRuleContent.mockResolvedValue({ content: "# Fresh" });
 
     render(RulesModule);
 
@@ -1464,7 +1767,7 @@ describe("RulesModule managed state", () => {
         ],
       },
     ]);
-    rulesApiMocks.readRuleContent.mockImplementation((path) => Promise.resolve(`# ${path.split("/").pop()}`));
+    rulesApiMocks.readRuleContent.mockImplementation((path) => Promise.resolve({ content: `# ${path.split("/").pop()}` }));
 
     render(RulesModule);
 
@@ -1502,7 +1805,7 @@ describe("RulesModule managed state", () => {
         ],
       },
     ]);
-    rulesApiMocks.readRuleContent.mockResolvedValue("# Fresh Workspace");
+    rulesApiMocks.readRuleContent.mockResolvedValue({ content: "# Fresh Workspace" });
 
     render(RulesModule);
 
@@ -1615,25 +1918,31 @@ describe("RulesModule managed state", () => {
 
     await user.click(await screen.findByRole("button", { name: "Create rule file" }));
     const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
-    expect(within(dialog).getByLabelText("Tool")).toHaveValue("claude_code");
-    expect(within(dialog).getByText("Location")).toBeInTheDocument();
+    expect(within(dialog).getByText("Claude Code")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
     expect(within(dialog).getByText("/claude/rules")).toBeInTheDocument();
     const nameInput = within(dialog).getByRole("textbox", { name: "File name" });
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Create and edit" })).toBeDisabled();
+    expect(within(dialog).getByText(".md")).toBeVisible();
+    await user.type(nameInput, "bad/name");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter a valid file name.");
     await user.clear(nameInput);
     await user.type(nameInput, "NEW.md");
+    expect(within(dialog).getByText(".md")).not.toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Create and edit" }));
 
     await waitFor(() => {
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("NEW.md");
       expect(screen.getByText("EDITING")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /^NEW\.md/ })).toBeInTheDocument();
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "", "rev");
     });
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "", "", "rev");
     });
   });
 
@@ -1730,7 +2039,7 @@ describe("RulesModule managed state", () => {
 
     await waitFor(() => {
       expect(rulesApiMocks.deleteRuleEntry).toHaveBeenNthCalledWith(1, "claude_code", "/claude/rules/team/rule.md", true);
-      expect(rulesApiMocks.deleteRuleEntry).toHaveBeenNthCalledWith(2, "claude_code", "/claude/rules/team/rule.md", false);
+      expect(rulesApiMocks.deleteRuleEntry).toHaveBeenNthCalledWith(2, "claude_code", "/claude/rules/team/rule.md", false, "rev");
     });
   });
 
@@ -2075,7 +2384,7 @@ describe("RulesModule managed state", () => {
     expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
   });
 
-  it("shows a Global Rule file missing empty state for absent official targets", async () => {
+  it("offers creation for missing writable official targets", async () => {
     managedRulesStateResponse = cleanState;
     toolStores.activeRulesTab.set("tool");
     toolStores.activeToolId.set("codex");
@@ -2102,7 +2411,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("Global rule file missing")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "New rule" })).toBeInTheDocument();
   });
 
   it("creates folders and renames files from the tree context menu", async () => {
@@ -2136,6 +2445,13 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
+    const rootRow = await screen.findByRole("button", { name: /^rules.*1 file/ });
+    await fireEvent.contextMenu(rootRow, { clientX: 120, clientY: 110 });
+    expect(screen.getByRole("button", { name: "New folder" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
     const directoryRow = await screen.findByRole("button", { name: /team.*1 file/ });
     await fireEvent.contextMenu(directoryRow, { clientX: 120, clientY: 120 });
     await user.click(screen.getByRole("button", { name: "New folder" }));
@@ -2156,7 +2472,7 @@ describe("RulesModule managed state", () => {
     await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.renameRuleEntry).toHaveBeenCalledWith("claude_code", "/claude/rules/team/rule.md", "renamed.md");
+      expect(rulesApiMocks.renameRuleEntry).toHaveBeenCalledWith("claude_code", "/claude/rules/team/rule.md", "renamed.md", "rev");
     });
   });
 
@@ -2373,8 +2689,38 @@ describe("RulesModule managed state", () => {
     expect(await screen.findByRole("button", { name: "Create rule file" })).toBeInTheDocument();
   });
 
-  it("opens the cross-tool create dialog from Tools when the current tool cannot create", async () => {
+  it("shows one actionable empty state for WorkBuddy AI with no confirmed account", async () => {
     const user = userEvent.setup();
+    const onRefresh = vi.fn();
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("workbuddy-ai");
+    toolStores.tools.set([{ id: "workbuddy-ai", name: "WorkBuddy AI", detected: true, rule_sources: [] }]);
+    render(RulesModule, { props: { onRefresh } });
+    const empty = (await screen.findByText("Rule file location unknown")).parentElement;
+    expect(screen.getAllByText(/couldn’t confirm the WorkBuddy AI account/)).toHaveLength(1);
+    expect(screen.queryByText("This tool does not support Rules management")).not.toBeInTheDocument();
+    await user.click(within(empty).getByRole("button", { name: "Refresh" }));
+    expect(onRefresh).toHaveBeenCalledOnce();
+    await user.click(within(empty).getByRole("button", { name: "Open tool settings" }));
+    expect(get(toolStores.activeView)).toBe("settings");
+    expect(get(focusedSettingsToolId)).toBe("workbuddy-ai");
+    focusedSettingsToolId.set(null);
+    toolStores.activeView.set("rules");
+    activeSettingsTab.set("general");
+  });
+
+  it("offers tool settings when there is no configured source", async () => {
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("custom");
+    toolStores.tools.set([{ id: "custom", name: "Custom", detected: true, rule_sources: [] }]);
+    render(RulesModule);
+    expect(await screen.findByText("No rule file selected")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open tool settings" })).toBeInTheDocument();
+  });
+
+  it("hides creation when only a different tool can create", async () => {
     managedRulesStateResponse = cleanState;
     toolStores.activeRulesTab.set("tool");
     toolStores.activeToolId.set("cursor");
@@ -2418,12 +2764,9 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    await user.click(await screen.findByRole("button", { name: "Create rule file" }));
-    const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
-
-    expect(within(dialog).getByLabelText("Tool")).toHaveValue("codex");
-    expect(within(dialog).queryByText("Cursor cannot create a rule file here, so another available tool is selected.")).not.toBeInTheDocument();
-    expect(within(dialog).getAllByText("/codex/AGENTS.md").length).toBeGreaterThan(0);
+    expect(await screen.findByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New rule" })).not.toBeInTheDocument();
   });
 
   it("closes the create dialog without opening a draft or writing a file", async () => {
@@ -2467,7 +2810,7 @@ describe("RulesModule managed state", () => {
     expect(rulesApiMocks.createRuleFile).not.toHaveBeenCalled();
   });
 
-  it("resets location and file inputs when the dialog tool changes", async () => {
+  it("closes the create dialog if the active tool changes", async () => {
     const user = userEvent.setup();
     managedRulesStateResponse = cleanState;
     toolStores.activeRulesTab.set("tool");
@@ -2516,13 +2859,18 @@ describe("RulesModule managed state", () => {
     await user.click(await screen.findByRole("button", { name: "Create rule file" }));
     const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
 
-    expect(within(dialog).getByText("AGENTS.md")).toBeInTheDocument();
+    expect(within(dialog).getByText("/codex/AGENTS.md")).toBeInTheDocument();
     expect(within(dialog).queryByRole("textbox", { name: "File name" })).not.toBeInTheDocument();
 
-    await user.selectOptions(within(dialog).getByLabelText("Tool"), "claude_code");
+    expect(within(dialog).queryByRole("combobox", { name: "Tool" })).not.toBeInTheDocument();
+    toolStores.activeToolId.set("claude_code");
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(rulesApiMocks.createRuleFile).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "New rule" }));
+    const nextDialog = await screen.findByRole("dialog", { name: "Create rule file" });
 
-    expect(within(dialog).getByLabelText("Location")).toHaveValue("global-rules-directory::/claude/rules");
-    const fileInput = within(dialog).getByRole("textbox", { name: "File name" });
+    expect(within(nextDialog).getByText("/claude/rules")).toBeInTheDocument();
+    const fileInput = within(nextDialog).getByRole("textbox", { name: "File name" });
     expect(fileInput).toHaveValue("");
   });
 
@@ -2557,10 +2905,22 @@ describe("RulesModule managed state", () => {
     await user.click(await screen.findByRole("button", { name: "Create rule file" }));
     const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
 
-    expect(within(dialog).queryByRole("button", { name: /folder/i })).not.toBeInTheDocument();
-    await user.click(within(dialog).getByRole("checkbox", { name: "Place inside a new folder" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Folder name" }), "team");
+    const addFolder = () => within(dialog).getByRole("button", { name: "New subfolder" });
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
     await user.type(within(dialog).getByRole("textbox", { name: "File name" }), "NEW");
+    await user.click(addFolder());
+    expect(within(dialog).getByRole("textbox", { name: "Folder name" })).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "Create and edit" })).toBeDisabled();
+    await user.keyboard("draft");
+    expect(within(dialog).getByText("/claude/rules/draft/NEW.md")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel new subfolder" }));
+    expect(addFolder()).toHaveFocus();
+    expect(within(dialog).getByText("/claude/rules/NEW.md")).toBeInTheDocument();
+    expect(rulesApiMocks.createRuleFile).not.toHaveBeenCalled();
+    await user.click(addFolder());
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(dialog).getByPlaceholderText("Enter a folder name")).toBeInTheDocument();
+    await user.type(within(dialog).getByRole("textbox", { name: "Folder name" }), "team");
     expect(within(dialog).getByText("/claude/rules/team/NEW.md")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Create and edit" }));
 
@@ -2568,13 +2928,13 @@ describe("RulesModule managed state", () => {
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("NEW.md");
       expect(screen.getByText("EDITING")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /^NEW\.md/ })).toBeInTheDocument();
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/team/NEW.md", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/team/NEW.md", "", "rev");
     });
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/rules/team/NEW.md", "");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/rules/team/NEW.md", "", "", "rev");
     });
   });
 
@@ -2618,7 +2978,8 @@ describe("RulesModule managed state", () => {
     await user.click(await screen.findByRole("button", { name: "Create rule file" }));
     const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
     const nameInput = within(dialog).getByRole("textbox", { name: "File name" });
-    expect(nameInput).toHaveAttribute("placeholder", "team");
+    expect(nameInput).toHaveAttribute("placeholder", "Enter a file name");
+    expect(within(dialog).getByText(".instructions.md")).toBeVisible();
     await user.type(nameInput, "team");
     expect(within(dialog).getByText("/copilot/instructions/team.instructions.md")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Create and edit" }));
@@ -2626,16 +2987,14 @@ describe("RulesModule managed state", () => {
     expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith(
       "github-copilot",
       "/copilot/instructions/team.instructions.md",
-      "",
-    );
+      "", "rev");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.writeRule).toHaveBeenCalledWith(
         "github-copilot",
         "/copilot/instructions/team.instructions.md",
-        "",
-      );
+        "", "", "rev");
     });
   });
 
@@ -2682,7 +3041,7 @@ describe("RulesModule managed state", () => {
     await user.click(within(dialog).getByRole("button", { name: "Create and edit" }));
 
     expect(await screen.findByRole("button", { name: /^draft\.instructions\.md/ })).toBeInTheDocument();
-    expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("github-copilot", "/copilot/instructions/draft.instructions.md", "");
+    expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("github-copilot", "/copilot/instructions/draft.instructions.md", "", "rev");
     await view.rerender({ searchOpen: true, globalSearchQuery: "draft" });
     const resultsRegion = await screen.findByRole("region", { name: "Current file tree search results" });
     expect(within(resultsRegion).getByRole("button", { name: /draft\.instructions\.md/ })).toBeInTheDocument();
@@ -2694,25 +3053,29 @@ describe("RulesModule managed state", () => {
     });
   });
 
-  it("creates MDC rule files from stem names and preserves pasted MDC filenames", async () => {
+  it.each([
+    ["codebuddy", "user-rules-directory", ""],
+    ["cursor", "cursor-user-rules", "---\nalwaysApply: true\n---\n\n"],
+  ])("creates %s rules with the native MDC defaults", async (toolId, sourceId, initial) => {
+    const root = "/" + toolId + "/rules";
     const user = userEvent.setup();
     managedRulesStateResponse = cleanState;
     toolStores.activeRulesTab.set("tool");
-    toolStores.activeToolId.set("codebuddy");
+    toolStores.activeToolId.set(toolId);
     toolStores.tools.set([
       {
-        id: "codebuddy",
-        name: "CodeBuddy",
+        id: toolId,
+        name: toolId,
         detected: true,
         rule_sources: [],
         capabilities: [
           {
-            id: "user-rules-directory",
+            id: sourceId,
             kind: "rule",
             scope: "global",
             access: "writable",
             format: "mdc",
-            source_path: "/codebuddy/rules",
+            source_path: root,
             label: "User Rules",
             source_confidence: "certified_local_product_behavior",
             action_evidence: [
@@ -2733,21 +3096,25 @@ describe("RulesModule managed state", () => {
 
     await user.click(await screen.findByRole("button", { name: "Create rule file" }));
     const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
+    if (toolId === "cursor") {
+      expect(within(dialog).getByRole("button", { name: "New subfolder" })).toBeInTheDocument();
+    }
     const nameInput = within(dialog).getByRole("textbox", { name: "File name" });
-    expect(nameInput).toHaveAttribute("placeholder", "team");
+    expect(nameInput).toHaveAttribute("placeholder", "Enter a file name");
+    expect(within(dialog).getByText(".mdc")).toBeVisible();
     await user.type(nameInput, "team");
-    expect(within(dialog).getByText("/codebuddy/rules/team.mdc")).toBeInTheDocument();
+    expect(within(dialog).getByText(root + "/team.mdc")).toBeInTheDocument();
 
     await user.clear(nameInput);
     await user.type(nameInput, "team.mdc");
-    expect(within(dialog).getByText("/codebuddy/rules/team.mdc")).toBeInTheDocument();
+    expect(within(dialog).getByText(root + "/team.mdc")).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "Create and edit" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("codebuddy", "/codebuddy/rules/team.mdc", "");
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codebuddy", "/codebuddy/rules/team.mdc", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith(toolId, root + "/team.mdc", initial, "rev");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith(toolId, root + "/team.mdc", initial, initial, "rev");
     });
   });
 
@@ -2795,7 +3162,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "New rule file" }));
     const dialog = await screen.findByRole("dialog", { name: "New rule file" });
     const nameInput = within(dialog).getByRole("textbox", { name: "File name" });
-    expect(nameInput).toHaveAttribute("placeholder", "team");
+    expect(nameInput).toHaveAttribute("placeholder", "Enter a file name");
     await user.type(nameInput, "frontend");
     expect(within(dialog).getByText("/codebuddy/rules/team/frontend.mdc")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
@@ -2804,13 +3171,13 @@ describe("RulesModule managed state", () => {
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("frontend.mdc");
       expect(screen.getByText("EDITING")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /^frontend\.mdc/ })).toBeInTheDocument();
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("codebuddy", "/codebuddy/rules/team/frontend.mdc", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("codebuddy", "/codebuddy/rules/team/frontend.mdc", "", "rev");
     });
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codebuddy", "/codebuddy/rules/team/frontend.mdc", "");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codebuddy", "/codebuddy/rules/team/frontend.mdc", "", "", "rev");
     });
   });
 
@@ -2867,8 +3234,8 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "");
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "# New");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "", "rev");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/rules/NEW.md", "# New", "", "rev");
       expect(screen.getByRole("button", { name: /NEW\.md/ })).toBeInTheDocument();
       expect(document.querySelector(".tool-rule-single-card")).not.toBeNull();
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("NEW.md");
@@ -2962,7 +3329,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     expect(await screen.findByText("No rule files yet")).toBeInTheDocument();
-    expect(screen.queryByText("Tool rules need update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByText("Managed block drifted")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create rule file" })).toBeInTheDocument();
   });
@@ -3001,7 +3368,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("AGENTS.md");
       expect(screen.getByText("EDITING")).toBeInTheDocument();
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "", "rev");
     });
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -3016,8 +3383,8 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "");
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "", "rev");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "", "", "rev");
     });
   });
 
@@ -3074,13 +3441,13 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("CLAUDE.md");
       expect(screen.getByText("EDITING")).toBeInTheDocument();
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/CLAUDE.md", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/CLAUDE.md", "", "rev");
     });
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/CLAUDE.md", "");
+      expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("claude_code", "/claude/CLAUDE.md", "", "", "rev");
     });
   });
 
@@ -3130,7 +3497,7 @@ describe("RulesModule managed state", () => {
 
     await user.click(screen.getByRole("button", { name: "Create rule file" }));
     const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
-    expect(within(dialog).getByLabelText("Location")).toHaveValue("user-rules::/claude/rules");
+    expect(within(dialog).getByText("/claude/rules")).toBeInTheDocument();
     const nameInput = within(dialog).getByRole("textbox", { name: "File name" });
     await user.type(nameInput, "test.md");
     await user.click(within(dialog).getByRole("button", { name: "Create and edit" }));
@@ -3139,7 +3506,7 @@ describe("RulesModule managed state", () => {
       expect(document.querySelector(".tool-rule-single-card .file-viewer-title")?.textContent).toBe("test.md");
       expect(screen.getByText("EDITING")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /^test\.md/ })).toBeInTheDocument();
-      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/test.md", "");
+      expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("claude_code", "/claude/rules/test.md", "", "rev");
     });
   });
 
@@ -3169,8 +3536,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("No rule files yet")).toBeInTheDocument();
-    expect(screen.getByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(await screen.findByText("This tool does not support Rules management")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
     expect(document.querySelector(".tool-rule-tree")).toBeNull();
     expect(screen.queryByText("Project Rules")).not.toBeInTheDocument();
@@ -3203,10 +3569,204 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("No rule files yet")).toBeInTheDocument();
-    expect(screen.getByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(await screen.findByText("This tool does not support Rules management")).toBeInTheDocument();
     expect(screen.queryByText("Rule management is not confirmed for this tool")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
+  });
+
+  it("updates the open global targets dialog on a WorkBuddy account refresh", async () => {
+    const user = userEvent.setup();
+    const setTarget = (path) => {
+      managedRulesStateResponse = { ...cleanState, targets: path ? [{
+        ...cleanState.targets[0], tool_id: "workbuddy", tool_name: "WorkBuddy", target_path: path,
+      }] : [] };
+      toolStores.tools.set([{
+        id: "workbuddy", name: "WorkBuddy", detected: true, rule_sources: [],
+        certified_global_rule_target: path,
+      }]);
+    };
+    setTarget("/Users/visual/.workbuddy/user-123-personal/SOUL.md");
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "Injection targets" }));
+    expect(await screen.findByText(/user-123-personal\/SOUL.md/)).toBeInTheDocument();
+    setTarget("/Users/visual/.workbuddy/user-123-org/SOUL.md");
+    expect(await screen.findByText(/user-123-org\/SOUL.md/)).toBeInTheDocument();
+    expect(screen.queryByText(/user-123-personal\/SOUL.md/)).not.toBeInTheDocument();
+    setTarget("");
+    expect(await screen.findByText(/couldn’t confirm the WorkBuddy account/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop syncing" })).not.toBeInTheDocument();
+    expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
+  });
+
+  it("shows the current WorkBuddy account separately from the selected injection target", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("workbuddy");
+    const root = "/Users/visual/.workbuddy";
+    const device = root + "/SOUL.md";
+    const personal = root + "/user-123-personal/SOUL.md";
+    const enterprise = root + "/user-123-org/SOUL.md";
+    const files = [device, personal, enterprise].map(path => ({ label: "Legacy · SOUL.md", path, content: "Text" }));
+    const tool = {
+      id: "workbuddy", name: "WorkBuddy", detected: true, rule_sources: files,
+      certified_global_rule_target: personal,
+    };
+    toolStores.tools.set([tool]);
+    render(RulesModule);
+    const group = await screen.findByRole("button", { name: /Current personal account.*1 file/ });
+    expect(screen.getByRole("button", { name: /This device.*1 file/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Enterprise · 123-org.*1 file/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "SOUL.md Injection target" })).toHaveAttribute("aria-current", "page");
+    expect(rulesApiMocks.readRuleContent).toHaveBeenCalledWith(personal);
+    expect(document.querySelector(".file-viewer-title")?.textContent).toBe("SOUL.md");
+    await user.click(group);
+    expect(screen.queryByRole("button", { name: /Injection target/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "SOUL.md" })).toHaveLength(2);
+    toolStores.tools.set([{ ...tool, certified_global_rule_target: enterprise }]);
+    expect(await screen.findByRole("button", { name: /Current enterprise account/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "SOUL.md Injection target" })).toHaveAttribute("aria-current", "page");
+    expect(rulesApiMocks.readRuleContent).toHaveBeenLastCalledWith(enterprise);
+    toolStores.tools.set([{ ...tool, certified_global_rule_target: enterprise, capabilities: [{
+      id: "user-configured-global-rule-target", kind: "rule", scope: "global", access: "writable",
+      format: "markdown", source_path: device, source_confidence: "user_configured",
+    }] }]);
+    await user.click(await screen.findByRole("button", { name: /Current enterprise account/ }));
+    expect(screen.getByRole("button", { name: "SOUL.md Injection target" })).toBeInTheDocument();
+    expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
+  });
+
+  it("pins the current account from the tree when WorkBuddy had a device override", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("workbuddy");
+    const device = "/Users/visual/.workbuddy/SOUL.md";
+    const personal = "/Users/visual/.workbuddy/user-123-personal/SOUL.md";
+    toolStores.tools.set([{
+      id: "workbuddy", name: "WorkBuddy", detected: true, certified_global_rule_target: personal,
+      rule_sources: [device, personal].map(path => ({ path, label: "SOUL.md", content: "Text" })),
+      capabilities: [
+        { id: "global-rule", kind: "rule", scope: "global", access: "writable", format: "markdown",
+          source_path: personal, source_confidence: "certified_local_product_behavior" },
+        { id: "user-configured-global-rule-target", kind: "rule", scope: "global", access: "writable",
+          format: "markdown", source_path: device, source_confidence: "user_configured" },
+      ],
+    }]);
+    render(RulesModule);
+    const file = await screen.findByRole("button", { name: "SOUL.md" });
+    await fireEvent.contextMenu(file, { clientX: 120, clientY: 150 });
+    await user.click(screen.getByRole("button", { name: "Set as Global Rule file" }));
+    expect(toolApiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("workbuddy", {
+      customGlobalRuleTarget: personal, sharedSkillDirectRead: null,
+    });
+    expect(rulesApiMocks.writeRule).not.toHaveBeenCalled();
+  });
+
+  it("keeps another file and an unsaved draft open during WorkBuddy account changes", async () => {
+    const user = userEvent.setup();
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("workbuddy");
+    const root = "/Users/visual/.workbuddy";
+    const personal = root + "/user-123-personal/SOUL.md";
+    const enterprise = root + "/user-123-org/SOUL.md";
+    const device = root + "/USER.md";
+    const tool = {
+      id: "workbuddy", name: "WorkBuddy", detected: true,
+      rule_sources: [device, personal, enterprise].map(path => ({ path, label: path, content: "Text" })),
+    };
+    toolStores.tools.set([{ ...tool, certified_global_rule_target: personal }]);
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "USER.md" }));
+    toolStores.tools.set([{ ...tool, certified_global_rule_target: enterprise }]);
+    await screen.findByRole("button", { name: /Current enterprise account/ });
+    expect(screen.getByRole("button", { name: "USER.md" })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("button", { name: "SOUL.md Injection target" }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSourceEditorText(user, "Working draft");
+    toolStores.tools.set([{ ...tool, certified_global_rule_target: personal }]);
+    await screen.findByRole("button", { name: /Current personal account/ });
+    expect(screen.getByRole("button", { name: "SOUL.md" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    expect(rulesApiMocks.writeRule).not.toHaveBeenCalled();
+  });
+
+  it("edits the selected WorkBuddy account without changing the device copy", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("workbuddy");
+    const root = "/Users/visual/.workbuddy";
+    const copies = [
+      { label: "USER.md", path: root + "/USER.md", content: "# Device" },
+      { label: "user-123-personal · USER.md", path: root + "/user-123-personal/USER.md", content: "# Personal" },
+    ];
+    toolStores.tools.set([{
+      id: "workbuddy", name: "WorkBuddy", detected: true, rule_sources: copies,
+      capabilities: copies.map((file, index) => ({
+        id: index ? "account-user-123-personal-USER.md" : "user-rule",
+        kind: "rule", scope: "global", access: "writable", format: "markdown",
+        source_path: file.path, source_confidence: "certified_local_product_behavior",
+        action_evidence: ["view", "read", "edit", "save"].map(action => ({ action, supported: true })),
+      })),
+    }]);
+    render(RulesModule);
+    expect(await screen.findByText(/couldn’t confirm the WorkBuddy account/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Injection target/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /This device.*1 file/ }));
+    await user.click(screen.getByRole("button", { name: "USER.md" }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSourceEditorText(user, "# Updated");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("workbuddy", copies[1].path, "# Updated", "# Personal", "rev"));
+    expect(rulesApiMocks.writeRule).toHaveBeenCalledTimes(1);
+    expect(rulesApiMocks.createRuleFile).not.toHaveBeenCalled();
+  });
+
+  it("saves an existing TRAE user_rules.md and creates new rules only in user_rules/", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("trae");
+    const root = "/Users/visual/.trae";
+    const legacy = root + "/user_rules.md";
+    rulesApiMocks.readRuleContent.mockImplementation(async (path) => ({ content: path === legacy ? "# Legacy" : "# Active", identity: "file-id" }));
+    const folder = root + "/user_rules";
+    toolStores.tools.set([{
+      id: "trae", name: "TRAE", detected: true,
+      rule_sources: [
+        { label: "user_rules.md", path: legacy, content: "# Legacy" },
+        { label: "active.md", path: folder + "/active.md", content: "# Active" },
+      ],
+      capabilities: [
+        {
+          id: "legacy-user-rules", kind: "rule", scope: "global", access: "writable",
+          format: "markdown", source_path: legacy, source_confidence: "certified_local_product_behavior",
+          action_evidence: ["view", "read", "edit", "save"].map(action => ({ action, supported: true })),
+        },
+        {
+          id: "user-rules", kind: "rule", scope: "global", access: "writable",
+          format: "directory", source_path: folder, source_confidence: "certified_local_product_behavior",
+          action_evidence: ["view", "read", "create", "edit", "save", "delete"].map(action => ({ action, supported: true })),
+        },
+      ],
+    }]);
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: /^user_rules\.md/ }));
+    await waitFor(() => expect(document.querySelector(".file-viewer-title")).toHaveTextContent("user_rules.md"));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await replaceSourceEditorText(user, "# Updated");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("trae", legacy, "# Updated", "# Legacy", "rev"));
+    expect(rulesApiMocks.createRuleFile).not.toHaveBeenCalled();
+
+    await user.click(await screen.findByRole("button", { name: "Create rule file" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create rule file" });
+    const name = within(dialog).getByRole("textbox", { name: "File name" });
+    await user.clear(name);
+    await user.type(name, "new.md");
+    await user.click(within(dialog).getByRole("button", { name: "Create and edit" }));
+    await waitFor(() => expect(rulesApiMocks.createRuleFile).toHaveBeenCalledWith("trae", folder + "/new.md", "", "rev"));
   });
 
   it("keeps read-only connected rule sources visible but non-createable", async () => {
@@ -3239,6 +3799,13 @@ describe("RulesModule managed state", () => {
     expect(await screen.findByText("No rule files yet")).toBeInTheDocument();
     expect(screen.queryByText("A rule source is connected for this tool, but there are no readable files and the app cannot create one here.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
+
+    toolStores.tools.update(([tool]) => [{
+      ...tool,
+      rule_sources: [{ label: "global_rules.md", path: "/windsurf/global_rules.md", content: "# Rules" }],
+    }]);
+    await waitFor(() => expect(document.querySelector(".file-viewer-title")).toHaveTextContent("global_rules.md"));
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
   it("does not treat user-configured global injection targets as tool rule sources", async () => {
@@ -3273,8 +3840,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("No rule files yet")).toBeInTheDocument();
-    expect(screen.getByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(await screen.findByText("No rule source available")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
   });
 
@@ -3340,9 +3906,8 @@ describe("RulesModule managed state", () => {
 
     const appCss = readFileSync("src/app.css", "utf8");
     const rulesSource = readFileSync("src/lib/features/rules/components/RulesModule.svelte", "utf8");
-    expect(appCss).toContain(".content-tab-row");
-    expect(appCss).toContain(".content-tab.active::after");
-    expect(appCss).toContain("--content-tab-row-height: 32px;");
+    expect(document.querySelector(".management-header-row .content-tabs")).toBeInTheDocument();
+    expect(appCss).toContain(".content-tab.active {\n  background: var(--toolbar-pill-selected);");
     expect(rulesSource).toContain("class=\"content-tabs\"");
     expect(rulesSource).toContain("overflow-y: auto;");
     expect(rulesSource).not.toContain("overflow: hidden;\n    padding-bottom: 20px;");
@@ -3392,10 +3957,11 @@ describe("RulesModule managed state", () => {
 
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     await replaceSourceEditorText(user, "next");
+    managedRulesStateResponse = driftState;
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getAllByText("Tool rules need update")).toHaveLength(1);
+      expect(screen.getAllByText("1 tool needs a rule update")).toHaveLength(1);
       expect(screen.getByRole("button", { name: "Inject" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Later" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();
@@ -3414,7 +3980,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await waitFor(() => {
-      expect(screen.getByText("Tool rules need update")).toBeInTheDocument();
+      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Later" })).not.toBeInTheDocument();
     });
 
@@ -3423,9 +3989,72 @@ describe("RulesModule managed state", () => {
     await user.click(within(modal).getByRole("button", { name: "Inject" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex");
+      expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
       expect(rulesApiMocks.syncManagedRuleTargets).not.toHaveBeenCalled();
     });
+  });
+
+  it("shows removal effects only after opting in and resets the choice on cancel", async () => {
+    const user = userEvent.setup();
+    locale.set("zh");
+    managedRulesStateResponse = cleanState;
+    rulesApiMocks.previewRuleChange.mockResolvedValue({
+      revision: "reviewed",
+      warnings: [],
+      empties_file: true,
+    });
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "注入目标" }));
+    await user.click(await screen.findByRole("button", { name: "停止同步" }));
+    const dialog = await screen.findByRole("dialog", { name: "停止向 Codex 同步全局规则？" });
+    expect(dialog).toHaveClass("modal");
+    expect(dialog.querySelector(".modal-body")).toHaveTextContent("/codex/AGENTS.md");
+    expect(within(dialog).getByRole("radio", { name: "保留已注入的规则" })).toBeChecked();
+    expect(dialog).not.toHaveTextContent("移除后文件将为空");
+    await user.click(within(dialog).getByRole("radio", { name: "移除已注入的规则" }));
+    expect(dialog).toHaveTextContent("移除后文件将为空");
+    expect(dialog).not.toHaveTextContent("加载方式");
+    expect(within(dialog).getByRole("button", { name: "停止同步并移除规则" })).toHaveClass("btn-danger");
+    await user.keyboard("{Escape}");
+    expect(rulesApiMocks.leaveRuleManagementTargets).not.toHaveBeenCalled();
+    const list = await screen.findByRole("dialog", { name: "注入目标" });
+    await user.click(within(list).getByRole("button", { name: "停止同步" }));
+    expect(screen.getByRole("radio", { name: "保留已注入的规则" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "移除已注入的规则" }));
+    await user.click(screen.getByRole("button", { name: "停止同步并移除规则" }));
+    expect(rulesApiMocks.leaveRuleManagementTargets).toHaveBeenCalledTimes(1);
+    expect(rulesApiMocks.leaveRuleManagementTargets).toHaveBeenCalledWith("common_rule", ["codex"],
+      { removeManagedBlock: true, expectedPath: "/codex/AGENTS.md", revision: "reviewed" });
+  });
+
+  it("can join sync without injecting rules or changing a tool file", async () => {
+    const user = userEvent.setup();
+    locale.set("zh");
+    managedRulesStateResponse = { ...cleanState, targets: [{ ...cleanState.targets[0], classification: "unmanaged" }] };
+    rulesApiMocks.adoptRuleManagementTargets.mockResolvedValueOnce({ failed: [] });
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "注入目标" }));
+    await user.click(await screen.findByRole("button", { name: "加入同步" }));
+    expect(rulesApiMocks.adoptRuleManagementTargets).toHaveBeenCalledWith("common_rule", ["codex"]);
+    expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
+    expect(rulesApiMocks.writeRule).not.toHaveBeenCalled();
+  });
+
+  it("keeps a shared block when stopping sync from the global target list", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = cleanState;
+    rulesApiMocks.previewRuleChange.mockResolvedValueOnce({
+      revision: "shared", warnings: ["shared"], blocked: "shared_block", tools: ["codex", "pi-agent"],
+    });
+    render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "Injection targets" }));
+    await user.click(await screen.findByRole("button", { name: "Stop syncing" }));
+    expect(await screen.findByText(/codex, pi-agent/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Remove the injected rules" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Keep the injected rules" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Stop syncing" }));
+    expect(rulesApiMocks.leaveRuleManagementTargets).toHaveBeenCalledWith("common_rule", ["codex"],
+      { removeManagedBlock: false, expectedPath: "/codex/AGENTS.md", revision: "shared" });
   });
 
   it("shows non-writable targets as exceptions in the injection preview", async () => {
@@ -3454,6 +4083,6 @@ describe("RulesModule managed state", () => {
       expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
       expect(screen.getByText("No injectable targets this round; exceptions hidden until the next change")).toBeInTheDocument();
     });
-    expect(screen.queryByRole("button", { name: "Leave" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop syncing" })).not.toBeInTheDocument();
   });
 });

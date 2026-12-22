@@ -1,7 +1,12 @@
 <script>
   // Purpose: Skill detail view for shared-directory and tool-directory operations.
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { onMount, tick, untrack } from "svelte";
-  import { AlertCircle, ArrowLeft, Blocks, Languages, X, Pencil, Trash2, Search } from "lucide-svelte";
+  import { APP_CONTEXT_MENU_OPEN_EVENT } from "$lib/shared/utils/contextMenuEvents.js";
+  import { Trash2, Eye, FolderOpen, GitCompare, AlertCircle, ArrowLeft, Blocks, Languages, X, Pencil, Search, FilePlus, FolderPlus } from "lucide-svelte";
+  import "./skillStatusColors.css";
+  import SkillIndicators from "./SkillIndicators.svelte";
+  import SkillCompare from "./SkillCompare.svelte";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import FileWorkspaceSearchResults from "$lib/shared/components/FileWorkspaceSearchResults.svelte";
@@ -22,17 +27,45 @@
     markModulePerformance,
     trackModulePerformanceRequest,
   } from "$lib/shared/diagnostics/modulePerformance.js";
-  import { readSkillContent, listSkillFiles, readSkillFile, writeSkillFile, translateMarkdown, scanSkillInventoryEntry, previewInstall, executeInstall, previewCopySkillToTool, executeCopySkillToTool, previewRenameSkillSource, executeRenameSkillSource, previewUninstall, executeUninstall, previewDeleteFromTool, executeDeleteFromTool, previewCleanupDuplicateSkillSources, executeCleanupDuplicateSkillSources, previewDelete, executeDelete } from "$lib/features/skills/api/skills.js";
+  import { readSkillContent, listSkillFiles, readSkillFile, writeSkillFile, translateMarkdown, scanSkillInventoryEntry, previewInstall, executeInstall, previewCopySkillToTool, executeCopySkillToTool, previewRenameSkillSource, executeRenameSkillSource, previewUninstall, executeUninstall, previewDeleteFromTool, executeDeleteFromTool, previewCleanupDuplicateSkillSources, executeCleanupDuplicateSkillSources, createSkillEntry, changeSkillEntry, changeSharedSource, revealSkill } from "$lib/features/skills/api/skills.js";
   import { getSkillInventory, invalidateSkillInventory } from "$lib/features/skills/queries/skillInventoryQuery.js";
-  import { normalizeSkillStatus, parseOperationPreview, statusToInstallMode } from "$lib/features/skills/domain/skillDomain.js";
-  import { detectedTools, managedTools, tools, getToolName, hasProjectionAction } from "$lib/features/tools/index.js";
+  import { entryMode, hasDuplicateSources, normalizeSkillStatus, parseOperationPreview, statusToInstallMode } from "$lib/features/skills/domain/skillDomain.js";
+  import { detectedTools, managedTools, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { buildFileWorkspaceSearchGroups } from "$lib/shared/utils/fileWorkspaceSearch.js";
   import { formatFrontmatterForMarkdown } from "$lib/shared/utils/utils.js";
 
-  let { skill = null, initialTab = "content", initialAction = "", onClose, onDelete = () => {}, onChanged = () => {} } = $props();
+  let { skill = null, skillClientLabels = new Map(), initialTab = "content", initialAction = "", onClose, onChanged = () => {} } = $props();
 
-  let deletingSkill = $state(false);
+  let addingTo = $state("");
+  let comparing = $state(false);
+  let selectedFolder = $state("");
+  let entryKind = $state("");
+  let entryName = $state("");
+  let entryError = $state("");
+  let renaming = $state("");
+  /** @type {{key: string, trigger: HTMLButtonElement} | null} */
+  let sourceMenu = $state.raw(null);
+
+  /** @param {Event} event */
+  function dismissOutsideSourceMenu(event) {
+    if (sourceMenu && event.target instanceof Node && !sourceMenu.trigger.parentElement?.contains(event.target)) {
+      sourceMenu = null;
+    }
+  }
+
+  /** @param {HTMLElement} panel */
+  function positionSourceMenu(panel) {
+    const bounds = panel.closest(".install-tab")?.getBoundingClientRect();
+    const anchor = panel.parentElement?.getBoundingClientRect();
+    if (!bounds || !anchor || !bounds.height) return;
+    const below = bounds.bottom - anchor.bottom - 10;
+    const above = anchor.top - bounds.top - 10;
+    const up = panel.scrollHeight > below && above > below;
+    panel.classList.toggle("opens-up", up);
+    panel.style.maxHeight = Math.max(0, up ? above : below) + "px";
+  }
+  let newName = $state("");
   let confirmDialog = $state(/** @type {any} */ (null));
   let confirmOpen = $state(false);
 
@@ -47,6 +80,8 @@
   let mdPreview = $state(true);
   let editingFile = $state(false);
   let editContent = $state("");
+  let saveError = $state("");
+  let sourceChanged = false;
   let savingFile = $state(false);
   let hasLoadedFileContent = $state(false);
   let contentLoadId = 0;
@@ -76,6 +111,12 @@
   let loadingInstall = $state(false);
   let installMsg = $state("");
   let installMsgType = $state("ok");
+  // Restart the countdown for each message, so an earlier one cannot clear a later one.
+  $effect(() => {
+    if (!installMsg) return;
+    const timer = setTimeout(() => { installMsg = ""; }, 8000);
+    return () => clearTimeout(timer);
+  });
   let sourcePickerOpen = $state(false);
   /** @type {any[]} */
   let sourcePickerCandidates = $state([]);
@@ -180,9 +221,18 @@
       && normalized !== "brokenSymlink";
   }
 
+  /** @param {any} source @param {any} [status] */
+  function isReadOnlyToolSource(source, status = null) {
+    const tool = getDetectedTool(sourceToolId(source, status));
+    return tool?.capabilities?.some((/** @type {any} */ cap) =>
+      cap.kind === "skill" && cap.scope === "tool" && cap.access === "read_only"
+      && cap.source_path && pathIsInsideDirectory(source?.path, cap.source_path)
+    ) || false;
+  }
+
   /** @param {any} status */
   function canDeleteToolDirectorySource(status) {
-    return Boolean(status?.canDeleteSkill)
+    return Boolean(status?.canDeleteSkill) && !isReadOnlyToolSource(status)
       && !isSharedBackedTool(status)
       && isSkillStatusActionableSource(status?.rawStatus || status?.status);
   }
@@ -237,7 +287,6 @@
       canInstallSkill: hasProjectionAction(tool, "skills", "install"),
       canCopySkill: hasProjectionAction(tool, "skills", "copy"),
       canDeleteSkill: hasProjectionAction(tool, "skills", "delete"),
-      canUninstallSkill: hasProjectionAction(tool, "skills", "uninstall"),
       canSaveSkill: hasProjectionAction(tool, "skills", "save") || hasProjectionAction(tool, "skills", "edit"),
     };
   }
@@ -287,12 +336,13 @@
     return source?.pathOrigin !== "generic"
       && typeof targetPath === "string"
       && targetPath.length > 0
-      && targetPath !== source?.path;
+      && targetPath !== source?.path
+      && (!Array.isArray(skill?.sharedSources) || skill.sharedSources.some((/** @type {any} */ s) => s.path === targetPath));
   }
 
   /** @param {any} source */
   function contentPathForSource(source) {
-    if (source?.pathOrigin === "generic") return sourceTargetPath(source) || source?.path || "";
+    if (source?.pathOrigin === "generic") return (!Array.isArray(skill?.sharedSources) && sourceTargetPath(source)) || source?.path || "";
     if (isLinkedSharedSource(source)) return sourceTargetPath(source);
     return source?.path || "";
   }
@@ -302,14 +352,18 @@
     return (source?.pathOrigin === "generic" || isLinkedSharedSource(source)) ? "generic" : "tool";
   }
 
-  /** @param {any} status */
-  function isToolDirectorySymlink(status) {
-    return status?.mode === "symlink"
-      && typeof status?.path === "string"
-      && status.path.length > 0
-      && typeof status?.target_path === "string"
-      && status.target_path.length > 0
-      && status.path !== status.target_path;
+  /** @param {any} source */
+  function canUnlinkSource(source) {
+    if (source.pathOrigin !== "tool" || !["link", "broken"].includes(entryMode(source))) return false;
+    if ($tools.some(item => item.capabilities?.some((/** @type {any} */ cap) =>
+      cap.kind === "skill" && (cap.scope === "shared" || (cap.scope === "tool" && cap.access === "read_only"))
+      && pathIsInsideDirectory(source.path, cap.source_path)
+    ))) return false;
+    const tool = getDetectedTool(source.tool_id);
+    return listCapabilityProjections(tool, "skills").some(projection => {
+      const root = projection.evidence?.source_path;
+      return root && pathIsInsideDirectory(source.path, root) && projectionAllowsAction(projection, "uninstall");
+    });
   }
 
   /** @param {any} change */
@@ -409,6 +463,7 @@
           path,
           pathOrigin,
           target_path: targetPath,
+          rawLinkTarget: source.rawLinkTarget || source.raw_link_target,
           updatedAt: source?.updated_at || source?.updatedAt || status?.updated_at || status?.updatedAt || "",
           contentHash: source?.content_hash || source?.contentHash || status?.content_hash || status?.contentHash || "",
         };
@@ -425,7 +480,9 @@
   /** @param {any} source */
   function sourceLabel(source) {
     if (source?.pathOrigin === "generic") return $t("skills.viewer.source_shared");
-    return source?.tool_name || getToolName(source?.tool_id, $tools) || source?.tool_id || $t("skills.viewer.source_diff_unknown");
+    const name = source?.tool_name || getToolName(source?.tool_id, $tools) || source?.tool_id || $t("skills.viewer.source_diff_unknown");
+    const client = skillClientLabels.get(source?.tool_id)?.get(source?.path);
+    return [name, client].filter(Boolean).join(" · ");
   }
 
   /**
@@ -436,21 +493,13 @@
     if (!skillPath) return "";
     for (const status of statuses) {
       for (const source of normalizeSourceEntries(status)) {
-        const canonicalPath = source.target_path || source.path;
+        const canonicalPath = contentPathForSource(source);
         if (source.path === skillPath || source.target_path === skillPath) {
           return canonicalPath;
         }
       }
     }
     return skillPath;
-  }
-
-  /** @param {any} status */
-  function hasDuplicateSources(status) {
-    const sources = Array.isArray(status?.sources) ? status.sources : [];
-    return status?.abnormalState === "duplicate_sources"
-      || status?.abnormal_state === "duplicate_sources"
-      || sources.length > 1;
   }
 
   /** @param {any} status */
@@ -477,21 +526,20 @@
   /** @param {any} source @param {any} status */
   function canDeleteDuplicateSource(source, status = null) {
     if (source?.pathOrigin === "generic") return true;
-    return canDeleteSkillForTool(sourceToolId(source, status));
+    return !isReadOnlyToolSource(source, status) && canDeleteSkillForTool(sourceToolId(source, status));
   }
 
   /** @param {any} source @param {any} status */
   function canRenameDuplicateSource(source, status = null) {
     if (source?.pathOrigin === "generic") return true;
-    return canRenameSkillSourceForTool(sourceToolId(source, status));
+    return !isReadOnlyToolSource(source, status) && canRenameSkillSourceForTool(sourceToolId(source, status));
   }
 
   /** @param {any} status */
   function canHandleDuplicateStatus(status) {
     if (!hasDuplicateSources(status)) return false;
-    return displaySourcesForStatus(status).some((source) =>
-      canDeleteDuplicateSource(source, status) || canRenameDuplicateSource(source, status)
-    );
+    const real = displaySourcesForStatus(status).filter(s => entryMode(s) === "local");
+    return real.length > 1 && real.some(source => canDeleteDuplicateSource(source,status) || canRenameDuplicateSource(source,status));
   }
 
   /** @param {any[]} statuses */
@@ -544,7 +592,7 @@
     );
     const installed = (isSkillStatusInstalledLike(ts.status) && (normalized !== "noVariant" || hasPath))
       || hasUsableSource;
-    const cleanupRequired = normalized === "brokenSymlink";
+    const cleanupRequired = sources.some(source => entryMode(source) === "broken");
     const actionState = getSkillActionStateForTool(toolId);
     const mode = installed || cleanupRequired
       ? (targetPath || normalized.includes("Symlink") ? "symlink" : statusToMode(normalized) || "copy")
@@ -561,7 +609,6 @@
       updatedAt: ts.updated_at || ts.updatedAt || "",
       contentHash: ts.content_hash || ts.contentHash || "",
       sources,
-      abnormalState: ts.abnormal_state || ts.abnormalState || (sources.length > 1 ? "duplicate_sources" : null),
       cleanupRequired,
       skills_dir: tool?.skills_dir || tool?.skillsDir || "",
       canWriteSkill: canManageSkillForTool(toolId),
@@ -641,7 +688,7 @@
     }));
   });
 
-  let installedCount = $derived(toolStatuses.filter((item) => item.status === "installed").length);
+  let installedCount = $derived(toolStatuses.filter(item => displaySourcesForStatus(item).some(source => ["direct","local","link"].includes(entryMode(source)))).length);
   let totalToolCount = $derived(toolStatuses.length);
 
   /**
@@ -653,7 +700,8 @@
     /** @type {{ key: string, label: string, path: string, pathOrigin: string, toolId: string }[]} */
     const sources = [];
     const statuses = Array.isArray(getRawToolStatuses(skillEntry)) ? getRawToolStatuses(skillEntry) : [];
-    for (const status of statuses) {
+    const allStatuses = [...statuses, { tool_id: "generic", sources: skillEntry?.sharedSources || [] }];
+    for (const status of allStatuses) {
       for (const source of normalizeSourceEntries(status)) {
         const normalized = normalizeSkillStatus(source?.status);
         const path = contentPathForSource(source);
@@ -668,11 +716,12 @@
           pathOrigin,
           tool_id: pathOrigin === "generic" ? "generic" : source.tool_id,
         });
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
+        if (!key || seen.has(path)) continue;
+        seen.add(path);
         sources.push({
           key,
-          label: pathOrigin === "generic" ? $t("skills.viewer.source_shared") : sourceLabel(source),
+          label: pathOrigin === "generic" ? $t("skills.viewer.source_shared")
+            : isReadOnlyToolSource(source) ? sourceLabel(source) + " · " + $t("config.panel.status_read_only") : sourceLabel(source),
           path,
           pathOrigin,
           toolId: pathOrigin === "generic" ? "generic" : source.tool_id,
@@ -689,7 +738,7 @@
         source?.path === rawFallbackPath || source?.target_path === rawFallbackPath
       )
     );
-    const fallbackPath = requireInventoryBackedContentSources || fallbackIsBroken
+    const fallbackPath = requireInventoryBackedContentSources || fallbackIsBroken || Array.isArray(skillEntry?.sharedSources)
       ? ""
       : canonicalContentPathForSkillPath(rawFallbackPath, statuses);
     if (fallbackPath && !sources.some((source) => source.path === fallbackPath)) {
@@ -714,6 +763,7 @@
     for (const status of toolStatuses) {
       if (!hasDuplicateSources(status)) continue;
       for (const source of displaySourcesForStatus(status)) {
+        if (entryMode(source) !== "local") continue;
         const path = contentPathForSource(source);
         if (path) paths.add(path);
       }
@@ -750,14 +800,21 @@
     });
   });
 
+  let selectedClient = $derived.by(() => {
+    const selected = contentSourceOptions.find(option => option.key === selectedVariant);
+    return selected && skillClientLabels.get(selected.toolId)?.get(selected.path);
+  });
   let skillVariants = $derived.by(() => contentSourceOptions.map((source) => source.key));
   let hasExtraVariants = $derived.by(() => skillVariants.length > 1);
+  let brokenSharedLinks = $derived.by(() => (skill?.sharedSources || []).filter(
+    (/** @type {any} */ source) => entryMode(source) === "broken" && sourceTargetPath(source)
+  ));
   let hasContentSources = $derived.by(() => contentSourceOptions.length > 0);
 
   /** @param {any} skillEntry */
   function resolveInitialVariant(skillEntry) {
     const sources = getContentSources(skillEntry);
-    const fromPath = sources.find((source) => source.path === skillEntry?.path);
+    const fromPath = sources.find((source) => source.path === canonicalContentPathForSkillPath(skillEntry?.path, getRawToolStatuses(skillEntry)));
     return fromPath?.key || sources[0]?.key || "generic";
   }
 
@@ -770,8 +827,12 @@
   function canEditSkillSource(variant) {
     if (!skill?.path) return false;
     const source = getContentSources(skill).find((item) => item.key === variant);
-    if (!source || source.pathOrigin === "generic") return true;
-    return canEditToolSkillForTool(source.toolId);
+    if (!source) return false;
+    const entries = getRawToolStatuses(skill).flatMap((/** @type {any} */ ts) => normalizeSourceEntries(ts));
+    if (entries.some((/** @type {any} */ s) => s.path === source.path && entryMode(s) === "unknown")) return false;
+    if (source.pathOrigin === "generic") return !skill.sharedSources?.some((/** @type {any} */ s) => s.path === source.path && sourceTargetPath(s));
+    if (entries.some((/** @type {any} */ s) => s.path === source.path && sourceTargetPath(s))) return false;
+    return !isReadOnlyToolSource(source) && canEditToolSkillForTool(source.toolId);
   }
 
   let canEditCurrentSkillFile = $derived.by(() => canEditSkillSource(selectedVariant));
@@ -859,6 +920,7 @@
   async function loadVariantContent(skillPath) {
     const loadId = ++contentLoadId;
     clearTranslationResult();
+    treeError = "";
     if (!skillPath) {
       fileTree = [];
       fileContent = "";
@@ -892,6 +954,7 @@
       const nextContent = await loadSkillFileContent(skillPath, nextSelectedFile, full);
       if (loadId !== contentLoadId) return;
       fileTree = nextFileTree;
+      skillFileNavigationCollapsed = nextFileTree.length === 1;
       selectedFile = nextSelectedFile;
       if (nextSelectedFile) rememberSelectedSkillFile(skillPath, nextSelectedFile);
       fileContent = nextContent;
@@ -912,6 +975,7 @@
     const nextPath = getVariantPath(variant);
     if (!nextPath) return;
     if (selectedVariant === variant && activeSkillPath === nextPath) return;
+    if (!(await leaveEditor())) return;
     suppressVariantEffect = true;
     try {
       lastSkillIdentity = `${skill.name || ""}::${nextPath || ""}`;
@@ -920,6 +984,7 @@
       skill.path = nextPath;
       selectedFile = "SKILL.md";
       expandedDirs = new Set();
+      selectedFolder = entryKind = "";
       skillFileNavigationCollapsed = false;
       editingFile = false;
       mdPreview = true;
@@ -933,8 +998,10 @@
   $effect(() => {
     const s = skill;
     if (!s) {
+      sourceMenu = null;
       lastSkillIdentity = "";
       lastSkillName = "";
+      fetchedToolStatuses = null;
       selectedVariant = "generic";
       contentLoadId += 1;
       loadingContent = false;
@@ -981,14 +1048,19 @@
     }
 
     if (isNewSkillIdentity) {
+      sourceMenu = null;
       if (isNewSkillName) {
         requireInventoryBackedContentSources = false;
         activeTab = initialTab || "content";
+        addingTo = initialAction.startsWith("add:") ? initialAction.slice(4) : "";
+        comparing = false;
+        entryKind = renaming = "";
         installMsg = "";
       }
       fileTree = [];
       selectedFile = "SKILL.md";
       expandedDirs = new Set();
+      selectedFolder = entryKind = "";
       skillFileNavigationCollapsed = false;
       editingFile = false;
       mdPreview = true;
@@ -1030,13 +1102,14 @@
     const sources = getContentSources(skill);
     if (sources.length === 0) return;
     const currentSource = sources.find((source) => source.key === selectedVariant && source.path === activeSkillPath);
-    if (currentSource) return;
+    if (currentSource || editingFile) return;
     const next = sources[0];
     selectedVariant = next.key;
     activeSkillPath = next.path;
     skill.path = next.path;
     selectedFile = "SKILL.md";
     expandedDirs = new Set();
+    selectedFolder = entryKind = "";
     editingFile = false;
     mdPreview = true;
     clearTranslationResult();
@@ -1057,6 +1130,7 @@
   });
 
   $effect(() => {
+    if (activeTab !== "install") sourceMenu = null;
     if (activeTab === "content") return;
     if (translatingFile || translationResult || translationMenuOpen || translationMsg) clearTranslationResult();
     if (!skillSearchOpen && !skillSearchQuery) return;
@@ -1099,10 +1173,12 @@
   });
 
   /** @param {string} relativePath */
-  async function selectFile(relativePath) {
-    if (!activeSkillPath) return;
+  async function selectFile(relativePath, folder = "") {
+    if (!activeSkillPath || !(await leaveEditor())) return;
+    const request = ++contentLoadId;
     clearTranslationResult();
     editingFile = false;
+    selectedFolder = folder;
     selectedFile = relativePath;
     rememberSelectedSkillFile(activeSkillPath, relativePath);
     loadingContent = true;
@@ -1113,6 +1189,7 @@
     } catch (e) {
       nextContent = `(无法读取：${e})`;
     } finally {
+      if (request !== contentLoadId) return;
       fileContent = nextContent;
       editContent = nextContent;
       skillSearchContentCache = { ...skillSearchContentCache, [relativePath]: nextContent };
@@ -1123,14 +1200,21 @@
 
   function startEditFile() {
     if (!canEditCurrentSkillFile) return;
+    entryKind = "";
     clearTranslationResult();
     editContent = fileContent;
+    saveError = "";
+    sourceChanged = false;
     editingFile = true;
   }
 
   function cancelEditFile() {
     editingFile = false;
     editContent = fileContent;
+    saveError = "";
+    // The opened content is outdated after a conflict.
+    if (sourceChanged) loadVariantContent(activeSkillPath).catch(() => {});
+    sourceChanged = false;
   }
 
   /** @param {string} targetLanguage */
@@ -1163,12 +1247,21 @@
   async function saveEditFile(nextContent = editContent) {
     if (!activeSkillPath || !selectedFile || !canEditCurrentSkillFile) return;
     savingFile = true;
+    saveError = "";
     try {
-      await writeSkillFile(activeSkillPath, selectedFile, nextContent);
+      try {
+        await writeSkillFile(activeSkillPath, selectedFile, nextContent, fileContent);
+      } catch (/** @type {any} */ e) {
+        sourceChanged = String(e) === "configuration_changed";
+        saveError = sourceChanged ? $t("skills.viewer.source_changed") : $t("skills.viewer.save_fail", { err: e });
+        return;
+      }
       editContent = nextContent;
       fileContent = nextContent;
       skillSearchContentCache = { ...skillSearchContentCache, [selectedFile]: nextContent };
       editingFile = false;
+      invalidateSkillInventory();
+      await onChanged();
     } finally {
       savingFile = false;
     }
@@ -1190,9 +1283,11 @@
 
   /** @param {any} node */
   function handleDirectoryClick(node) {
+    if (savingFile) return;
     toggleDir(node.relative_path);
+    selectedFolder = node.relative_path;
     const skillMdChild = getDirectSkillMdChild(node);
-    if (skillMdChild) selectFile(skillMdChild.relative_path);
+    if (skillMdChild) selectFile(skillMdChild.relative_path, node.relative_path);
   }
 
   /** @param {any} item */
@@ -1208,6 +1303,7 @@
   let treeStructure = $derived(buildTree(fileTree));
   let visibleTreeItems = $derived(flattenVisibleTree(treeStructure));
   let hasFileTreeNavigation = $derived(displayableSkillFiles(fileTree).length > 0);
+  let showFileTree = $derived(fileTree.length > 1 || (canEditCurrentSkillFile && hasFileTreeNavigation));
   let skillFileNavigationItems = $derived(visibleTreeItems.map((/** @type {{ node: any, depth: number }} */ item) => {
     const relativePath = item.node.relative_path;
     if (item.node.is_dir) {
@@ -1219,6 +1315,7 @@
         depth: item.depth,
         expandable: (item.node.children || []).length > 0,
         expanded: expandedDirs.has(relativePath),
+        selected: selectedFolder === relativePath,
         raw: item,
         node: item.node,
       };
@@ -1229,7 +1326,7 @@
       label: fileTreeLabel(relativePath),
       path: relativePath,
       depth: item.depth,
-      selected: selectedFile === relativePath,
+      selected: !selectedFolder && selectedFile === relativePath,
       node: item.node,
     };
   }));
@@ -1403,6 +1500,7 @@
       if (Array.isArray(statuses)) {
         const filteredStatuses = filterStatusesForManagedTools(statuses);
         fetchedToolStatuses = filteredStatuses;
+        if (entry.sharedSources && skill?.name === entry.name) skill.sharedSources = entry.sharedSources;
         return {
           ...entry,
           tool_statuses: filteredStatuses,
@@ -1454,7 +1552,7 @@
         const installed = isSkillStatusActionableSource(source.status || ts.status)
           && typeof source.path === "string"
           && source.path.length > 0;
-        if (!installed || source.pathOrigin === "generic" || isLinkedSharedSource(source)) continue;
+        if (!installed || source.pathOrigin === "generic" || sourceTargetPath(source)) continue;
         candidates.push({
           key: sourceKey(source),
           tool_id: toolId,
@@ -1475,7 +1573,8 @@
   }
 
   function getSharedInstallSourcePath() {
-    return getContentSources(skill).find((source) => source.pathOrigin === "generic")?.path || "";
+    const shared = getContentSources(skill).filter(source => source.pathOrigin === "generic");
+    return shared.length === 1 ? shared[0].path : "";
   }
 
   /** @param {any[]} candidates */
@@ -1677,6 +1776,7 @@
       if (!confirmed) return;
       await executeInstallForContext(toolId, sourceContext);
       await refreshDetailAfterSourceWrite(null);
+      addingTo = "";
       installMsg = $t("skills.viewer.install_ok_with_source", {
         tool: tool.name,
         mode: $t("skills.viewer.path_origin_generic"),
@@ -1689,8 +1789,19 @@
       installMsgType = "err";
     } finally {
       loadingInstall = false;
-      setTimeout(() => { installMsg = ""; }, 8000);
     }
+  }
+
+  /** @param {unknown} error */
+  function operationError(error) {
+    const text = String(error);
+    const prefix = "trash_failed: ";
+    return text.startsWith(prefix) ? $t("skills.ui.trash_failed", { err: text.slice(prefix.length) }) : text;
+  }
+
+  /** @param {string | null | undefined} message */
+  function trashNotice(message) {
+    return [message?.trim(), $t("skills.ui.trash_restore")].filter(Boolean).join("\n");
   }
 
   /**
@@ -1713,15 +1824,16 @@
       const preview = await trackModulePerformanceRequest(run, previewLabel, () => (
         isDeleteAction
           ? previewDeleteFromTool(skill.name, toolId, sourcePath)
-          : previewUninstall(skill.name, toolId)
+          : previewUninstall(skill.name, toolId, sourcePath)
       ));
       if (!preview) throw new Error("preview_unavailable");
       if (!previewHasExecutableChanges(preview)) throw new Error("preview_unavailable");
       previewCompleted = true;
+      if (isDeleteAction) preview.message = trashNotice(preview.message);
       const confirmed = await confirmOperation(
         $t(isDeleteAction ? "skills.viewer.delete_from_tool_dialog_title" : "skills.viewer.uninstall_dialog_title"),
         preview,
-        { variant: "danger" }
+        { variant: "danger", confirmLabel: isDeleteAction ? $t("skills.ui.trash") : "" }
       );
       if (!confirmed) {
         cancelSkillDetailOperationRun(run);
@@ -1731,7 +1843,7 @@
       await trackModulePerformanceRequest(run, executeLabel, () => (
         isDeleteAction
           ? executeDeleteFromTool(skill.name, toolId, sourcePath)
-          : executeUninstall(skill.name, toolId)
+          : executeUninstall(skill.name, toolId, sourcePath)
       ));
       await refreshDetailAfterSourceWrite(run);
       finishSkillDetailOperationRun(run, "success", "operation-complete");
@@ -1744,12 +1856,11 @@
         ? $t("skills.viewer.preview_failed")
         : $t(
           isDeleteAction ? "skills.viewer.delete_from_tool_fail" : "skills.viewer.uninstall_fail",
-          { err: String(e) }
+          { err: operationError(e) }
         );
       installMsgType = "err";
     } finally {
       loadingInstall = false;
-      setTimeout(() => { installMsg = ""; }, 8000);
     }
   }
 
@@ -1799,7 +1910,6 @@
       installMsgType = "err";
     } finally {
       loadingInstall = false;
-      setTimeout(() => { installMsg = ""; }, 8000);
     }
   }
 
@@ -1817,7 +1927,6 @@
       finishSkillDetailOperationRun(run, "failed", "operation-failed");
       installMsg = $t("skills.viewer.copy_from_tool_fail", { err: String(e) });
       installMsgType = "err";
-      setTimeout(() => { installMsg = ""; }, 8000);
     }
   }
 
@@ -1861,13 +1970,12 @@
       installMsgType = "err";
     } finally {
       loadingInstall = false;
-      setTimeout(() => { installMsg = ""; }, 8000);
     }
   }
 
   /** @param {any} status */
   function openDuplicateHandling(status) {
-    const sources = displaySourcesForStatus(status);
+    const sources = displaySourcesForStatus(status).filter(s => s.pathOrigin !== "generic" && entryMode(s) === "local");
     duplicateHandlingStatus = status;
     duplicateHandlingSources = sources;
     selectedDuplicateKeepPath = sources[0]?.path || "";
@@ -1919,34 +2027,60 @@
       const preview = await previewCleanupDuplicateSkillSources(skill.name, selectedDuplicateKeepPath, deletePaths);
       if (!preview || !previewHasExecutableChanges(preview)) throw new Error("preview_unavailable");
       previewCompleted = true;
+      preview.message = trashNotice(preview.message);
       const confirmed = await confirmOperation(
         $t("skills.viewer.abnormal_keep_confirm_title"),
         preview,
-        { variant: "danger", confirmLabel: $t("skills.viewer.confirm_execute") }
+        { variant: "danger", confirmLabel: $t("skills.ui.trash") }
       );
       if (!confirmed) return;
-      await executeCleanupDuplicateSkillSources(skill.name, selectedDuplicateKeepPath, deletePaths);
+      try {
+        await executeCleanupDuplicateSkillSources(skill.name, selectedDuplicateKeepPath, deletePaths);
+      } catch (e) {
+        // Some copies may already be in the Trash. The open dialog lists the old sources, so close it
+        // and show what is left before reporting the error.
+        closeDuplicateHandling();
+        await refreshDetailAfterSourceWrite(null).catch(() => {});
+        throw e;
+      }
       await refreshDetailAfterSourceWrite(null);
       closeDuplicateHandling();
       installMsg = $t("skills.viewer.abnormal_keep_ok");
       installMsgType = "ok";
     } catch (e) {
       installMsg = previewCompleted
-        ? $t("skills.viewer.abnormal_keep_fail", { err: String(e) })
+        ? $t("skills.viewer.abnormal_keep_fail", { err: operationError(e) })
         : $t("skills.viewer.preview_failed");
       installMsgType = "err";
     } finally {
       loadingInstall = false;
-      setTimeout(() => { installMsg = ""; }, 8000);
     }
   }
 
-  function requestClose() {
+  async function leaveEditor() {
+    if (savingFile || loadingInstall || confirmOpen) return false;
+    if (editingFile && editContent !== fileContent &&
+      !(await confirmOperation($t("skills.ui.discard"), { message: selectedFile }, {confirmLabel: $t("skills.ui.drop"), variant:"danger"}))) return false;
+    if (editingFile) cancelEditFile();
+    entryKind = "";
+    return true;
+  }
+
+  async function requestClose() {
+    if (!(await leaveEditor())) return;
     if (typeof onClose === "function") onClose();
   }
 
   function handleEscapeClose() {
     if (!skill || confirmOpen) return;
+    if (treeMenu) { treeMenu = null; return; }
+    if (sourceMenu) {
+      sourceMenu.trigger.focus({ preventScroll: true });
+      sourceMenu = null;
+      return;
+    }
+    if (comparing) { comparing = false; return; }
+    if (entryKind) { if (!savingFile) entryKind = ""; return; }
     if (duplicateHandlingOpen) {
       closeDuplicateHandling();
       return;
@@ -1967,44 +2101,228 @@
     return $t("skills.viewer.lines", { count });
   }
 
-  async function handleDeleteSkill() {
-    if (!skill) return;
-    deletingSkill = true;
-    let previewCompleted = false;
-    try {
-      const preview = await previewDelete(skill.name, true);
-      if (!preview) throw new Error("preview_unavailable");
-      if (!previewHasExecutableChanges(preview)) throw new Error("preview_unavailable");
-      previewCompleted = true;
-      const confirmed = await confirmOperation(`${$t("skills.delete.btn")}: ${skill.name}`, preview, { variant: "danger" });
-      if (!confirmed) return;
-      const result = await executeDelete(skill.name, true);
-      invalidateSkillInventory();
-      onDelete(
-        skill.name,
-        result.deletes || result.pathsToDelete || result.paths_to_delete || result.deletedPaths || result.deleted_paths || []
-      );
-      onClose();
-    } catch (e) {
-      installMsg = previewCompleted
-        ? $t("skills.delete.failed", { err: String(e) })
-        : $t("skills.viewer.preview_failed");
-      installMsgType = "err";
-      setTimeout(() => { installMsg = ""; }, 8000);
-    } finally {
-      deletingSkill = false;
+  /** @type {{source: string, path: string, folder: boolean, x: number, y: number} | null} */
+  let treeMenu = $state.raw(null);
+  let renamePath = $state("");
+  let entryParent = $derived(renamePath ? renamePath.split("/").slice(0,-1).join("/") : selectedFolder);
+  let treeError = $state("");
+  let sharedTree = $derived(contentSourceOptions.some(src => src.key === selectedVariant && src.pathOrigin === "generic"));
+  let canChangeTree = $derived(canEditCurrentSkillFile && !editingFile && !savingFile && !loadingContent);
+
+  $effect(() => {
+    if (!treeMenu) return;
+    const close = () => treeMenu = null;
+    if (treeMenu.source !== activeSkillPath || activeTab !== "content") { close(); return; }
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("blur", close);
+    window.addEventListener(APP_CONTEXT_MENU_OPEN_EVENT, close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("blur", close);
+      window.removeEventListener(APP_CONTEXT_MENU_OPEN_EVENT, close);
+    };
+  });
+
+  /** @param {any} item @param {MouseEvent} event */
+  function openTreeMenu(item, event) {
+    window.dispatchEvent(new CustomEvent(APP_CONTEXT_MENU_OPEN_EVENT, {detail: {source:"skills"}}));
+    treeError = "";
+    treeMenu = {source: activeSkillPath, path: item.path, folder: Boolean(item.node.is_dir),
+      x: event.clientX, y: event.clientY};
+    return true;
+  }
+
+  /** @param {HTMLElement} menu */
+  function positionTreeMenu(menu) {
+    if (!treeMenu) return;
+    menu.style.left = Math.max(6, Math.min(treeMenu.x, window.innerWidth - menu.offsetWidth - 6)) + "px";
+    menu.style.top = Math.max(6, Math.min(treeMenu.y, window.innerHeight - menu.offsetHeight - 6)) + "px";
+    menu.querySelector("button")?.focus({preventScroll:true});
+  }
+
+  /** @param {string} action */
+  async function treeAction(action) {
+    const target = treeMenu;
+    treeMenu = null;
+    if (!target || target.source !== activeSkillPath) return;
+    const {source, path, folder} = target;
+    const absolute = joinSkillFilePath(source, path);
+    if (action === "reveal") {
+      try { await revealSkill(absolute); } catch (e) { treeError = String(e); }
+      return;
     }
+    if (!canChangeTree) return;
+    if (action === "file" || action === "folder") {
+      selectedFolder = path;
+      beginEntry(action);
+      return;
+    }
+    if (action === "rename_entry") {
+      beginEntry(folder ? "folder" : "file", path);
+      return;
+    }
+    if (action !== "trash") return;
+    const message = [absolute, folder ? $t("skills.ui.trash_contents") : "",
+      sharedTree ? $t("skills.ui.shared_edit") : "", getSelectedSharedUsageText()].filter(Boolean).join("\n");
+    if (!(await confirmOperation($t("skills.ui.trash_title"), {message},
+      {variant:"danger", confirmLabel:$t("skills.ui.trash")}))) return;
+    if (source !== activeSkillPath || !canChangeTree) return;
+    savingFile = true;
+    try {
+      await changeSkillEntry(source, path, {trash: {folder}});
+      await refreshChangedEntry(source, path, "");
+    } catch (e) {
+      treeError = String(e) === "unsafe_path" ? $t("skills.ui.unsafe_path") : operationError(e);
+    } finally { savingFile = false; }
+  }
+
+  /** @param {string} source @param {string} oldPath @param {string} next */
+  async function refreshChangedEntry(source, oldPath, next) {
+    invalidateSkillInventory();
+    if (source !== activeSkillPath) return;
+    if (selectedFile === oldPath || selectedFile.startsWith(oldPath + "/")) {
+      rememberSelectedSkillFile(source, next ? next + selectedFile.slice(oldPath.length) : "SKILL.md");
+    }
+    const dirs = new Set();
+    for (const dir of expandedDirs) {
+      if (dir === oldPath || dir.startsWith(oldPath + "/")) {
+        if (next) dirs.add(next + dir.slice(oldPath.length));
+      } else dirs.add(dir);
+    }
+    expandedDirs = dirs;
+    selectedFolder = entryKind = "";
+    await loadVariantContent(source);
+    onChanged();
+  }
+
+  /** @param {string} kind @param {string} [rename] */
+  function beginEntry(kind, rename = "") {
+    if (!rename && selectedFolder && !expandedDirs.has(selectedFolder)) toggleDir(selectedFolder);
+    renamePath = rename;
+    entryName = rename ? fileTreeLabel(rename) : "";
+    treeError = entryError = "";
+    entryKind = kind;
+  }
+
+  /** @param {HTMLInputElement} input */
+  function focusEntry(input) {
+    input.focus();
+    if (renamePath) tick().then(() => input.select());
+    input.scrollIntoView?.({ block: "nearest" });
+  }
+
+  async function addEntry() {
+    if (!entryKind || !activeSkillPath || !canEditCurrentSkillFile || savingFile || editingFile) return;
+    const name = entryName.trim();
+    const relative = entryParent ? entryParent + "/" + name : name;
+    if (renamePath && relative === renamePath) { entryKind = ""; return; }
+    if (fileTree.some(file => file.relative_path === relative)) {
+      entryError = $t("skills.ui.entry_exists");
+      return;
+    }
+    if (!name) { entryError = $t("skills.ui." + entryKind + "_name"); return; }
+    if (name.startsWith(".") || /[\\/]/.test(name) || name.toLowerCase() === "skill.md") {
+      entryError = $t("skills.ui.entry_invalid");
+      return;
+    }
+    const path = activeSkillPath;
+    const folder = entryKind === "folder";
+    savingFile = true;
+    try {
+      if (renamePath) {
+        await changeSkillEntry(path, renamePath, {rename:name});
+        await refreshChangedEntry(path, renamePath, relative);
+        return;
+      }
+      await createSkillEntry(path, relative, folder);
+      invalidateSkillInventory();
+      if (activeSkillPath !== path) return;
+      if (!folder) rememberSelectedSkillFile(path, relative);
+      await loadVariantContent(path);
+      if (activeSkillPath !== path) return;
+      entryKind = "";
+      expandTreePath(relative);
+      selectedFolder = folder ? relative : "";
+      if (!folder && selectedFile === relative) startEditFile();
+      onChanged();
+    } catch (e) {
+      const error = String(e);
+      const caseOnly = renamePath && renamePath.toLowerCase() === relative.toLowerCase();
+      entryError = error === "skill_exists" || error === "configuration_changed"
+        ? $t(caseOnly ? "skills.ui.case_conflict" : "skills.ui.entry_exists")
+        : error === "unsafe_path" ? $t("skills.ui.unsafe_path") : error;
+    } finally { savingFile = false; }
+  }
+
+  /** @param {any} source @param {"rename"|"remove"|"share"} action */
+  async function changeSource(source, action) {
+    if (loadingInstall) return;
+    loadingInstall = true;
+    installMsg = "";
+    const name = skill.name;
+    const next = newName.trim();
+    try {
+      const [preview, revision] = action === "rename"
+        ? [await previewRenameSkillSource(name, source.path, next), null]
+        : await changeSharedSource(name, source.path, action === "remove");
+      if (!previewHasExecutableChanges(preview)) throw new Error(preview.message || $t("skills.viewer.preview_failed"));
+      // The listed source can be out of date. The preview says what is on disk now.
+      const unlink = action === "remove" && preview.changes?.[0]?.entryKind === "symlink";
+      const trash = action === "remove" && !unlink;
+      if (action === "remove") {
+        const message = $t(unlink ? "skills.ui.unlink" : "skills.ui.impact") + "\n" + (preview.message || "");
+        preview.message = trash ? trashNotice(message) : message;
+      }
+      if (!(await confirmOperation($t("skills.ui." + (unlink ? "unlink" : action)), preview, {
+        variant: action === "remove" ? "danger" : "default",
+        confirmLabel: trash ? $t("skills.ui.trash") : "",
+      }))) return;
+      if (action === "rename") await executeRenameSkillSource(name, source.path, next);
+      else await changeSharedSource(name, source.path, action === "remove", revision);
+      renaming = "";
+      invalidateSkillInventory();
+      if (action !== "share" && !contentSourceOptions.some(item => item.path !== source.path)) {
+        onClose();
+        await onChanged();
+      } else {
+        await refreshDetailAfterSourceWrite(null);
+      }
+    } catch (e) { installMsgType = "err"; installMsg = operationError(e); }
+    finally { loadingInstall = false; }
   }
 </script>
 
-<svelte:window onpointerdown={handleSkillSearchOutsidePointerDown} onkeydown={(e) => {
-  if (!skill || e.key !== "Escape") return;
+<svelte:window onpointerdown={(event) => {
+  if (event.target instanceof Element && !event.target.closest(".tree-menu")) treeMenu = null;
+  if (!savingFile && event.target instanceof Element) {
+    if (!event.target.closest(".tree-entry")) entryKind = "";
+    if (event.target.matches(".file-workspace-nav__list")) selectedFolder = "";
+  }
+  dismissOutsideSourceMenu(event);
+  handleSkillSearchOutsidePointerDown(event);
+}} onfocusin={dismissOutsideSourceMenu} onresize={() => { sourceMenu = treeMenu = null; }} onkeydown={(e) => {
+  if (!skill || e.isComposing || e.key !== "Escape") return;
   handleEscapeClose();
 }} />
 
 {#if skill}
+  {#if treeMenu && treeMenu.source === activeSkillPath && activeTab === "content"}
+    {@const mutable = canChangeTree && !treeMenu.path.split("/").some(part => part.startsWith(".") || part.toLowerCase() === "skill.md")}
+    {#key treeMenu}
+    <div class="source-menu tree-menu" use:positionTreeMenu>
+      {#if mutable && treeMenu.folder}
+        <button onclick={() => treeAction("file")}><FilePlus size={14}/>{$t("skills.ui.file")}</button>
+        <button onclick={() => treeAction("folder")}><FolderPlus size={14}/>{$t("skills.ui.folder")}</button>
+      {/if}
+      {#if mutable}<button onclick={() => treeAction("rename_entry")}><Pencil size={14}/>{$t("skills.ui.rename_entry")}</button>{/if}
+      <button onclick={() => treeAction("reveal")}><FolderOpen size={14}/>{$t("skills.ui.reveal")}</button>
+      {#if mutable}<button class="danger" onclick={() => treeAction("trash")}><Trash2 size={14}/>{$t("skills.ui.trash")}</button>{/if}
+    </div>
+    {/key}
+  {/if}
+  {#if comparing}<SkillCompare sources={contentSourceOptions} initial={selectedVariant} onClose={() => comparing = false}/>{/if}
   <div class="overlay" role="presentation" tabindex="-1">
-    <div class="viewer-modal" role="dialog" aria-modal="true" tabindex="0">
+    <div class="viewer-modal skill-status-colors" role="dialog" aria-modal="true" tabindex="0">
       <div
         class="view-header management-header-row skill-viewer-management-header"
         class:skill-viewer-management-header--search-popover={skillSearchOpen && activeTab === "content" && hasFileTreeNavigation}
@@ -2031,15 +2349,16 @@
         </div>
 
         <div
+          use:slidingPill
           class="level1-tabs"
           class:level1-tabs--skill-viewer-pair={!isPackageSkill}
           class:level1-tabs--skill-viewer-triple={isPackageSkill}
         >
           <button type="button" class="l1-tab" class:active={activeTab === "content"} onclick={() => activeTab = "content"}>{$t("skills.viewer.tab_content")}</button>
           {#if isPackageSkill}
-            <button type="button" class="l1-tab" class:active={activeTab === "members"} onclick={() => activeTab = "members"}>{$t("skills.viewer.tab_members")}</button>
+            <button type="button" class="l1-tab" class:active={activeTab === "members"} onclick={async () => {if (await leaveEditor()) activeTab = "members";}}>{$t("skills.viewer.tab_members")}</button>
           {/if}
-          <button type="button" class="l1-tab" class:active={activeTab === "install"} onclick={() => activeTab = "install"}>{$t("skills.viewer.tab_install")}</button>
+          <button type="button" class="l1-tab" class:active={activeTab === "install"} onclick={async () => {if (await leaveEditor()) activeTab = "install";}}>{$t("skills.viewer.tab_install")}</button>
         </div>
 
         <div class="skill-viewer-header-side skill-viewer-header-side--end">
@@ -2086,28 +2405,95 @@
       </div>
 
       {#if activeTab === "install"}
-        <div class="install-tab">
+        <div class="install-tab" onscroll={() => sourceMenu = null}>
           {#if installMsg}
             <div class="install-msg" class:install-msg-err={installMsgType === "err"}>{installMsg}</div>
           {/if}
 
+          {#if hasContentSources || brokenSharedLinks.length}
+            <div class="install-section">
+              <div class="section-title-row">
+                <div class="section-title">{$t("skills.ui.sources")}</div>
+                {#if contentSourceOptions.length > 1}<Tooltip class="skill-tip" label={$t("skills.ui.compare")} placement="left">
+                  <button class="skill-icon" aria-label={$t("skills.ui.compare")} onclick={() => comparing = true}><GitCompare size={16}/></button>
+                </Tooltip>{/if}
+              </div>
+              <div class="item-list source-list">
+              {#each brokenSharedLinks as link}
+                <div class="source-management">
+                  <div><strong>{$t("skills.viewer.source_shared")} · {$t("skills.ui.broken")}</strong><code>{link.path} → {sourceTargetPath(link)}</code></div>
+                  <button class="btn-action-danger" disabled={loadingInstall} onclick={() => changeSource(link,"remove")}>{$t("skills.ui.unlink")}</button>
+                </div>
+              {/each}
+              {#each contentSourceOptions as src (src.key)}
+                {@const shared = src.pathOrigin === "generic"}
+                {@const link = shared && skill.sharedSources?.find((/** @type {any} */ item) => item.path === src.path && sourceTargetPath(item))}
+                {@const canShare = !getSharedInstallSourcePath() && !skill.sharedSources?.length}
+                <div class="source-management">
+                  <div><strong>{src.label}</strong><code>{link ? `${src.path} → ${sourceTargetPath(link)}` : src.path}</code></div>
+                  <Tooltip class="skill-tip" label={$t("skills.ui.view")} placement="left">
+                    <button class="skill-icon" aria-label={$t("skills.ui.view")} onclick={async () => {await switchVariant(src.key); activeTab = "content";}}><Eye size={16}/></button>
+                  </Tooltip>
+                  <Tooltip class="skill-tip" label={$t("skills.ui.reveal") + "\n" + src.path} placement="left">
+                    <button class="skill-icon" aria-label={$t("skills.ui.reveal")} onclick={() => revealSkill(src.path).catch(e => {installMsg = String(e); installMsgType = "err";})}><FolderOpen size={16}/></button>
+                  </Tooltip>
+                  {#if link || (canEditSkillSource(src.key) && (shared || canShare || canRenameSkillSourceForTool(src.toolId) || canDeleteSkillForTool(src.toolId)))}
+                    <div class="source-actions">
+                      <button type="button" class="source-trigger" aria-label={$t("skills.ui.more")}
+                        aria-expanded={sourceMenu?.key === src.key}
+                        onclick={(event) => sourceMenu = sourceMenu?.key === src.key ? null : { key: src.key, trigger: event.currentTarget }}>•••</button>
+                      {#if sourceMenu?.key === src.key}
+                        <div class="source-menu" use:positionSourceMenu>
+                          {#if link}
+                            <button class="danger" disabled={loadingInstall} onclick={() => { sourceMenu = null; changeSource(link,"remove"); }}>{$t("skills.ui.unlink")}</button>
+                          {:else}
+                            {#if shared}
+                              <button class="danger" disabled={loadingInstall} onclick={() => { sourceMenu = null; changeSource(src, "remove"); }}>{$t("skills.ui.remove")}</button>
+                            {:else}
+                              {#if canShare}
+                                <button disabled={loadingInstall} onclick={() => { sourceMenu = null; changeSource(src, "share"); }}>{$t("skills.ui.share")}</button>
+                              {/if}
+                              {#if canRenameSkillSourceForTool(src.toolId)}
+                                <button onclick={() => {sourceMenu = null; renaming = src.key; newName = skill.name;}}>{$t("skills.ui.rename")}</button>
+                              {/if}
+                              {#if canDeleteSkillForTool(src.toolId)}
+                                <button class="danger" disabled={loadingInstall} onclick={() => { sourceMenu = null; handleUninstall(src.toolId,"delete",src.path); }}>{$t("skills.ui.remove")}</button>
+                              {/if}
+                            {/if}
+                          {/if}
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+                {#if renaming === src.key}
+                  <div class="entry-form"><input aria-label={$t("skills.ui.name")} bind:value={newName}/>
+                    <button class="btn-text" onclick={() => renaming = ""}>{$t("skills.viewer.cancel")}</button>
+                    <button class="primary-pill-btn" disabled={loadingInstall || !newName.trim() || newName.trim() === skill.name} onclick={() => changeSource(src,"rename")}>{$t("skills.ui.rename")}</button>
+                  </div>
+                {/if}
+              {/each}
+              </div>
+            </div>
+          {/if}
           <div class="install-section">
             <div class="section-title-row">
               <div class="section-title">{$t("skills.viewer.tool_status")}</div>
+              {#if addingTo}<button class="btn-text" onclick={() => addingTo = ""}>{$t("skills.view.all")}</button>{/if}
             </div>
             {#if toolStatuses.length === 0}
               <div class="install-empty">{$t("skills.viewer.no_tools")}</div>
             {:else}
-              <div class="tool-status-list">
-                {#each toolStatuses as ts}
+              <div class="item-list tool-status-list">
+                {#each (addingTo ? toolStatuses.filter(ts => ts.tool_id === addingTo) : toolStatuses) as ts}
                   {@const canInstallToolSkill = !!ts.canInstallSkill}
                   {@const canCopyToolSkill = !!ts.canCopySkill}
-                  {@const canUninstallToolSkill = !!ts.canUninstallSkill}
                   {@const copyCandidates = copyCandidatesForTool(ts.tool_id)}
                   {@const sharedInstallPath = getSharedInstallSourcePath()}
                   {@const duplicateStatus = hasDuplicateSources(ts)}
                   {@const brokenLinkStatus = ts.cleanupRequired || ts.rawStatus === "brokenSymlink"}
                   {@const displayedSources = displaySourcesForStatus(ts)}
+                  {@const toolSources = displayedSources.filter(source => source.pathOrigin !== "generic")}
                   {@const hasCopyAction = canCopyToolSkill && copyCandidates.length > 0}
                   {@const installUnavailableReason = getInstallUnavailableReason(ts, sharedInstallPath, hasCopyAction)}
                   <div class="tool-status-item" class:installed={ts.status === "installed"}>
@@ -2115,22 +2501,27 @@
                       <div class="tool-status-left">
                         <ToolIcon toolId={ts.tool_id} size={18} />
                         <span class="tool-status-name">{ts.name || ts.tool_id}</span>
+                        {#each [...new Set(displayedSources.map(s => entryMode(s)))] as mode}
+                          {#if mode !== "broken"}<SkillIndicators {mode}/>{/if}
+                        {:else}
+                          {#if !installUnavailableReason && !brokenLinkStatus}<SkillIndicators mode="missing"/>{/if}
+                        {/each}
                         {#if duplicateStatus}
-                          <Tooltip label={$t("skills.viewer.abnormal_marker_tooltip")} placement="left" maxWidth="280px">
+                          <Tooltip label={$t("skills.viewer.abnormal_marker_tooltip")} placement="right" class="skill-tip" maxWidth="280px">
                             <button type="button" class="tool-status-warning-marker" aria-label={$t("skills.viewer.abnormal_marker_tooltip")}>
                               <AlertCircle size={14} strokeWidth={1.9} />
                             </button>
                           </Tooltip>
                         {/if}
                         {#if brokenLinkStatus}
-                          <Tooltip label={$t("skills.viewer.alert_broken_link")} placement="left" maxWidth="280px">
+                          <Tooltip label={$t("skills.viewer.alert_broken_link")} placement="right" class="skill-tip" maxWidth="280px">
                             <button type="button" class="tool-status-warning-marker" aria-label={$t("skills.viewer.alert_broken_link")}>
                               <AlertCircle size={14} strokeWidth={1.9} />
                             </button>
                           </Tooltip>
                         {/if}
                         {#if installUnavailableReason}
-                          <Tooltip label={installUnavailableReason} placement="left" maxWidth="280px">
+                          <Tooltip label={installUnavailableReason} placement="right" class="skill-tip" maxWidth="280px">
                             <button type="button" class="tool-status-warning-marker" aria-label={installUnavailableReason}>
                               <AlertCircle size={14} strokeWidth={1.9} />
                             </button>
@@ -2138,24 +2529,22 @@
                         {/if}
                       </div>
                       <div class="tool-status-right">
-                        {#if brokenLinkStatus}
-                          {#if canUninstallToolSkill}
-                            <button class="btn-action-install" onclick={() => handleUninstall(ts.tool_id, "uninstall")} disabled={loadingInstall}>{$t("skills.viewer.uninstall")}</button>
-                          {/if}
-                        {:else if ts.status === "installed"}
-                          {#if duplicateStatus}
-                            <button class="btn-action-install" onclick={() => openDuplicateHandling(ts)} disabled={loadingInstall || !canHandleDuplicateStatus(ts)}>{$t("skills.viewer.abnormal_action")}</button>
-                          {:else if canUninstallToolSkill && isToolDirectorySymlink(ts)}
-                            <button class="btn-action-install" onclick={() => handleUninstall(ts.tool_id, "uninstall")} disabled={loadingInstall}>{$t("skills.viewer.uninstall")}</button>
-                          {:else if canDeleteToolDirectorySource(ts)}
+                        {#if duplicateStatus}
+                          <button class="btn-action-install" onclick={() => openDuplicateHandling(ts)} disabled={loadingInstall || !canHandleDuplicateStatus(ts)}>{$t("skills.viewer.abnormal_action")}</button>
+                        {:else if ts.status === "installed" || brokenLinkStatus}
+                          {#if entryMode(ts) === "local" && canDeleteToolDirectorySource(ts)}
                             <button class="btn-action-danger" onclick={() => handleUninstall(ts.tool_id, "delete", ts.path)} disabled={loadingInstall}>{$t("skills.viewer.delete_from_tool")}</button>
                           {/if}
-                        {:else if hasContentSources}
+                        {:else if hasContentSources && (hasCopyAction || (canInstallToolSkill && sharedInstallPath))}
+                          {#if !addingTo}
+                            <button class="btn-action-install" disabled={loadingInstall} onclick={() => {addingTo = ts.tool_id;}}>{$t("skills.ui.add")}</button>
+                          {:else}
                           {#if canInstallToolSkill && sharedInstallPath}
                             <button class="btn-action-install" onclick={() => handleSingleInstall(ts.tool_id)} disabled={loadingInstall}>{$t("skills.viewer.install")}</button>
                           {/if}
                           {#if canCopyToolSkill && copyCandidates.length > 0}
                             <button class="btn-action-install" onclick={() => handleCopyFromOtherTool(ts.tool_id)} disabled={loadingInstall}>{$t("skills.viewer.btn_copy_from_other")}</button>
+                          {/if}
                           {/if}
                         {/if}
                       </div>
@@ -2166,19 +2555,20 @@
                     {#if brokenLinkStatus}
                       <div class="tool-status-warning">{$t("skills.viewer.alert_broken_link")}</div>
                     {/if}
-                    {#if displayedSources.length > 0}
+                    {#if toolSources.length}
                       <div class="tool-status-path-list">
-                        {#each displayedSources as source (sourceKey(source))}
+                        {#each toolSources as source (sourceKey(source))}
+                          {@const target = source.rawLinkTarget || source.target_path}
+                          {@const client = skillClientLabels.get(ts.tool_id)?.get(source.path)}
                           <div class="tool-status-path-container">
-                            <div class="tool-status-path">{source.path}</div>
-                            {#if source.pathOrigin === "generic"}
-                              <Tooltip label={$t("skills.viewer.path_origin_generic_tooltip")} placement="bottom">
-                                <span class="tool-status-origin-badge">{$t("skills.viewer.path_origin_generic")}</span>
-                              </Tooltip>
+                            {#if client}<span class="path-client">{client}</span>{/if}
+                            <div class="tool-status-path" title={source.path}>{source.path}</div>
+                            {#if target}
+                              <span class="symlink-arrow">→</span>
+                              <span class="symlink-target-path" title={target}>{target}</span>
                             {/if}
-                            {#if source.target_path}
-                              <span class="symlink-arrow">-&gt;</span>
-                              <span class="symlink-target-path">{source.target_path}</span>
+                            {#if canUnlinkSource(source)}
+                              <button class="btn-text" disabled={loadingInstall} onclick={() => handleUninstall(ts.tool_id,"uninstall",source.path)}>{$t(entryMode(source) === "broken" ? "skills.ui.cleanup" : "skills.viewer.uninstall")}</button>
                             {/if}
                           </div>
                         {/each}
@@ -2190,13 +2580,6 @@
             {/if}
           </div>
 
-          <div class="delete-skill-section">
-            <div class="delete-skill-warning">{$t("skills.delete.warning")}</div>
-            <button class="btn-delete-skill" onclick={handleDeleteSkill} disabled={deletingSkill}>
-              <Trash2 size={14} />
-              {deletingSkill ? $t("skills.delete.deleting") : $t("skills.delete.btn")}
-            </button>
-          </div>
         </div>
       {:else if activeTab === "members"}
         <div class="package-members-tab">
@@ -2215,7 +2598,7 @@
                     <span>{packageMemberKindLabel(group.kind)}</span>
                     <span>{$t("skills.card.package_members", { count: group.items.length })}</span>
                   </div>
-                  <div class="package-member-list">
+                  <div class="item-list package-member-list">
                     {#each group.items as member}
                       <button
                         type="button"
@@ -2235,13 +2618,13 @@
       {:else}
         <div class="viewer-main-container">
           <FileViewerShell
-            variant={hasFileTreeNavigation ? "navigation-backed" : "single-file"}
+            variant={showFileTree && (fileTree.length > 1 || !skillFileNavigationCollapsed) ? "navigation-backed" : "single-file"}
             title={selectedFile || $t("skills.viewer.no_files_title")}
             subtitle={selectedFilePath || activeSkillPath || skill.path || ""}
-            badge=""
+            badge={selectedClient || ""}
             modeLabel={editingFile ? $t("skills.viewer.editing") : ""}
-            navigationVisible={Boolean(activeSkillPath && hasFileTreeNavigation)}
-            navigationCollapsible={Boolean(hasFileTreeNavigation)}
+            navigationVisible={Boolean(activeSkillPath && showFileTree)}
+            navigationCollapsible={showFileTree}
             bind:navigationCollapsed={skillFileNavigationCollapsed}
             navigationResizeLabel={$t("global.a11y.resize_skill_file_tree")}
             navigationCollapseLabel={$t("global.a11y.collapse_file_tree")}
@@ -2254,7 +2637,40 @@
                 items={skillFileNavigationItems}
                 onToggle={toggleSkillFileNavigationItem}
                 onSelect={selectSkillFileNavigationItem}
-              />
+                onContextMenu={openTreeMenu}
+                replacePath={entryKind ? renamePath : ""}
+                inlineParent={entryKind ? entryParent : ""}
+              >
+                {#snippet headerActions()}
+                  {#if canEditCurrentSkillFile && hasFileTreeNavigation && !editingFile}
+                    <div class="tree-actions">
+                      {#each ["file", "folder"] as kind}
+                        <Tooltip label={$t("skills.ui." + kind)} placement="bottom">
+                          <button type="button" class="skill-icon" aria-label={$t("skills.ui." + kind)}
+                            disabled={savingFile || loadingContent} onclick={() => beginEntry(kind)}>
+                            {#if kind === "file"}<FilePlus size={15}/>{:else}<FolderPlus size={15}/>{/if}
+                          </button>
+                        </Tooltip>
+                      {/each}
+                    </div>
+                  {/if}
+                {/snippet}
+                {#snippet inlineRow()}
+                  {#if treeError}<button class="tree-error" onclick={() => treeError = ""}>{treeError} ×</button>{/if}
+                  {#if entryKind}
+                    {@const label = $t("skills.ui." + entryKind + "_name")}
+                    <form class="tree-entry" style:padding-left={14 + (entryParent ? entryParent.split("/").length * 18 : 0) + "px"}
+                      onsubmit={event => { event.preventDefault(); addEntry(); }}>
+                      {#if renamePath}<Pencil size={15}/>{:else if entryKind === "file"}<FilePlus size={15}/>{:else}<FolderPlus size={15}/>{/if}
+                      <input use:focusEntry aria-label={label} placeholder={label} bind:value={entryName}
+                        readonly={savingFile} aria-invalid={!!entryError} oninput={() => entryError = ""}
+                        onblur={() => { if (!savingFile) entryKind = ""; }} />
+                      {#if entryError}<span role="alert">{entryError}</span>
+                      {:else if sharedTree}<small>{$t("skills.ui.shared_edit")}</small>{/if}
+                    </form>
+                  {/if}
+                {/snippet}
+              </FileWorkspaceNavigation>
             {/snippet}
 
             {#snippet actions()}
@@ -2262,7 +2678,7 @@
                 <span class="file-viewer-inline-status">
                   {#if isFileDirty}{$t("skills.viewer.unsaved")} · {/if}{$t("skills.viewer.lines", { count: selectedFileLineCount })}
                 </span>
-                <button type="button" class="file-viewer-btn" onclick={cancelEditFile} disabled={savingFile}>
+                <button type="button" class="file-viewer-btn" onclick={() => leaveEditor()} disabled={savingFile}>
                   {$t("skills.viewer.cancel")}
                 </button>
                 <button type="button" class="file-viewer-primary-btn" onclick={() => saveEditFile(editContent)} disabled={savingFile || !isFileDirty}>
@@ -2340,6 +2756,9 @@
 
             {#snippet context()}
               <div class="source-selector-row">
+                {#if contentSourceOptions.length > 1 && !editingFile}<Tooltip class="skill-tip" label={$t("skills.ui.compare")} placement="right">
+                  <button class="skill-icon" aria-label={$t("skills.ui.compare")} onclick={() => comparing = true}><GitCompare size={16}/></button>
+                </Tooltip>{/if}
                 <span class="variant-switcher-label">{$t("skills.viewer.content_source_label")}</span>
                 <SourceSelectorCapsule
                   sources={contentSourceOptions}
@@ -2348,7 +2767,10 @@
                   onSelect={switchVariant}
                 />
                 {#if getContentSources(skill).find((source) => source.key === selectedVariant)?.pathOrigin === "generic"}
-                  <span class="variant-usage-hint">{getSelectedSharedUsageText()}</span>
+                  <Tooltip class="skill-tip" label={getSelectedSharedUsageText()} placement="bottom-end">
+                    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard access to the usage tooltip.) -->
+                    <span role="img" tabindex="0" class="variant-usage-hint" aria-label={getSelectedSharedUsageText()}><Blocks size={15} color="var(--skill-blue)"/></span>
+                  </Tooltip>
                 {/if}
               </div>
             {/snippet}
@@ -2392,6 +2814,7 @@
                   externalSearchVersion={0}
                 />
               {:else}
+                {#if saveError}<div class="save-error" role="alert">{saveError}</div>{/if}
                 <ContentEditor
                   bind:value={editContent}
                   bind:preview={mdPreview}
@@ -2416,7 +2839,7 @@
                   formatPreviewContent={formatFrontmatterForMarkdown}
                   formatLineLabel={formatLineLabel}
                   onEdit={startEditFile}
-                  onCancel={cancelEditFile}
+                  onCancel={() => leaveEditor()}
                   onSave={saveEditFile}
                   externalSearchQuery={activeSkillExternalSearchQuery}
                   externalSearchMatchIndex={activeSkillExternalSearchMatchIndex}
@@ -2437,7 +2860,7 @@
             </div>
             <div class="source-picker-body">
               <div class="source-picker-desc">{$t("skills.viewer.abnormal_desc")}</div>
-              <div class="abnormal-source-list">
+              <div class="item-list abnormal-source-list">
                 {#each duplicateHandlingSources as source (sourceKey(source))}
                   <label class="abnormal-source-item" class:active={selectedDuplicateKeepPath === source.path}>
                     <input
@@ -2518,7 +2941,7 @@
             </div>
             <div class="source-picker-body">
               <div class="source-picker-desc">{$t("skills.viewer.source_picker_desc")}</div>
-              <div class="source-picker-list">
+              <div class="item-list source-picker-list">
                 {#each sourcePickerCandidates as source}
                   <button
                     class="source-picker-item"
@@ -2528,7 +2951,7 @@
                     <div class="source-picker-row">
                       <div class="source-picker-main">
                         <ToolIcon toolId={source.tool_id} size={16} />
-                        <span class="source-picker-name">{source.tool_name}</span>
+                        <span class="source-picker-name">{sourceLabel(source)}</span>
                       </div>
                       <span class="source-picker-time">{source.versionLabel || ""}</span>
                     </div>
@@ -2559,12 +2982,75 @@
 {/if}
 
 <style>
+  .tree-actions { display: flex; margin-left: auto; margin-right: 30px; gap: 2px; }
+  .tree-entry {
+    display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center;
+    gap: 4px 9px; padding: 4px 6px; color: var(--color-text-muted);
+  }
+  .tree-entry input {
+    width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 7px;
+    border: 1px solid var(--border-active); border-radius: 8px;
+    background: var(--bg-input); color: var(--color-text-main); font-size: 12px;
+  }
+  .tree-entry input:focus { outline: 1px solid var(--skill-blue); }
+  .tree-entry input[aria-invalid="true"] { outline-color: var(--skill-red); }
+  .tree-entry span { grid-column: 2; color: var(--skill-red); font-size: 11px; overflow-wrap: anywhere; }
+  .source-list { margin-top: 8px; }
+  .source-management,.entry-form { display:flex; gap:9px; align-items:center; padding:9px 12px; font-size:13px }
+  .source-management strong { font-weight: 500; }
+  .entry-form input { flex:1; min-width:0; background:var(--bg-input); border:1px solid var(--border-color); color:inherit; border-radius:8px; padding:8px }
+  .source-management > div { flex:1; min-width:0 }
+  .skill-icon, .variant-usage-hint {
+    display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px;
+    color:var(--color-text-muted); background:none; border:0; border-radius:8px;
+  }
+  .skill-icon { cursor:pointer; }
+  .skill-icon:hover, .skill-icon:focus-visible { background:var(--bg-subtle); color:var(--color-text-main); }
+  .source-management code { display:block; color:var(--color-text-muted); font-size:11px; overflow-wrap:anywhere; margin-top:3px }
+  .source-management .source-actions { position: relative; flex: none; }
+  .source-menu.tree-menu { position: fixed; z-index: 1500; right: auto; min-width: 158px; }
+  .tree-menu button { display: flex; align-items: center; gap: 9px; }
+  .tree-menu button:hover, .tree-menu button:focus-visible { background: var(--bg-subtle); }
+  .tree-entry small { grid-column: 1 / -1; color: var(--color-text-muted); font-size: 11px; }
+  .save-error { flex-shrink: 0; padding: 8px 20px; color: var(--skill-red); overflow-wrap: anywhere; font-size: 12px; }
+  .tree-error { color: var(--skill-red); overflow-wrap: anywhere; font-size: 12px; }
+  .source-actions button, .tree-menu button {
+    background: none;
+    color: inherit;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .source-trigger { width: 32px; height: 32px; letter-spacing: 1px; }
+  .source-actions button:hover, .source-trigger[aria-expanded="true"] { background: var(--bg-subtle); }
+  .source-menu {
+    display: grid;
+    position: absolute;
+    z-index: 4;
+    right: calc(100% + 4px);
+    top: calc(100% + 4px);
+    width: max-content;
+    overflow-y: auto;
+    padding: 4px;
+    background: var(--bg-menu);
+    border-radius: 12px;
+    box-shadow: var(--shadow-popover);
+  }
+  .source-menu:global(.opens-up) { top: auto; bottom: calc(100% + 4px); }
+  .source-menu button { text-align: left; padding: 8px 12px; white-space: nowrap; font-size: 12px; }
+  .source-menu .danger { color: var(--color-danger); margin-top: 7px; position: relative; }
+  .source-menu .danger::before {
+    content: "";
+    position: absolute;
+    inset: -4px 4px auto;
+    border-top: 1px solid var(--border-color);
+  }
+  .source-menu .danger:hover { background: var(--bg-danger); }
+  .install-section + .install-section { margin-top:24px }
   .overlay {
     position: fixed;
     inset: 0;
     background: var(--overlay-bg);
-    backdrop-filter: var(--overlay-filter);
-    -webkit-backdrop-filter: var(--overlay-filter);
     z-index: 1000;
     display: flex;
     align-items: center;
@@ -2576,13 +3062,12 @@
     width: min(1120px, calc(100vw - 96px));
     height: min(860px, calc(100vh - 72px));
     max-height: calc(100vh - 72px);
-    background: var(--bg-card);
+    background: var(--bg-modal);
     color: var(--color-text-main);
     display: flex;
     flex-direction: column;
-    box-shadow: var(--shadow-floating);
-    border: 1px solid var(--border-color);
-    border-radius: 16px;
+    box-shadow: var(--shadow-modal);
+    border-radius: var(--radius-window);
     overflow: hidden;
   }
   .skill-viewer-management-header {
@@ -2592,9 +3077,8 @@
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 16px;
-    padding: 0 28px;
+    padding: 0 20px;
     border-bottom: 1px solid var(--border-color);
-    background: var(--bg-panel);
   }
   .skill-viewer-management-header--search-popover {
     position: relative;
@@ -2637,8 +3121,8 @@
     align-items: center;
   }
   .viewer-title {
-    font-size: 16px;
-    font-weight: 700;
+    font-size: 15px;
+    font-weight: 600;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -2657,8 +3141,7 @@
     min-height: 22px;
     padding: 0 9px;
     border-radius: 999px;
-    background: var(--bg-elevated-subtle);
-    border: 1px solid var(--border-color);
+    background: var(--bg-group);
     color: var(--color-text-muted);
     font-size: 11px;
     font-weight: 600;
@@ -2667,27 +3150,25 @@
   .level1-tabs {
     display: flex;
     align-items: center;
-    background: var(--bg-elevated-subtle);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    padding: 3px;
+    background: var(--toolbar-pill-bg);
+    border-radius: 999px;
+    padding: 2px;
     gap: 2px;
+    box-shadow: var(--toolbar-pill-shadow);
   }
   .l1-tab {
     min-height: 30px;
     padding: 0 14px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 999px;
     background: transparent;
-    color: var(--color-text-muted);
-    font-size: 12px;
-    font-weight: 600;
+    color: var(--color-text-main);
+    font-size: 13px;
+    font-weight: 400;
     cursor: pointer;
   }
   .l1-tab.active {
-    background: var(--bg-card);
-    color: var(--color-text-main);
-    box-shadow: var(--shadow-soft);
+    background: var(--toolbar-pill-selected);
   }
   .icon-btn {
     width: 36px;
@@ -2710,7 +3191,7 @@
     color: var(--color-text-main);
   }
   .icon-btn:focus-visible {
-    outline: 1px solid var(--toolbar-control-border-active);
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
   .install-tab,
@@ -2719,36 +3200,30 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 28px 40px;
-    background: var(--bg-page);
+    padding: 20px 24px 28px;
+  }
+  /* The modal is already the frame, so the file viewer drops its own. */
+  .viewer-main-container :global(.file-viewer-shell) {
+    border: 0;
+    border-radius: 0;
   }
   .viewer-main-container {
     display: flex;
     overflow: hidden;
+    padding: 0;
   }
   .install-msg {
     margin-bottom: 14px;
-    border: 1px solid rgba(34, 197, 94, 0.3);
-    background: rgba(34, 197, 94, 0.08);
-    color: #16a34a;
+    background: color-mix(in srgb, var(--color-success) 8%, transparent);
+    color: var(--color-success);
     border-radius: 8px;
     padding: 10px 12px;
     font-size: 12px;
   }
   .install-msg-err {
-    border-color: rgba(248, 113, 113, 0.35);
-    background: rgba(248, 113, 113, 0.08);
-    color: #ef4444;
+    background: color-mix(in srgb, var(--color-danger) 8%, transparent);
+    color: var(--color-danger);
   }
-  .install-section,
-  .delete-skill-section,
-  .package-members-shell {
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    padding: 18px;
-  }
-  .delete-skill-section { margin-top: 16px; }
   .section-title-row,
   .tool-status-header,
   .tool-status-left,
@@ -2771,7 +3246,7 @@
   }
   .section-title {
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
   }
   .install-empty {
     padding: 24px;
@@ -2780,16 +3255,10 @@
     font-size: 13px;
   }
   .tool-status-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 12px;
+    margin-top: 8px;
   }
   .tool-status-item {
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    padding: 13px 14px;
-    background: var(--bg-elevated-subtle);
+    padding: 10px 12px;
   }
   .tool-status-left,
   .tool-status-right {
@@ -2799,11 +3268,11 @@
   .tool-status-left { flex: 1; }
   .tool-status-name {
     font-size: 13px;
-    font-weight: 650;
+    font-weight: 500;
   }
   .tool-status-warning-marker {
     position: relative;
-    color: #f59e0b;
+    color: var(--skill-red);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2817,13 +3286,22 @@
     outline: none;
   }
   .tool-status-warning-marker:focus-visible {
-    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--skill-red) 28%, transparent);
   }
   .tool-status-path-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
+  .path-client {
+    flex-shrink: 0;
+    padding: 2px 6px;
+    border-radius: 8px;
+    background: var(--bg-subtle);
+    color: var(--color-text-muted);
+    font-size: 11px;
+  }
+  .tool-status-path-container .btn-text { margin-left: auto; flex-shrink: 0; }
   .tool-status-path-container {
     margin-top: 8px;
     margin-left: 26px;
@@ -2842,7 +3320,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .tool-status-path { min-width: 0; }
+  .tool-status-path { min-width: 0; font-family: var(--font-mono); font-size: 11px; }
   .symlink-arrow {
     color: var(--color-text-muted);
     font-size: 12px;
@@ -2854,14 +3332,13 @@
   }
   .btn-action-install,
   .btn-action-danger,
-  .btn-delete-skill,
   .btn-text,
   .primary-pill-btn {
     min-height: 34px;
     border-radius: 8px;
     padding: 0 12px;
     font-size: 12px;
-    font-weight: 650;
+    font-weight: 600;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -2875,27 +3352,23 @@
     background: var(--bg-subtle);
     color: var(--color-text-main);
   }
-  .btn-action-danger,
-  .btn-delete-skill {
+  .btn-action-danger {
     border: none;
     background: var(--bg-danger);
-    color: #ef4444;
+    color: var(--color-danger);
   }
   .primary-pill-btn {
     border: none;
-    background: var(--color-text-main);
-    color: var(--bg-card);
+    background: var(--accent);
+    color: var(--accent-contrast);
   }
   button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
   }
-  .delete-skill-warning {
-    color: var(--color-text-muted);
-    font-size: 12px;
-    margin-bottom: 12px;
-  }
   .viewer-body {
+    flex: 1;
+    min-width: 0;
     min-height: 0;
     height: 100%;
     display: flex;
@@ -2913,7 +3386,7 @@
   }
   .translation-error {
     max-width: 260px;
-    color: #dc2626;
+    color: var(--color-danger);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2939,11 +3412,10 @@
     right: 0;
     z-index: 20;
     min-width: 118px;
-    padding: 5px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-card);
-    box-shadow: var(--shadow-popover, var(--shadow-soft));
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--bg-menu);
+    box-shadow: var(--shadow-popover);
   }
   .translation-mode-label {
     padding: 4px 9px 6px;
@@ -2963,7 +3435,7 @@
     min-height: 28px;
     padding: 0 9px;
     border: none;
-    border-radius: 6px;
+    border-radius: 8px;
     background: transparent;
     color: var(--color-text-main);
     font-size: 12px;
@@ -2986,8 +3458,7 @@
     flex-wrap: wrap;
     min-width: 0;
   }
-  .variant-switcher-label,
-  .variant-usage-hint {
+  .variant-switcher-label {
     font-size: 11px;
     color: var(--color-text-muted);
   }
@@ -3001,7 +3472,7 @@
   }
   .package-members-title,
   .package-member-name {
-    font-weight: 700;
+    font-weight: 600;
   }
   .package-members-subtitle,
   .package-member-count,
@@ -3017,15 +3488,11 @@
   }
   .package-member-list {
     margin-top: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
   }
   .package-member-item {
     width: 100%;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-elevated-subtle);
+    border: none;
+    background: transparent;
     color: var(--color-text-main);
     padding: 10px 12px;
     cursor: pointer;
@@ -3034,7 +3501,7 @@
     position: fixed;
     inset: 0;
     z-index: 1010;
-    background: rgba(0, 0, 0, 0.26);
+    background: var(--overlay-bg-nested);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -3042,10 +3509,9 @@
   .source-picker-modal {
     width: min(680px, calc(100vw - 48px));
     max-height: min(720px, calc(100vh - 48px));
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    box-shadow: var(--shadow-floating);
+    background: var(--bg-modal);
+    border-radius: var(--radius-window);
+    box-shadow: var(--shadow-modal);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -3053,28 +3519,25 @@
   .abnormal-modal {
     width: min(760px, calc(100vw - 48px));
     max-height: min(760px, calc(100vh - 48px));
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
-    box-shadow: var(--shadow-floating);
+    background: var(--bg-modal);
+    border-radius: var(--radius-window);
+    box-shadow: var(--shadow-modal);
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
   .batch-header,
   .batch-footer {
-    padding: 14px 18px;
-    border-bottom: 1px solid var(--border-color);
+    padding: 16px 20px;
   }
   .batch-footer {
-    border-top: 1px solid var(--border-color);
-    border-bottom: 0;
+    padding: 8px 20px 20px;
   }
   .batch-title {
-    font-weight: 700;
+    font-weight: 600;
   }
   .source-picker-body {
-    padding: 16px 18px;
+    padding: 4px 20px 8px;
     overflow: auto;
   }
   .source-picker-desc {
@@ -3082,21 +3545,8 @@
     font-size: 12px;
     margin-bottom: 12px;
   }
-  .source-picker-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .abnormal-source-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
   .abnormal-source-item {
     width: 100%;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-elevated-subtle);
     color: var(--color-text-main);
     padding: 10px 12px;
     display: grid;
@@ -3107,8 +3557,7 @@
     box-sizing: border-box;
   }
   .abnormal-source-item.active {
-    border-color: var(--border-active);
-    background: var(--bg-hover);
+    background: var(--bg-active);
   }
   .abnormal-source-main {
     min-width: 0;
@@ -3123,7 +3572,7 @@
     min-width: 0;
   }
   .abnormal-source-title {
-    font-weight: 650;
+    font-weight: 600;
   }
   .abnormal-source-path {
     color: var(--color-text-muted);
@@ -3134,9 +3583,8 @@
   }
   .abnormal-rename-panel {
     margin-top: 12px;
-    border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-group);
     padding: 12px;
   }
   .abnormal-rename-label {
@@ -3144,7 +3592,7 @@
     margin-bottom: 8px;
     color: var(--color-text-muted);
     font-size: 12px;
-    font-weight: 650;
+    font-weight: 600;
   }
   .abnormal-rename-row {
     display: flex;
@@ -3170,24 +3618,22 @@
   }
   .source-picker-item {
     width: 100%;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-elevated-subtle);
+    border: none;
+    background: transparent;
     color: var(--color-text-main);
     padding: 10px 12px;
     text-align: left;
     cursor: pointer;
   }
   .source-picker-item.active {
-    border-color: var(--border-active);
-    background: var(--bg-hover);
+    background: var(--bg-active);
   }
   .source-picker-main,
   .batch-footer-actions {
     gap: 8px;
   }
   .source-picker-name {
-    font-weight: 650;
+    font-weight: 600;
   }
   .source-picker-time {
     color: var(--color-text-muted);

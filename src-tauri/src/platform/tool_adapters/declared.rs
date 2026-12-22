@@ -1,15 +1,17 @@
 // Purpose: Declarative adapters for tools whose first support phase is capability discovery.
 
 use super::{
-    adapter_can_write_path, command_exists, discover_rule_sources_for_adapter, get_file_modified,
-    MacAppInventory, RuleFormat, RuleSource, ToolAdapter, ToolCapability, ToolCapabilityAccess,
+    command_exists, discover_rule_sources_for_adapter, get_file_modified, MacAppInventory,
+    RuleFormat, RuleSource, ToolAdapter, ToolCapability, ToolCapabilityAccess,
     ToolCapabilityActionEvidence, ToolCapabilityFormat, ToolCapabilityKind, ToolCapabilityScope,
     ToolCapabilitySourceConfidence, ToolCapabilitySourceKind, ToolCapabilitySupportingSource,
     ToolPresence, ToolSourceDiagnosticState,
 };
+use crate::platform::tool_capabilities::ToolCapabilityAction;
 use crate::platform::tool_catalog::{capabilities as catalog_capabilities, registry};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -37,6 +39,20 @@ pub struct DeclaredCapability {
     pub action_evidence: Vec<ToolCapabilityActionEvidence>,
 }
 
+impl DeclaredCapability {
+    fn is_existing_only_rule_file(&self) -> bool {
+        let allows = |action| {
+            self.action_evidence
+                .iter()
+                .any(|e| e.supported && e.action == action)
+        };
+        self.kind == ToolCapabilityKind::Rule
+            && self.format == ToolCapabilityFormat::Markdown
+            && allows(ToolCapabilityAction::Save)
+            && !allows(ToolCapabilityAction::Create)
+    }
+}
+
 pub struct DeclaredToolAdapter {
     id: &'static str,
     name: &'static str,
@@ -46,12 +62,15 @@ pub struct DeclaredToolAdapter {
     detection_paths: Vec<PathBuf>,
     mac_app_home: Option<PathBuf>,
     mac_app_probes: Vec<(&'static str, Option<u64>)>,
+    mac_ide_probes: Vec<(&'static str, Option<u64>)>,
     detection_commands: Vec<&'static str>,
+    cli_probe: Option<fn() -> bool>,
     rules: Vec<RuleFileDeclaration>,
     skills_dir: Option<PathBuf>,
     supports_generic_skills: bool,
     allow_external_generic_symlink: bool,
     capabilities: Vec<DeclaredCapability>,
+    existing_rules: Option<fn(&Path) -> Vec<ToolCapability>>,
 }
 
 impl DeclaredToolAdapter {
@@ -71,13 +90,32 @@ impl DeclaredToolAdapter {
             detection_paths: vec![],
             mac_app_home: None,
             mac_app_probes: vec![],
+            mac_ide_probes: vec![],
             detection_commands: vec![],
+            cli_probe: None,
             rules: vec![],
             skills_dir: None,
             supports_generic_skills: false,
             allow_external_generic_symlink: false,
             capabilities,
+            existing_rules: None,
         }
+    }
+
+    fn cli_detected(&self) -> bool {
+        self.cli_probe.is_some_and(|probe| probe())
+            || self.detection_commands.iter().any(|command| command_exists(command))
+    }
+
+    fn scan_apps(&self) -> MacAppInventory {
+        self.mac_app_home.as_deref()
+            .map(|home| MacAppInventory::scan(&MacAppInventory::standard_directories(home)))
+            .unwrap_or_default()
+    }
+
+    pub fn with_existing_rules(mut self, discover: fn(&Path) -> Vec<ToolCapability>) -> Self {
+        self.existing_rules = Some(discover);
+        self
     }
 
     pub fn with_skills_dir(mut self, skills_dir: PathBuf) -> Self {
@@ -108,6 +146,22 @@ impl DeclaredToolAdapter {
 
     pub fn with_detection_paths(mut self, paths: &[PathBuf]) -> Self {
         self.detection_paths = paths.to_vec();
+        self
+    }
+
+    pub fn with_cli_probe(mut self, probe: fn() -> bool) -> Self {
+        self.cli_probe = Some(probe);
+        self
+    }
+
+    pub fn with_mac_ide(
+        mut self,
+        home: &Path,
+        bundle_id: &'static str,
+        major: Option<u64>,
+    ) -> Self {
+        self.mac_app_home = Some(home.to_path_buf());
+        self.mac_ide_probes.push((bundle_id, major));
         self
     }
 
@@ -176,6 +230,7 @@ impl ToolAdapter for DeclaredToolAdapter {
         std::iter::once(self.config_dir())
             .chain(self.skills_dir())
             .chain(self.capabilities.iter()
+                .filter(|cap| self.id != "trae-cn" || !cap.id.starts_with("trae-cli-"))
                 .filter(|capability| !matches!(capability.scope, ToolCapabilityScope::Project | ToolCapabilityScope::Shared))
                 .flat_map(|capability| {
                     source_path(&capability.source_path).into_iter().chain(capability.supporting_sources.iter()
@@ -190,25 +245,24 @@ impl ToolAdapter for DeclaredToolAdapter {
     }
 
     fn presence(&self) -> ToolPresence {
-        let apps = self
-            .mac_app_home
-            .as_deref()
-            .map(|home| MacAppInventory::scan(&MacAppInventory::standard_directories(home)))
-            .unwrap_or_default();
-        self.presence_with_apps(&apps)
+        self.presence_with_apps(&self.scan_apps())
     }
 
     fn presence_with_apps(&self, apps: &MacAppInventory) -> ToolPresence {
+        if registry::is_trae_desktop(self.id) {
+            return crate::adapters::trae::Clients::detect(self.id, apps, self.cli_detected()).presence;
+        }
         let has_explicit_probe = !self.detection_paths.is_empty()
             || !self.detection_commands.is_empty()
+            || self.cli_probe.is_some()
+            || !self.mac_ide_probes.is_empty()
             || !self.mac_app_probes.is_empty();
         if has_explicit_probe {
-            ToolPresence::from_presence(
+            ToolPresence::from_clients(
                 self.detection_paths.iter().any(|path| path.exists())
                     || self.mac_app_probes.iter().any(|(id, major)| apps.matches(id, *major)),
-                self.detection_commands
-                    .iter()
-                    .any(|command| command_exists(command)),
+                self.mac_ide_probes.iter().any(|(id, major)| apps.matches(id, *major)),
+                self.cli_detected(),
             )
         } else {
             ToolPresence::unlabeled(self.config_dir.exists())
@@ -247,14 +301,7 @@ impl ToolAdapter for DeclaredToolAdapter {
 
     fn write_rule(&self, path: &str, content: &str) -> Result<(), String> {
         let target = PathBuf::from(shellexpand::tilde(path).to_string());
-        let can_write = adapter_can_write_path(self, ToolCapabilityKind::Rule, &target);
-        if !can_write {
-            return Err("Rule writing is not enabled for this declared tool target".to_string());
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        fs::write(target, content).map_err(|e| e.to_string())
+        write_registered_rule(self, &target, content)
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
@@ -270,26 +317,205 @@ impl ToolAdapter for DeclaredToolAdapter {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
+        let apps = if registry::is_trae_desktop(self.id) && self.cli_detected() {
+            self.scan_apps()
+        } else {
+            MacAppInventory::default()
+        };
+        self.capabilities_with_apps(&apps)
+    }
+
+    fn capabilities_with_apps(&self, apps: &MacAppInventory) -> Vec<ToolCapability> {
+        let clients = registry::is_trae_desktop(self.id)
+            .then(|| crate::adapters::trae::Clients::detect(self.id, apps, self.cli_detected()));
         self.capabilities
             .iter()
-            .map(|capability| ToolCapability {
-                id: capability.id.to_string(),
-                kind: capability.kind.clone(),
-                scope: capability.scope.clone(),
-                access: capability.access.clone(),
-                format: capability.format.clone(),
-                source_path: capability.source_path.clone(),
-                label: capability.label.to_string(),
-                diagnostics: capability.diagnostics.clone(),
-                source_confidence: capability.source_confidence.clone(),
-                notes: capability.notes.to_string(),
-                source_kind: capability.source_kind.clone(),
-                primary_config_dir: capability.primary_config_dir.clone(),
-                supporting_sources: capability.supporting_sources.clone(),
-                action_evidence: capability.action_evidence.clone(),
+            .filter(|cap| clients.as_ref().is_none_or(|clients| clients.includes(cap.id)))
+            .filter_map(|capability| {
+                // Optional native client files are discovered again on each refresh.
+                if matches!(
+                    capability.id,
+                    "trae-cli-mcp"
+                        | "trae-cli-config"
+                        | "trae-cli-agents"
+                        | "trae-cli-override"
+                        | "opencode-cli"
+                        | "opencode-tui"
+                        | "opencode-tui-jsonc"
+                ) {
+                    let path = Path::new(capability.source_path.split('#').next()?);
+                    if !path.is_file()
+                        || !crate::platform::config_writeback::Snapshot::is_direct(path)
+                    {
+                        return None;
+                    }
+                }
+                if matches!(
+                    capability.id,
+                    "cli-skills" | "gemini-skills" | "trae-cli-skills"
+                ) {
+                    let path = Path::new(&capability.source_path);
+                    if !path.is_dir()
+                        || !crate::platform::config_writeback::Snapshot::is_direct(path)
+                    {
+                        return None;
+                    }
+                }
+                if (self.id == "deepseek-harness"
+                    && matches!(capability.kind, ToolCapabilityKind::OrdinaryConfig | ToolCapabilityKind::Mcp))
+                    || (self.id == "antigravity-2" && capability.kind == ToolCapabilityKind::OrdinaryConfig)
+                {
+                    let path = capability.source_path.split('#').next()?;
+                    if !crate::platform::config_writeback::Snapshot::is_direct(Path::new(path)) {
+                        return None;
+                    }
+                }
+                let mut access = capability.access.clone();
+                let mut action_evidence = capability.action_evidence.clone();
+                // A directory at a fixed Markdown path is never a declared rule tree.
+                if capability.kind == ToolCapabilityKind::Rule
+                    && capability.format == ToolCapabilityFormat::Markdown
+                    && Path::new(&capability.source_path).is_dir()
+                {
+                    return None;
+                }
+                if capability.is_existing_only_rule_file() {
+                    let path = Path::new(&capability.source_path);
+                    let metadata = fs::symlink_metadata(path).ok()?;
+                    // Keep linked files visible without following a link for writes or
+                    // treating a directory occupying the fixed path as a rule tree.
+                    if metadata.is_symlink() && path.is_file() {
+                        access = ToolCapabilityAccess::ReadOnly;
+                        action_evidence.retain(|entry| {
+                            matches!(
+                                entry.action,
+                                ToolCapabilityAction::View
+                                    | ToolCapabilityAction::Read
+                                    | ToolCapabilityAction::Diagnose
+                            )
+                        });
+                    } else if !metadata.is_file() {
+                        return None;
+                    }
+                }
+                let mut projected = ToolCapability {
+                    id: capability.id.to_string(),
+                    kind: capability.kind.clone(),
+                    scope: capability.scope.clone(),
+                    access,
+                    format: capability.format.clone(),
+                    source_path: capability.source_path.clone(),
+                    label: capability.label.to_string(),
+                    diagnostics: capability.diagnostics.clone(),
+                    source_confidence: capability.source_confidence.clone(),
+                    notes: capability.notes.to_string(),
+                    source_kind: capability.source_kind.clone(),
+                    primary_config_dir: capability.primary_config_dir.clone(),
+                    supporting_sources: capability.supporting_sources.clone(),
+                    action_evidence,
+                };
+                if capability.id == "agents-rule" {
+                    // On case-insensitive volumes use the same spelling as the directory scan.
+                    let path = Path::new(&capability.source_path);
+                    if path.is_file() && !path.is_symlink() {
+                        let actual = path.canonicalize().ok()?;
+                        if actual.extension() != path.extension() {
+                            return None;
+                        }
+                        let name = actual.file_name()?;
+                        projected.source_path = path.with_file_name(name).to_string_lossy().into_owned();
+                        projected.label = projected.label.replace(
+                            path.file_name()?.to_str()?, name.to_str()?,
+                        );
+                    }
+                }
+                if capability.id == "shared-skills" {
+                    if let Some(clients) = &clients {
+                        clients.project_shared_skills(&mut projected, &self.capabilities);
+                    }
+                }
+                Some(projected)
             })
+            .chain(
+                self.existing_rules
+                    .into_iter()
+                    .flat_map(|discover| discover(&self.config_dir)),
+            )
             .collect()
     }
+}
+
+pub(crate) fn write_registered_rule(
+    adapter: &dyn ToolAdapter,
+    target: &Path,
+    content: &str,
+) -> Result<(), String> {
+    use crate::platform::tool_capabilities::{effective_capabilities, rule_sources};
+    let capabilities = effective_capabilities::resolve_effective_capabilities(
+        adapter.id(),
+        &adapter.capabilities(),
+        &crate::platform::config::load_config(),
+    );
+    let matches = rule_sources::rule_capabilities_matching_path_for_adapter(
+        adapter.id(),
+        &capabilities,
+        target,
+    );
+    if matches.is_empty() {
+        return Err("Rule writing is not enabled for this target".into());
+    }
+    if matches.iter().any(|cap| {
+        cap.action_evidence.is_empty() || cap.has_supported_action(&ToolCapabilityAction::Create)
+    }) {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        return fs::write(target, content).map_err(|e| e.to_string());
+    }
+    // A save-only source can disappear between discovery and opening.
+    let mut options = fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(target).map_err(|e| e.to_string())?;
+    file.try_lock().map_err(|e| e.to_string())?;
+    file.write_all(content.as_bytes())
+        .and_then(|_| file.set_len(content.len() as u64))
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn existing_rule(id: String, label: String, path: &Path) -> Option<ToolCapability> {
+    if !path.symlink_metadata().ok()?.is_file() || path.to_str()?.contains(['#', '*']) {
+        return None;
+    }
+    let source = native_user_source(
+        "existing-rule",
+        ToolCapabilityKind::Rule,
+        ToolCapabilityScope::Global,
+        ToolCapabilityFormat::Markdown,
+        path,
+        "Existing rule",
+        &[ToolCapabilityAction::Edit, ToolCapabilityAction::Save],
+    );
+    Some(ToolCapability {
+        id,
+        label,
+        kind: source.kind,
+        scope: source.scope,
+        access: source.access,
+        format: source.format,
+        source_path: source.source_path,
+        diagnostics: source.diagnostics,
+        source_confidence: source.source_confidence,
+        notes: source.notes.into(),
+        source_kind: source.source_kind,
+        primary_config_dir: None,
+        supporting_sources: vec![],
+        action_evidence: source.action_evidence,
+    })
 }
 
 pub fn file_diagnostics() -> Vec<ToolSourceDiagnosticState> {
@@ -308,6 +534,36 @@ pub fn directory_diagnostics() -> Vec<ToolSourceDiagnosticState> {
         ToolSourceDiagnosticState::Loaded,
         ToolSourceDiagnosticState::Unreadable,
     ]
+}
+
+pub(crate) fn ide_settings(home: &Path, app: &str) -> DeclaredCapability {
+    native_user_source(
+        "ide-settings",
+        ToolCapabilityKind::OrdinaryConfig,
+        ToolCapabilityScope::Global,
+        ToolCapabilityFormat::Jsonc,
+        &home
+            .join("Library/Application Support")
+            .join(app)
+            .join("User/settings.json"),
+        "IDE · settings.json",
+        &[ToolCapabilityAction::Edit, ToolCapabilityAction::Save],
+    )
+}
+
+// Opt in only for a verified user directory whose Markdown files load by default.
+pub(crate) fn agents_markdown_target(directory: &Path) -> DeclaredCapability {
+    const FILENAME: &str = "AGENTS.md";
+    use ToolCapabilityAction::{Create, Edit, Inject, Save};
+    native_user_source(
+        "agents-rule",
+        ToolCapabilityKind::Rule,
+        ToolCapabilityScope::Global,
+        ToolCapabilityFormat::Markdown,
+        &directory.join(FILENAME),
+        FILENAME,
+        &[Create, Edit, Save, Inject],
+    )
 }
 
 pub(crate) fn native_user_source(
@@ -330,7 +586,10 @@ pub(crate) fn native_user_source(
         id,
         kind,
         scope,
-        access: if write_actions.is_empty() {
+        access: if write_actions
+            .iter()
+            .all(|action| *action == ToolCapabilityAction::Copy)
+        {
             ToolCapabilityAccess::ReadOnly
         } else {
             ToolCapabilityAccess::Writable
@@ -578,7 +837,7 @@ mod tests {
     fn declared_detection_accepts_explicit_identity_path() {
         let tmp = tempfile::tempdir().unwrap();
         let config_dir = tmp.path().join("missing-config");
-        let app_dir = tmp.path().join("Trae Solo.app");
+        let app_dir = tmp.path().join("Fixture.app");
         fs::create_dir_all(&app_dir).unwrap();
         let adapter = DeclaredToolAdapter::new("declared", "Declared", "D", config_dir, vec![])
             .with_detection_paths(&[app_dir]);

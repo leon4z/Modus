@@ -1,16 +1,16 @@
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@300;400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap');
-
 :root {
   /* Toolbar / row controls (refresh, tabs, settings actions, etc.) */
   --control-height: 32px;
   /* 顶栏/行内搜索旁图标钮高度（与幽灵 refresh、search-input-wrap、L2 工具签一致） */
   --header-ghost-control-size: 32px;
+  /* 窗口工具栏的操作组、标签和侧栏开关外框高度 */
+  --toolbar-pill-size: 36px;
   --system-icon-stroke-width: 1.8;
   /* 页头右侧 icon 组内间距（.header-actions / .settings-header-right） */
   --header-actions-gap: 2px;
   --segmented-track-padding: 2px;
-  --segmented-track-radius: 10px;
-  --segmented-item-radius: calc(var(--segmented-track-radius) - var(--segmented-track-padding));
+  --segmented-track-radius: 8px;
+  --segmented-item-radius: 6px;
   /* Primary title band: top-level modules share one measured header height. */
   --view-header-padding-y-top: 10px;
   --view-header-padding-y-bottom: 10px;
@@ -19,73 +19,65 @@
   );
   /* L1 标题区分段：跨规则 / Skills / 设置胶囊统一单格最小宽度（图标 + 最长主标签如 zh「自定义」/ en「General」） */
   --l1-tab-segment-min-width: calc(14px + 6px + 7.5ch + 28px);
-  /* 与 src-tauri/tauri.conf.json minWidth 一致，用于顶栏左右留白几何注释 */
-  --app-window-min-width: 980px;
-  /* .view-fixed-header 左右 20px+20px */
-  --management-header-view-padding-x: 40px;
-  /* 行内搜索展开条（.search-input-wrap min-width:220px + 内边距）+ 同排若干 32px 图标的估值上限，用于理解「最窄主内容下中间区余量」 */
-  --management-header-right-cluster-estimate: 400px;
   /* 标题右缘与 L1 区左缘：固定 12px */
   --management-header-title-capsule-gap: 12px;
-  /* L1 区右缘与操作区：与左侧对称，不随 @container 压内距；整体不够时由中间 flex:1 让出，而非默认压窄胶囊三格 */
-  --management-header-capsule-actions-gap: 12px;
-  /* 三格胶囊轨道内容最小宽 ≈ 3×单格最小 + 胶囊壳 padding（.level1-tabs 上下左右 2px） */
-  /* 行内搜索展开时第三列理想下限：220px 搜索条 + gap + 3×32px 图标 + gap */
-  --management-header-right-search-rail-px: 340px;
-  --module-mcp-accent: #4f8f9f;
-  --module-mcp-accent-soft: rgba(79, 143, 159, 0.14);
-  /* Light Mode (Premium) */
+  /* 搜索展开时右侧操作区（搜索框 + 图标）的宽度上限 */
+  --management-header-right-search-rail-px: 440px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --radius-panel: 12px;
+  --radius-window: 20px;
+  --focus-ring: 0 0 0 2px var(--accent);
   --bg-app: transparent;
   --bg-main: #FFFFFF;
-  --bg-panel: rgba(255, 255, 255, 0.72);
   --bg-card: #FFFFFF;
-  --bg-sidebar: transparent;
-  --bg-sidebar-border: rgba(0, 0, 0, 0.06);
-  --color-text-main: rgba(0, 0, 0, 0.9);
+  --color-text-main: rgba(0, 0, 0, 0.85);
   --color-text-muted: rgba(0, 0, 0, 0.55);
   --border-color: rgba(0, 0, 0, 0.08);
   --border-active: rgba(0, 0, 0, 0.2);
-  --border-modal: rgba(0, 0, 0, 0.12);
-  --border-strong: rgba(15, 23, 42, 0.12);
-  --main-surface-separator: rgba(0, 0, 0, 0.24);
-  --sidebar-label-opacity: 0.48;
-  --sidebar-item-opacity: 0.78;
-  --sidebar-item-hover-opacity: 0.96;
-  --sidebar-item-active-opacity: 1;
-  --sidebar-item-hover: rgba(0, 0, 0, 0.018);
-  --sidebar-item-active: rgba(0, 0, 0, 0.022);
-  --sidebar-item-active-border: transparent;
+  /* Window chrome: values follow native macOS 27 sidebar and toolbar controls. */
+  --accent: #2f6fed;
+  --accent-contrast: #FFFFFF;
+  --sidebar-icon: #0a7aff;
+  --sidebar-item-hover: rgba(0, 0, 0, 0.04);
+  --sidebar-item-inactive: rgba(0, 0, 0, 0.08);
+  --toolbar-pill-bg: #FDFDFD;
+  --toolbar-pill-selected: #E6E6E6;
+  --segmented-selected: rgba(0, 0, 0, 0.10);
+  --toolbar-pill-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), inset 0 1px 0 #FFFFFF, 0 2px 8px rgba(0, 0, 0, 0.05);
   --toolbar-control-bg: #F1F1F1;
   --toolbar-control-hover: #EAEAEA;
   --toolbar-control-active: #E3E3E3;
   --toolbar-control-border: rgba(0, 0, 0, 0.10);
   --toolbar-control-border-active: rgba(0, 0, 0, 0.18);
   --bg-hover: rgba(0, 0, 0, 0.05);
-  --bg-active: rgba(15, 23, 42, 0.08);
+  --bg-active: rgba(0, 0, 0, 0.08);
   --bg-subtle: rgba(0, 0, 0, 0.04);
-  --bg-danger: rgba(248, 113, 113, 0.08);
-  --bg-well: rgba(0, 0, 0, 0.03);
-  --bg-elevated: #FFFFFF;
-  --bg-elevated-subtle: #F3F3F3;
+  --color-danger: #D02B2B;
+  --color-warning: #B25A00;
+  --color-success: #1A7F42;
+  --code-keyword: #8E2DA8;
+  --code-string: #B3261E;
+  --code-literal: #0F6B5C;
+  --code-name: #2450C8;
+  --bg-danger: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  /* Borderless grouped panels, file navigation and other quiet surfaces. */
+  --bg-group: #F7F7F7;
+  --bg-menu: #FFFFFF;
   --bg-modal: #FFFFFF;
-  --bg-input: #F7F7F7;
+  --bg-input: #FFFFFF;
+  --switch-off: rgba(0, 0, 0, 0.16);
   --scrollbar-thumb: #C7C7C7;
   --scrollbar-hover: #9A9A9A;
-  --shadow-modal: 0 32px 96px rgba(15, 23, 42, 0.18), 0 12px 32px rgba(15, 23, 42, 0.08);
-  --shadow-floating: 0 20px 56px rgba(15, 23, 42, 0.16), 0 6px 20px rgba(15, 23, 42, 0.08);
-  --shadow-soft: 0 8px 24px rgba(15, 23, 42, 0.06), 0 2px 8px rgba(15, 23, 42, 0.04);
-  --overlay-bg: rgba(0, 0, 0, 0.14);
-  --overlay-filter: blur(4px) saturate(0);
+  /* Each floating shadow starts with the hairline edge, so the surface needs no border. */
+  --shadow-modal: 0 0 0 0.5px rgba(0, 0, 0, 0.25), 0 24px 70px rgba(0, 0, 0, 0.3);
+  --shadow-popover: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 8px 28px rgba(0, 0, 0, 0.16);
+  --overlay-bg: rgba(0, 0, 0, 0.18);
   --overlay-bg-soft: rgba(0, 0, 0, 0.08);
-  --overlay-filter-soft: none;
-  --overlay-bg-nested: rgba(0, 0, 0, 0.08);
-  --overlay-filter-nested: none;
-  --glass-border: 1px solid rgba(0, 0, 0, 0.06);
-  --glass-border-hover: 1px solid rgba(0, 0, 0, 0.12);
-  --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+  --overlay-bg-nested: rgba(0, 0, 0, 0.1);
 
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-size: 13px;
   color: var(--color-text-main);
   background-color: var(--bg-app);
   -webkit-font-smoothing: antialiased;
@@ -94,28 +86,21 @@
 }
 
 [data-theme="dark"] {
-  /* Dark Mode (Premium Codex/OpenAI Tone) */
   --bg-app: transparent;
-  --bg-main: #171717;
-  --bg-gradient: transparent;
-  --bg-panel: #171717;
-  --bg-card: #212121;
-  --bg-sidebar: transparent;
-  --bg-sidebar-border: rgba(255, 255, 255, 0.05);
+  --bg-main: #1F1F20;
+  --bg-card: #1F1F20;
   --color-text-main: rgba(255, 255, 255, 0.9);
   --color-text-muted: rgba(255, 255, 255, 0.55);
   --border-color: rgba(255, 255, 255, 0.08);
   --border-active: rgba(255, 255, 255, 0.18);
-  --border-modal: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.12);
-  --main-surface-separator: rgba(255, 255, 255, 0.18);
-  --sidebar-label-opacity: 0.5;
-  --sidebar-item-opacity: 0.8;
-  --sidebar-item-hover-opacity: 0.97;
-  --sidebar-item-active-opacity: 1;
-  --sidebar-item-hover: rgba(255, 255, 255, 0.026);
-  --sidebar-item-active: rgba(255, 255, 255, 0.042);
-  --sidebar-item-active-border: transparent;
+  --accent: #3478f6;
+  --sidebar-icon: #1a8cff;
+  --sidebar-item-hover: rgba(255, 255, 255, 0.05);
+  --sidebar-item-inactive: rgba(255, 255, 255, 0.1);
+  --toolbar-pill-bg: #2C2C2D;
+  --toolbar-pill-selected: #454546;
+  --segmented-selected: rgba(255, 255, 255, 0.14);
+  --toolbar-pill-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.6), inset 0 0.5px 0 rgba(255, 255, 255, 0.28), inset 0 -0.5px 0 rgba(255, 255, 255, 0.14), 0 2px 6px rgba(0, 0, 0, 0.2);
   --toolbar-control-bg: #2A2A2A;
   --toolbar-control-hover: #303030;
   --toolbar-control-active: #363636;
@@ -124,38 +109,25 @@
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-active: rgba(255, 255, 255, 0.10);
   --bg-subtle: rgba(255, 255, 255, 0.05);
-  --bg-danger: rgba(248, 113, 113, 0.10);
-  --bg-well: rgba(0, 0, 0, 0.25);
-  --bg-elevated: #262626;
-  --bg-elevated-subtle: #2B2B2F;
-  --bg-modal: #242426;
-  --bg-input: #1E1E1E;
+  --color-danger: #FF7B72;
+  --color-warning: #F5A524;
+  --color-success: #4AC26B;
+  --code-keyword: #D79BF0;
+  --code-string: #FF9D8A;
+  --code-literal: #7FD6C2;
+  --code-name: #8DB4FF;
+  --bg-group: #262627;
+  --bg-menu: #2C2C2D;
+  --bg-modal: #1F1F20;
+  --bg-input: #2C2C2D;
+  --switch-off: rgba(255, 255, 255, 0.2);
   --scrollbar-thumb: rgba(255, 255, 255, 0.12);
   --scrollbar-hover: rgba(255, 255, 255, 0.22);
-  --shadow-modal: 0 32px 96px rgba(0, 0, 0, 0.58), 0 12px 32px rgba(0, 0, 0, 0.34);
-  --shadow-floating: 0 20px 56px rgba(0, 0, 0, 0.52), 0 8px 24px rgba(0, 0, 0, 0.32);
-  --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.18);
-  --overlay-bg: rgba(0, 0, 0, 0.30);
-  --overlay-filter: blur(4px) saturate(0);
+  --shadow-modal: 0 0 0 0.5px rgba(0, 0, 0, 0.6), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 24px 70px rgba(0, 0, 0, 0.5);
+  --shadow-popover: 0 0 0 0.5px rgba(0, 0, 0, 0.6), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 8px 28px rgba(0, 0, 0, 0.4);
+  --overlay-bg: rgba(0, 0, 0, 0.36);
   --overlay-bg-soft: rgba(0, 0, 0, 0.16);
-  --overlay-filter-soft: none;
-  --overlay-bg-nested: rgba(0, 0, 0, 0.16);
-  --overlay-filter-nested: none;
-
-  /* Glassmorphism primitives */
-  --glass-border: 1px solid rgba(255, 255, 255, 0.07);
-  --glass-border-hover: 1px solid rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-}
-
-h1,
-h2,
-h3,
-h4,
-h5,
-h6,
-.font-heading {
-  font-family: "Archivo", sans-serif;
+  --overlay-bg-nested: rgba(0, 0, 0, 0.2);
 }
 
 * {
@@ -165,10 +137,10 @@ h6,
 }
 
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
   margin: 0;
   padding: 0;
-  background: var(--bg-gradient, var(--bg-app));
+  background: var(--bg-app);
   color: var(--color-text-main);
   height: 100vh;
   overflow: hidden;
@@ -185,7 +157,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 3px;
+  border-radius: 4px;
   transition: background 0.2s;
 }
 
@@ -199,20 +171,48 @@ body {
 
 /* ==================== macOS Focus Rings ==================== */
 :focus-visible {
-  outline: 2px solid var(--border-active);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
-  border-radius: inherit;
+}
+
+/* WebKit 的原生下拉框忽略高度与内边距，统一去掉原生外观并自绘箭头。 */
+.select-field {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-input);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
+    linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 14px, calc(100% - 11px) 14px;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--color-text-main);
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+/* 弹窗容器只为接管键盘才获得焦点，焦点环留给里面的控件。 */
+.modal:focus-visible,
+[role="dialog"]:focus-visible {
+  outline: none;
 }
 
 .app-context-menu {
   position: fixed;
   z-index: 2600;
   width: 190px;
-  padding: 6px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-card);
-  box-shadow: var(--shadow-popover, var(--shadow-soft));
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -226,7 +226,7 @@ body {
   gap: 8px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--color-text-main);
   font: inherit;
@@ -246,11 +246,11 @@ body {
 }
 
 .app-context-menu__item--danger {
-  color: #dc2626;
+  color: var(--color-danger);
 }
 
 .app-context-menu__item--danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.1);
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
 }
 
 .app-context-menu__status {
@@ -291,8 +291,6 @@ body {
   right: 0;
   bottom: 0;
   background: var(--overlay-bg);
-  backdrop-filter: var(--overlay-filter);
-  -webkit-backdrop-filter: var(--overlay-filter);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -301,14 +299,10 @@ body {
 
 .overlay-soft {
   background: var(--overlay-bg-soft);
-  backdrop-filter: var(--overlay-filter-soft);
-  -webkit-backdrop-filter: var(--overlay-filter-soft);
 }
 
 .overlay-nested {
   background: var(--overlay-bg-nested);
-  backdrop-filter: var(--overlay-filter-nested);
-  -webkit-backdrop-filter: var(--overlay-filter-nested);
 }
 
 /* ==================== Button Hierarchy ==================== */
@@ -323,21 +317,20 @@ body {
   border-radius: 8px;
   border: none;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
   font-weight: 500;
   font-family: inherit;
   box-sizing: border-box;
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.96);
-  opacity: 0.9;
+  opacity: 0.8;
 }
 
 .btn-primary,
 .primary-pill-btn {
-  background: var(--color-text-main);
-  color: var(--bg-card);
+  background: var(--accent);
+  color: var(--accent-contrast);
   border: none;
   font-weight: 600;
 }
@@ -368,7 +361,7 @@ body {
 .btn-secondary,
 .btn-cancel {
   background: var(--bg-subtle);
-  color: var(--color-text-muted);
+  color: var(--color-text-main);
   border: none;
 }
 
@@ -380,12 +373,12 @@ body {
 
 .btn-danger {
   background: var(--bg-danger);
-  color: #f87171;
+  color: var(--color-danger);
   border: none;
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.2);
+  background: color-mix(in srgb, var(--color-danger) 20%, transparent);
 }
 
 .btn-danger:disabled {
@@ -425,17 +418,17 @@ body {
 
 .file-viewer-btn.danger {
   background: var(--bg-danger);
-  color: #dc2626;
+  color: var(--color-danger);
 }
 
 .file-viewer-btn.danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.1);
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
 }
 
 .file-viewer-primary-btn {
   padding: 0 12px;
-  background: var(--color-text-main);
-  color: var(--bg-card);
+  background: var(--accent);
+  color: var(--accent-contrast);
   font-weight: 600;
 }
 
@@ -480,8 +473,7 @@ body {
 /* ==================== Modal Primitives ==================== */
 .modal {
   background: var(--bg-modal);
-  border-radius: 16px;
-  border: 1px solid var(--border-modal);
+  border-radius: var(--radius-window);
   box-shadow: var(--shadow-modal);
   display: flex;
   flex-direction: column;
@@ -493,9 +485,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-card);
+  padding: 16px 20px 8px;
   flex-shrink: 0;
 }
 
@@ -507,18 +497,16 @@ body {
 }
 
 .modal-body {
-  padding: 20px;
+  padding: 12px 20px 20px;
   flex: 1;
   overflow-y: auto;
 }
 
 .modal-footer {
-  padding: 16px 20px;
+  padding: 4px 20px 20px;
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-card);
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -545,10 +533,10 @@ body {
 .view-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 .view-fixed-header {
   flex-shrink: 0;
-  padding: 0 20px;
-  background: var(--bg-panel);
-  border-bottom: none;
-  backdrop-filter: blur(10px) saturate(1.04);
+  padding: 0 8px 0 20px;
+  background: var(--bg-main);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.15s ease;
 }
 .view-fixed-header.view-fixed-header--search-popover {
   position: relative;
@@ -581,8 +569,8 @@ body {
   align-items: center;
   margin: 0;
   line-height: 1;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--color-text-main);
   letter-spacing: -0.01em;
 }
@@ -590,52 +578,42 @@ body {
 /* ==================== Header Actions ==================== */
 .header-actions { display: flex; align-items: center; gap: var(--header-actions-gap, 2px); -webkit-app-region: no-drag; }
 
-/* Settings header: align with padded chrome edge (no extra inset beyond view-fixed-header padding) */
-.settings-header-right {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  transform: none;
-  display: flex;
-  align-items: center;
-  gap: var(--header-actions-gap, 2px);
-  -webkit-app-region: no-drag;
+/* Window toolbar groups share one capsule. An opaque fill keeps glass off the content layer. */
+.view-fixed-header .header-actions:has(button),
+.content-tabs,
+.app-sidebar-toggle.refresh-btn {
+  background: var(--toolbar-pill-bg);
+  box-shadow: var(--toolbar-pill-shadow);
+  border-radius: 999px;
 }
-
-/* Settings top chrome — same vertical band as management pages */
-.view-header.settings-header-row {
-  justify-content: center;
-  position: relative;
-  align-items: center;
+.view-fixed-header .header-actions {
+  height: var(--toolbar-pill-size);
+  padding: 0 2px;
 }
-
-/* Match management row: title fills header band vertically for alignment with capsule + actions */
-.settings-page-title {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  line-height: 1;
-  max-width: min(200px, 38vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  -webkit-app-region: drag;
+.view-fixed-header .header-actions .refresh-btn,
+.app-sidebar-toggle.refresh-btn {
+  color: var(--color-text-main);
+  opacity: 0.85;
+  border-radius: 999px;
 }
-
-/* Header chrome save — 与 .header-ghost-control-size 顶栏行对齐 */
-.settings-header-right .btn {
-  height: var(--control-height);
-  min-height: var(--control-height);
-  max-height: var(--control-height);
-  padding: 0 12px;
-  line-height: 1;
-  font-size: 12px;
-  box-sizing: border-box;
+.view-fixed-header .header-actions .refresh-btn:hover:not(:disabled),
+.app-sidebar-toggle.refresh-btn:hover {
+  opacity: 1;
+}
+.app-sidebar-toggle.refresh-btn:hover {
+  background: var(--toolbar-pill-selected);
+}
+.view-fixed-header .header-actions .refresh-btn:disabled {
+  opacity: 0.3;
+}
+/* The expanded search field sits inside the action capsule instead of drawing a second box. */
+.view-fixed-header .header-actions .search-input-wrap,
+.view-fixed-header .header-actions .search-input-wrap:hover,
+.view-fixed-header .header-actions .search-input-wrap:focus-within {
+  background: transparent;
+  border-color: transparent;
+  outline: none;
+  box-shadow: none;
 }
 
 /* Settings list: secondary actions + inline segmented tracks */
@@ -648,7 +626,7 @@ body {
   font-weight: 500;
   min-height: var(--control-height);
   padding: 0 14px;
-  background: rgba(150, 150, 150, 0.1);
+  background: var(--bg-subtle);
   color: var(--color-text-main);
   border: none;
   border-radius: 8px;
@@ -657,15 +635,15 @@ body {
   box-sizing: border-box;
 }
 .settings-action-btn:hover {
-  background: rgba(150, 150, 150, 0.2);
+  background: var(--bg-active);
 }
 .settings-action-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 .settings-action-btn.primary {
-  background: var(--color-text-main);
-  color: var(--bg-card);
+  background: var(--accent);
+  color: var(--accent-contrast);
   border: none;
   font-weight: 600;
 }
@@ -673,16 +651,44 @@ body {
   opacity: 0.85;
 }
 
-/* Card row segmented controls — same density as header L1 pill (intrinsic width, equal cells) */
+/* Selected background of switching controls, positioned by slidingPill.js. While it is shown the
+   buttons drop their own selected background; hover and focus styles stay with the buttons. */
+[data-pill]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--pill-w);
+  height: var(--pill-h);
+  border-radius: var(--pill-radius, 999px);
+  background: var(--toolbar-pill-selected);
+  transform: translate(var(--pill-x), var(--pill-y));
+  pointer-events: none;
+}
+[data-pill="slide"]::before {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-pill] button {
+  --toolbar-pill-selected: transparent;
+  position: relative;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-pill="slide"]::before {
+    transition: none;
+  }
+}
+
+/* Segmented controls inside panels: flat and rounded like the buttons beside them, equal cells */
 .segmented-control {
+  --toolbar-pill-selected: var(--segmented-selected);
+  --pill-radius: var(--segmented-item-radius);
   display: inline-grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   width: max-content;
   max-width: 100%;
   align-items: stretch;
-  background: var(--toolbar-control-bg);
-  border: 1px solid var(--toolbar-control-border);
+  background: var(--bg-subtle);
   padding: var(--segmented-track-padding);
   border-radius: var(--segmented-track-radius);
   box-sizing: border-box;
@@ -694,29 +700,24 @@ body {
   min-width: 0;
   background: transparent;
   border: none;
-  color: var(--color-text-muted);
+  color: var(--color-text-main);
   font-size: 12px;
-  font-weight: 500;
-  min-height: 32px;
+  font-weight: 400;
+  min-height: 28px;
   padding: 0 14px;
   border-radius: var(--segmented-item-radius);
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background 0.15s ease;
   box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .segmented-btn:hover:not(.active) {
-  color: var(--color-text-main);
+  background: var(--bg-hover);
 }
 .segmented-btn.active {
-  background: var(--bg-card);
-  color: var(--color-text-main);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.05);
-}
-[data-theme="dark"] .segmented-btn.active {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.25);
+  background: var(--toolbar-pill-selected);
 }
 .header-count { font-size: 11px; color: var(--color-text-muted); }
 .refresh-msg { font-size: 11px; color: var(--color-text-muted); opacity: 0.7; }
@@ -768,7 +769,7 @@ body {
 .view-header .icon-btn-tiny:focus,
 .view-header .icon-btn-tiny:focus-visible {
   opacity: 1;
-  outline: 1px solid var(--toolbar-control-border-active);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
   box-shadow: none;
 }
@@ -811,7 +812,7 @@ body {
   font-size: 13px;
   line-height: 1.2;
   font-weight: 400;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: inherit;
   caret-color: var(--color-text-main);
   /* 与图标再隔一层，让插入点落在矩形文本盒内、远离圆环视觉 */
   padding-left: 2px;
@@ -819,19 +820,19 @@ body {
 .search-input::placeholder { color: var(--color-text-muted); opacity: 0.5; }
 .view-header .search-input-wrap:focus-within {
   border-color: var(--toolbar-control-border-active);
-  outline: 1px solid var(--toolbar-control-border-active);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .search-input-wrap .icon-btn-tiny {
   align-self: stretch;
   height: auto;
   margin-right: calc(-1 * var(--search-input-inline-padding));
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .search-input-wrap .search-nav-btn {
   width: 24px;
   margin-right: 0;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 .search-input-wrap .search-nav-btn:disabled {
   cursor: default;
@@ -878,7 +879,7 @@ body {
 }
 .icon-btn-tiny:focus-visible {
   opacity: 1;
-  outline: 1px solid var(--toolbar-control-border-active);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -918,7 +919,7 @@ body {
 .modal-header .icon-btn:focus,
 .modal-header .icon-btn:focus-visible {
   opacity: 1;
-  outline: 1px solid var(--toolbar-control-border-active);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
   box-shadow: none;
 }
@@ -931,7 +932,7 @@ body {
 }
 
 /* ==================== Tab Systems ==================== */
-/* Level 1: segmented control (Settings uses .level1-tabs.level1-tabs--settings-pair) */
+/* Level 1: segmented control inside the Skill viewer */
 .level1-tabs {
   display: flex;
   flex-direction: row;
@@ -941,21 +942,10 @@ body {
   width: fit-content;
   max-width: min(100%, 720px);
   padding: var(--segmented-track-padding);
-  border-radius: var(--segmented-track-radius);
-  background: var(--toolbar-control-bg);
-  border: 1px solid var(--toolbar-control-border);
+  border-radius: 999px;
+  background: var(--toolbar-pill-bg);
   box-sizing: border-box;
-}
-/* Legacy: L1 row directly under fixed header (no merged title row) */
-.view-fixed-header > .level1-tabs {
-  display: flex;
-  margin-left: auto;
-  margin-right: auto;
-  margin-bottom: 8px;
-}
-.view-fixed-header > .level1-tabs .l1-tab {
-  flex: 1 1 0;
-  min-width: 0;
+  box-shadow: var(--toolbar-pill-shadow);
 }
 /* Modal and legacy management rows can keep segmented controls in their own header. */
 .view-header.management-header-row .level1-tabs {
@@ -972,20 +962,7 @@ body {
   /* Tauri self-only: 子层会截获事件，与仪表盘 .dashboard-header-center 同策，使命中落到父级 .view-header */
   pointer-events: none;
 }
-/* Settings top bar: two equal tabs, same segment width as management L1 */
-.level1-tabs.level1-tabs--settings-pair {
-  display: inline-grid;
-  grid-template-columns: repeat(2, minmax(var(--l1-tab-segment-min-width), 1fr));
-  width: max-content;
-  max-width: min(100%, calc(100% - 380px));
-}
-.level1-tabs.level1-tabs--settings-triple {
-  display: inline-grid;
-  grid-template-columns: repeat(3, minmax(var(--l1-tab-segment-min-width), 1fr));
-  width: max-content;
-  max-width: min(100%, calc(100% - 320px));
-}
-/* Skill viewer modal：与设置页两档同款（settings 用 settings-header-row 不会吃到下面 3 列规则；此处须显式压过） */
+/* Skill viewer modal：两档与三档等分 */
 .level1-tabs.level1-tabs--skill-viewer-pair {
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(var(--l1-tab-segment-min-width), 1fr));
@@ -997,12 +974,6 @@ body {
   grid-template-columns: repeat(3, minmax(var(--l1-tab-segment-min-width), 1fr));
   width: max-content;
   max-width: min(100%, calc(100% - 320px));
-}
-.level1-tabs.level1-tabs--project-pair {
-  display: inline-grid;
-  grid-template-columns: repeat(2, minmax(var(--l1-tab-segment-min-width), 1fr));
-  width: max-content;
-  max-width: 100%;
 }
 .view-header.management-header-row .level1-tabs.level1-tabs--skill-viewer-pair {
   display: inline-grid;
@@ -1016,22 +987,14 @@ body {
   width: max-content;
   max-width: min(100%, calc(100% - 320px));
 }
-.view-header.management-header-row .level1-tabs.level1-tabs--project-pair {
-  display: inline-grid;
-  grid-template-columns: repeat(2, minmax(var(--l1-tab-segment-min-width), 1fr));
-  width: max-content;
-  max-width: 100%;
-}
-/* Rules / Skills: window toolbar only owns page title and global actions. Page tabs live in .content-tab-row. */
+/* Window toolbar: title, optional page tabs, actions. Tabs follow the title, so nothing on the
+   right can move them; the actions and an open search field get all the remaining width. */
 .view-header.management-header-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto auto minmax(0, 1fr);
   align-items: center;
   column-gap: var(--management-header-title-capsule-gap, 12px);
   position: relative;
-}
-.view-header.management-header-row.management-header-row--search-open {
-  grid-template-columns: minmax(0, 1fr) minmax(min(100%, var(--management-header-right-search-rail-px, 360px)), auto);
 }
 .view-header.management-header-row .management-header-title {
   grid-column: 1;
@@ -1054,10 +1017,9 @@ body {
   -webkit-app-region: no-drag;
 }
 .view-header.management-header-row .management-header-actions {
-  grid-column: 2;
+  grid-column: 3;
   justify-self: end;
   justify-content: flex-end;
-  width: 100%;
   min-width: 0;
   margin: 0;
   z-index: 2;
@@ -1079,6 +1041,10 @@ body {
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
+.view-header.management-header-row.management-header-row--search-open .management-header-actions {
+  width: 100%;
+  max-width: var(--management-header-right-search-rail-px);
+}
 /* 右栏在搜索展开时让输入条承担收缩，32px 图标不挤扁 */
 .view-header.management-header-row.management-header-row--search-open .management-header-actions .workspace-search-anchor,
 .view-header.management-header-row.management-header-row--search-open .management-header-actions .search-input-wrap {
@@ -1096,84 +1062,43 @@ body {
   flex-shrink: 0;
 }
 
-.content-tab-row {
-  --content-tab-row-height: 32px;
-  --content-tab-row-bleed-left: var(--page-padding-x, 20px);
-  --content-tab-row-bleed-right: var(--page-padding-x, 20px);
-  --content-tab-label-shift-left: 0px;
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  min-height: var(--content-tab-row-height);
-  border-bottom: 0;
-  -webkit-app-region: no-drag;
-}
-.main.sidebar-collapsed .content-tab-row {
-  --content-tab-row-bleed-left: var(--collapsed-header-safe-left);
-  --content-tab-label-shift-left: calc(var(--collapsed-header-safe-left) - var(--collapsed-content-inset-x, var(--page-padding-x, 20px)));
-}
-.content-tab-row::after {
-  content: "";
-  position: absolute;
-  left: calc(-1 * var(--content-tab-row-bleed-left));
-  right: calc(-1 * var(--content-tab-row-bleed-right));
-  bottom: 0;
-  height: 1px;
-  background: var(--border-color);
+/* Page tabs in the window toolbar. The track ignores the pointer so gaps still drag the window. */
+.content-tabs {
+  grid-column: 2;
+  display: inline-flex;
+  align-items: center;
+  height: var(--toolbar-pill-size);
+  padding: 0 4px;
   pointer-events: none;
 }
-.content-tabs {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 28px;
-  height: var(--content-tab-row-height);
-  margin-left: calc(-1 * var(--content-tab-label-shift-left));
-  transition: margin-left 0.42s cubic-bezier(0.22, 1, 0.36, 1);
-}
 .content-tab {
-  position: relative;
-  height: var(--content-tab-row-height);
-  padding: 0 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 0;
+  border-radius: 999px;
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-main);
   font: inherit;
   font-size: 13px;
-  font-weight: 500;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
-  transition: color 0.16s ease, opacity 0.16s ease;
 }
-.content-tab:hover {
-  color: var(--color-text-main);
+.content-tab:hover:not(.active) {
+  background: var(--bg-hover);
 }
 .content-tab.active {
-  color: var(--color-text-main);
-  font-weight: 650;
-}
-.content-tab.active::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: currentColor;
+  background: var(--toolbar-pill-selected);
 }
 .content-tab:focus-visible {
-  outline: 1px solid var(--toolbar-control-border-active);
-  outline-offset: 4px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .content-tabs {
-    transition: none;
-  }
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
 }
 
 /* Skill detail modal — 与规则/Skills 同几何居中：左右 flex:1 等分，中间胶囊不拉伸 */
@@ -1184,8 +1109,6 @@ body {
   justify-content: flex-start;
   gap: 0;
   padding: 20px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-panel);
   box-sizing: border-box;
   flex-shrink: 0;
   min-height: auto;
@@ -1243,34 +1166,28 @@ body {
   gap: 6px;
   min-width: 0;
   width: 100%;
-  min-height: 32px;
+  min-height: 28px;
   padding: 0 14px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--color-text-main);
   background: transparent;
   border: none;
-  border-radius: var(--segmented-item-radius);
+  border-radius: 999px;
   margin-bottom: 0;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background 0.15s ease;
   box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .l1-tab:hover:not(.active) {
-  color: var(--color-text-main);
+  background: var(--bg-hover);
 }
 .l1-tab.active {
-  background: var(--bg-card);
-  color: var(--color-text-main);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.05);
+  background: var(--toolbar-pill-selected);
 }
-[data-theme="dark"] .l1-tab.active {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.25);
-}
-
 /* Below header border: tool row + banners — fixed, same bg as scroll surface */
 .view-pinned-toolbar {
   flex-shrink: 0;
@@ -1296,9 +1213,9 @@ body {
   padding: 0 12px;
   font-size: 12px;
   color: var(--color-text-muted);
-  background: var(--bg-elevated-subtle);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 0;
+  border-radius: 999px;
   cursor: pointer;
   transition: all 0.15s;
   box-sizing: border-box;
@@ -1308,81 +1225,30 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.l2-tab:hover { background: var(--bg-hover); border-color: var(--border-active); color: var(--color-text-main); }
-.l2-tab.active { background: var(--bg-active); color: var(--color-text-main); border-color: var(--border-active); box-shadow: none; font-weight: 600; }
+.l2-tab:hover { background: var(--bg-hover); color: var(--color-text-main); }
+.l2-tab.active { background: var(--toolbar-pill-selected); color: var(--color-text-main); font-weight: 500; }
 .l1-tab svg,
 .l2-tab svg {
   flex-shrink: 0;
 }
 
 /* ==================== Content Primitives ==================== */
-.item-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+/* Grouped list: one borderless panel, rows split by hairlines. Rows stay unclipped for tooltips. */
+.item-list { display: flex; flex-direction: column; margin-bottom: 12px; background: var(--bg-group); border-radius: var(--radius-panel); }
+.item-list > * { position: relative; }
+.item-list > :first-child { border-top-left-radius: var(--radius-panel); border-top-right-radius: var(--radius-panel); }
+.item-list > :last-child { border-bottom-left-radius: var(--radius-panel); border-bottom-right-radius: var(--radius-panel); }
+.item-list > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 1px;
+  background: var(--border-color);
+  pointer-events: none;
+}
 .empty { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.7; font-size: 13px; }
-
-[data-theme="dark"] .view-fixed-header {
-  background: var(--bg-panel);
-  border-bottom-color: transparent;
-  backdrop-filter: none;
-}
-
-[data-theme="dark"] .view-scroll-content {
-  background: var(--bg-main);
-}
-
-[data-theme="dark"] .view-pinned-toolbar {
-  background: var(--bg-main);
-}
-
-[data-theme="dark"] .search-input-wrap,
-[data-theme="dark"] .l2-tab {
-  background: var(--bg-elevated-subtle);
-  border-color: var(--border-color);
-  box-shadow: none;
-}
-
-[data-theme="dark"] .search-input-wrap {
-  background: var(--toolbar-control-bg);
-  border-color: var(--toolbar-control-border);
-}
-
-[data-theme="dark"] .search-input-wrap:hover,
-[data-theme="dark"] .l2-tab:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-active);
-}
-
-[data-theme="dark"] .search-input-wrap:hover {
-  background: var(--toolbar-control-hover);
-  border-color: var(--toolbar-control-border-active);
-}
-
-[data-theme="dark"] .refresh-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--color-text-main);
-  border: none;
-}
-
-[data-theme="dark"] .refresh-btn.active {
-  background: var(--toolbar-control-active);
-  color: var(--color-text-main);
-  border: none;
-}
-
-[data-theme="dark"] .refresh-btn.refresh-btn--boxed {
-  background: var(--toolbar-control-bg);
-  border: 1px solid var(--toolbar-control-border);
-}
-[data-theme="dark"] .refresh-btn.refresh-btn--boxed:hover:not(:disabled) {
-  background: var(--toolbar-control-hover);
-  color: var(--color-text-main);
-  border-color: var(--toolbar-control-border-active);
-}
-
-[data-theme="dark"] .l2-tab.active {
-  background: var(--bg-active);
-  color: var(--color-text-main);
-  border-color: var(--border-active);
-}
 
 /* ==================== Spin Animation ==================== */
 @keyframes spin { 100% { transform: rotate(360deg); } }

@@ -28,7 +28,7 @@
   }
 
   .primary-state[data-tone="error"] {
-    color: #b42318;
+    color: var(--color-danger);
   }
 
   .primary-state-detail {

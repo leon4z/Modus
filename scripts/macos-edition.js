@@ -20,15 +20,17 @@ export function launchEdition(selected, command) {
   return runtime;
 }
 
-/** @param {string | undefined} runtime @param {NodeJS.Platform} [platform] */
-export function editionOverlay(runtime, platform = process.platform) {
+/** @param {string} runtime @param {string} command @param {NodeJS.Platform} [platform] */
+export function editionOverlay(runtime, command, platform = process.platform) {
   if (platform !== "darwin" || runtime === "release") return null;
   const { name, icon } = macosEdition(runtime);
+  // Tauri sets the Dock image directly in dev. Packaged apps get their mask from macOS.
+  const artwork = command === "dev" ? `${icon}-dock` : icon;
   const base = JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src-tauri/tauri.conf.json"), "utf8"));
   // Tauri merge patches replace the entire windows array, including the title bar options.
   return {
     productName: name,
     app: { windows: base.app.windows.map((/** @type {Record<string,unknown>} */ window) => ({ ...window, title: name })) },
-    bundle: { icon: [`icons/${icon}.png`, `icons/${icon}.icns`] },
+    bundle: { icon: [`icons/${artwork}.png`, `icons/${artwork}.icns`] },
   };
 }

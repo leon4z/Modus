@@ -309,3 +309,85 @@ export function statusToInstallMode(status) {
   const symlinkStatuses = new Set(["variantInstalledSymlink", "brokenSymlink"]);
   return symlinkStatuses.has(normalizeSkillStatus(status)) ? "symlink" : "copy";
 }
+
+/** @param {any} status */
+export function skillEntries(status) {
+  return (status?.sources?.length ? status.sources : [status]).filter((/** @type {any} */ s) => s?.path);
+}
+
+/** @param {any} s */
+export function entryMode(s) {
+  const status = normalizeSkillStatus(s?.rawStatus || s?.status);
+  if (status === "brokenSymlink") return "broken";
+  if (status === "variantDrifted" || status === "unknown") return "unknown";
+  if (!s?.path || ["noVariant", "variantNotInstalled", "notInstalled", "available"].includes(status)) return "missing";
+  if ((s.pathOrigin || s.path_origin) === "generic" || status === "directRead") return "direct";
+  return (s.symlinkTarget || s.symlink_target || s.target_path || status === "variantInstalledSymlink") ? "link" : "local";
+}
+
+/** @param {any} status */
+export function hasDuplicateSources(status) {
+  const copies = new Set();
+  for (const entry of skillEntries(status)) {
+    if (entryMode(entry) === "local") copies.add(entry.path);
+  }
+  return copies.size > 1;
+}
+
+/** @param {any} s */
+export function entryTarget(s) {
+  return s.symlinkTarget || s.symlink_target || s.target_path || s.path;
+}
+
+/** @param {any} entry */
+export function sharedEntries(entry) {
+  if (entry.sharedSources || entry.shared_sources) return entry.sharedSources || entry.shared_sources;
+  // Older inventory snapshots only exposed shared sources through readers.
+  return (entry.tool_statuses || entry.toolStatuses || []).flatMap(skillEntries)
+    .filter((/** @type {any} */ s) => entryMode(s) === "direct");
+}
+
+/** @param {any} item @param {string} [toolId] */
+export function skillSummary(item, toolId = "") {
+  const shared = sharedEntries(item);
+  const targets = new Set(shared.map(entryTarget));
+  for (const entry of shared) targets.add(entry.path);
+  const sources = new Set();
+  const hashes = new Set();
+  const readers = new Set();
+  const links = new Set();
+  const available = new Set();
+  const modes = new Set();
+  let issue = false;
+  /** @param {any} s */
+  function add(s) {
+    const mode = entryMode(s);
+    if (mode === "broken" || mode === "unknown") { issue = true; return; }
+    if (mode === "missing") return;
+    // A tool link may point to a shared entry which is itself a link.
+    const target = entryTarget(s);
+    const sharedEntry = shared.find((/** @type {any} */ entry) => entry.path === target);
+    sources.add(sharedEntry ? entryTarget(sharedEntry) : target);
+    const hash = s.contentHash || s.content_hash;
+    if (hash) hashes.add(hash);
+  }
+  if (!toolId) shared.forEach(add);
+  for (const status of item.tool_statuses || item.toolStatuses || []) {
+    const id = status.toolId || status.tool_id;
+    if (toolId && id !== toolId) continue;
+    if (hasDuplicateSources(status)) issue = true;
+    for (const s of skillEntries(status)) {
+      const mode = entryMode(s);
+      add(s);
+      if (mode === "missing") continue;
+      modes.add(mode);
+      if (mode === "broken" || mode === "unknown") continue;
+      available.add(id);
+      if (mode === "direct") readers.add(id);
+      if (mode === "link" && targets.has(entryTarget(s))) links.add(id);
+    }
+  }
+  return { count: sources.size, available: available.size, readers: readers.size,
+    links: links.size, used: new Set([...readers, ...links]).size, modes, issue,
+    different: hashes.size > 1, shared: shared.length > 0 };
+}

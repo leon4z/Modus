@@ -1,23 +1,12 @@
-# Modus Public Docs
+# Modus guide
 
-- Status: active
-- Source-of-Truth: true
-- Type: index
+Modus manages the local files used by your AI coding tools. Start with the [installation guide](../README.md) or choose a task below.
 
-This directory contains the current public documentation set for Modus.
+- [See which tools Modus manages](./dashboard.md)
+- [Edit rules and review an injection](./rules.md)
+- [Inspect, install or remove a Skill](./skills.md)
+- [Edit a tool’s configuration file](./config.md)
+- [View or edit an MCP entry](./mcp.md)
+- [Change preferences, manage tools or check for updates](./settings.md)
 
-## Documents
-
-1. [Dashboard](./dashboard.md)
-2. [Rules](./rules.md)
-3. [Skills](./skills.md)
-4. [Config](./config.md)
-5. [MCP](./mcp.md)
-6. [Settings](./settings.md)
-7. [Changelog](./changelog.md)
-
-## Scope
-
-Public docs describe the current product surface and should only document workflows that are available in this mainline.
-
-The project entry point is [README.md](../README.md).
+See the [changelog](./changelog.md) for release history.

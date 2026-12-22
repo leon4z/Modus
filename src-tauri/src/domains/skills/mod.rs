@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 mod app_settings;
 mod commands;
-mod execution;
+mod creation;
 mod inventory;
 mod operations;
 mod preview;
@@ -27,7 +27,6 @@ mod types;
 
 pub use app_settings::*;
 pub use commands::*;
-pub(crate) use execution::*;
 pub(crate) use inventory::*;
 pub(crate) use operations::*;
 use preview::*;

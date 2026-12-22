@@ -48,6 +48,19 @@ pub(crate) fn active_managed_tool_ids_for_config(
     active_managed_tool_ids(&detected_tools, config)
 }
 
+pub(crate) fn canonical_active_tool_id(
+    registry: &ToolRegistry,
+    config: &app_config::AppConfig,
+    tool_id: &str,
+) -> Result<String, String> {
+    let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(tool_id);
+    if active_managed_tool_ids_for_config(registry, config).contains(&canonical) {
+        Ok(canonical)
+    } else {
+        Err(format!("Tool is not enabled for management: {}", tool_id))
+    }
+}
+
 pub(crate) fn get_tool_paths_domain() -> HashMap<String, app_config::ToolPaths> {
     let config = app_config::load_config();
     config.tool_paths.into_iter().filter(|(id, _)| availability::is_available(id)).collect()

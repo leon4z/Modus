@@ -780,6 +780,33 @@ describe("SettingsModule", () => {
     expect(within(settingsToolRow("custom-surface")).queryByText("CLI")).not.toBeInTheDocument();
   });
 
+  it("distinguishes the two Qoder installations and labels both TRAE desktops with the shared CLI", async () => {
+    activeSettingsTab.set("tools");
+    const rows = [
+      ["antigravity-2", "Antigravity", true, true, true],
+      ["qoder", "Qoder", true, true, true],
+      ["qoder-cn", "Qoder CN", false, true, false],
+      ["trae", "TRAE", true, false, true],
+      ["trae-cn", "TRAE CN", true, false, true],
+      ["workbuddy-ai", "WorkBuddy AI", true, false, false],
+    ].map(([id, name, app, ide, cli]) => ({
+      id, name, detected: true, config_dir: "/" + id, skills_dir: "/" + id + "/skills",
+      presence_app_detected: app, presence_ide_detected: ide, presence_cli_detected: cli,
+    }));
+    toolStores.tools.set(rows);
+    toolStores.managedToolIds.set(rows.map(row => row.id));
+    render(SettingsModule);
+    await waitFor(() => expect(settingsToolRow("qoder-cn")).toBeTruthy());
+    for (const tool of rows) {
+      const badges = within(settingsToolRow(tool.id)).getAllByText(/^(APP|IDE|CLI)$/);
+      expect(badges.map(node => node.textContent)).toEqual([
+        tool.presence_app_detected && "APP",
+        tool.presence_ide_detected && "IDE",
+        tool.presence_cli_detected && "CLI",
+      ].filter(Boolean));
+    }
+  });
+
   it("creates a custom tool with expanded configuration fields and pickers", async () => {
     activeSettingsTab.set("tools");
     render(SettingsModule);
@@ -1234,6 +1261,120 @@ describe("SettingsModule", () => {
       expect(within(cursorRow).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
     });
     expect(screen.queryByDisplayValue("/cursor/changed")).not.toBeInTheDocument();
+  });
+
+  it("shows directory paths or fixed files for all 16 built-in tools", async () => {
+    activeSettingsTab.set("tools");
+    const sources = [
+      ["antigravity-2", [".gemini/config/rules"], ".gemini/GEMINI.md"],
+      ["claude-code", [".claude/rules"], ".claude/CLAUDE.md"],
+      ["codebuddy", [".codebuddy/rules"], ".codebuddy/CODEBUDDY.md"],
+      ["codex", [], ".codex/AGENTS.md"],
+      ["cursor", [".cursor/rules", ".grok/rules"], ".cursor/rules/AGENTS.mdc"],
+      ["deepseek-harness", [], ".dsh/AGENTS.md"],
+      ["github-copilot", [".copilot/instructions"], ".copilot/copilot-instructions.md"],
+      ["hermes-agent", [], ".hermes/SOUL.md"],
+      ["kiro", [".kiro/steering"], ".kiro/steering/AGENTS.md"],
+      ["openclaw", [".openclaw/workspace", ".openclaw/workspace-mac"], ".openclaw/workspace/AGENTS.md"],
+      ["opencode", [], ".config/opencode/AGENTS.md"],
+      ["pi-agent", [], ".pi/agent/AGENTS.md"],
+      ["qoder", [".qoder/rules"], ".qoder/AGENTS.md"],
+      ["trae", [".trae/user_rules"], ".trae/user_rules/AGENTS.md"],
+      ["trae-cn", [".trae-cn/user_rules"], ".trae-cn/user_rules/AGENTS.md"],
+      ["workbuddy", [], ".workbuddy/user-123-personal/SOUL.md"],
+    ];
+    const capability = (path, format) => ({
+      id: path, kind: "rule", scope: "global", access: "writable", format,
+      source_path: "/home/" + path, source_confidence: "official_docs",
+    });
+    const tools = sources.map(([id, dirs, file]) => ({
+      id, name: id, detected: true, config_dir: "/home/." + id,
+      capabilities: [
+        ...(file ? [capability(file, id === "cursor" ? "mdc" : "markdown")] : []),
+        ...[...dirs].reverse().map(dir => capability(dir, dir === ".cursor/rules" ? "mdc" :
+          id === "github-copilot" ? "instructions_markdown" : "directory")),
+      ],
+    }));
+    toolStores.tools.set(tools);
+    toolStores.managedToolIds.set(tools.map(tool => tool.id));
+    apiMocks.getToolPaths.mockResolvedValue({});
+    apiMocks.getInjectionTargets.mockResolvedValue({});
+    render(SettingsModule);
+
+    for (const [id, dirs, file] of sources) {
+      const row = await expandSettingsToolRow(id);
+      const field = within(row).getByText("Rule Directory").closest(".st-field-row");
+      const expected = dirs.length ? "/home/" + dirs[0]
+        : id === "workbuddy" ? "Fixed files (grouped by account)" : "Fixed files";
+      expect(field.querySelector(".st-field-value").textContent.trim(), id).toBe(expected);
+      if (file) expect(within(row).getByText("/home/" + file)).toBeInTheDocument();
+    }
+    locale.set("zh");
+    expect(await screen.findByText("固定文件（按账户分组）")).toBeInTheDocument();
+    expect(within(settingsToolRow("codex")).getByText("固定文件")).toBeInTheDocument();
+  });
+
+  it("shows only the default Grok Build directory when resetting a custom directory", async () => {
+    activeSettingsTab.set("tools");
+    const roots = ["/home/.cursor/rules", "/home/.grok/rules"];
+    const custom = "/custom/rules";
+    toolStores.tools.set([{
+      id: "cursor", name: "Grok Build", detected: true, config_dir: "/home/.cursor",
+      capabilities: [...roots, roots[0] + "/", "/project/rules", custom].map((path, i) => ({
+        id: String(i), kind: "rule", access: "writable", format: "directory", source_path: path,
+        scope: i === 3 ? "project" : "global",
+        source_confidence: path === custom ? "user_configured" : "official_docs",
+      })),
+    }]);
+    toolStores.managedToolIds.set(["cursor"]);
+    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
+      cursor: { customRuleSourceType: "directory", customRuleSourcePath: custom },
+    });
+    render(SettingsModule);
+    const row = await expandSettingsToolRow("cursor");
+    expect(await within(row).findByText(custom)).toBeInTheDocument();
+    await fireEvent.click(within(row).getByRole("button", { name: "Reset Defaults" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector(".reset-defaults-row .reset-defaults-value:last-child").textContent).toBe(roots[0]);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await editSettingsToolRow("cursor");
+    const field = within(row).getByText("Rule Directory").closest(".st-field-row");
+    await fireEvent.click(within(field).getByRole("button", { name: "Reset" }));
+    expect(within(field).getByRole("textbox")).toHaveValue(roots[0]);
+    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
+      "cursor", expect.objectContaining({ customRuleSourcePath: null })
+    ));
+  });
+
+  it("shows fixed WorkBuddy files without an active target and keeps labels out of path inputs", async () => {
+    activeSettingsTab.set("tools");
+    toolStores.tools.set([{
+      id: "workbuddy", name: "WorkBuddy", detected: true, config_dir: "/home/.workbuddy",
+      capabilities: [{
+        id: "identity-rule", kind: "rule", scope: "global", access: "writable", format: "markdown",
+        source_path: "/home/.workbuddy/IDENTITY.md", source_confidence: "certified_local_product_behavior",
+        action_evidence: [{ action: "read", supported: true }, { action: "edit", supported: true }],
+      }],
+    }]);
+    toolStores.managedToolIds.set(["workbuddy"]);
+    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
+      workbuddy: { customRuleSourceType: "directory", customRuleSourcePath: "/custom/rules" },
+    });
+    render(SettingsModule);
+    const row = await expandSettingsToolRow("workbuddy");
+    expect(await within(row).findByText("/custom/rules")).toBeInTheDocument();
+    await fireEvent.click(within(row).getByRole("button", { name: "Reset Defaults" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Fixed files (grouped by account)")).toBeInTheDocument();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await editSettingsToolRow("workbuddy");
+    const directory = within(row).getByPlaceholderText("Rule directory path");
+    expect(directory).toHaveValue("/custom/rules");
+    await fireEvent.input(directory, { target: { value: "" } });
+    expect(directory).toHaveValue("");
+    expect(within(row).getByPlaceholderText("Global Rule file path")).toHaveValue("");
+    expect(apiMocks.setToolCapabilityOverrides).not.toHaveBeenCalled();
   });
 
   it("shows unsupported rule defaults while keeping local custom controls available", async () => {
@@ -1915,6 +2056,33 @@ describe("SettingsModule", () => {
     expect(apiMocks.setInjectionTarget).not.toHaveBeenCalledWith("codex", "/codex/AGENTS.md");
   });
 
+  it("keeps a TRAE Direct override when its native default is off", async () => {
+    activeSettingsTab.set("tools");
+    toolStores.tools.set([{
+      id: "trae", name: "TRAE", detected: true,
+      config_dir: "/home/.trae", skills_dir: "/home/.trae/skills",
+      certified_shared_skill_direct_read: false,
+      supports_generic_skills: true,
+      capabilities: [],
+    }]);
+    toolStores.managedToolIds.set(["trae"]);
+    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
+      "trae": { sharedSkillDirectRead: true, customMcpConfigPath: "/home/mcp.json" },
+    });
+    render(SettingsModule);
+    await editSettingsToolRow("trae");
+    expect(within(settingsToolRow("trae")).getByRole("button", { name: "Direct" })).toHaveClass("active");
+    await fireEvent.input(screen.getByDisplayValue("/home/mcp.json"), {
+      target: { value: "/home/next.json" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
+      "trae", expect.objectContaining({
+        sharedSkillDirectRead: true, customMcpConfigPath: "/home/next.json",
+      }),
+    ));
+  });
+
   it("invalidates Skill inventory after saving shared Skill direct-read override changes", async () => {
     activeSettingsTab.set("tools");
     toolStores.tools.set([
@@ -2087,6 +2255,26 @@ describe("SettingsModule", () => {
     expect((await screen.findAllByText("/codex/AGENTS.md")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("/codex/legacy.md")).not.toBeInTheDocument();
     expect(screen.queryByText("Default")).not.toBeInTheDocument();
+  });
+
+  it("keeps a pinned WorkBuddy file even while it matches the current account", async () => {
+    activeSettingsTab.set("tools");
+    const path = "/home/.workbuddy/user-123-personal/SOUL.md";
+    toolStores.tools.set([{
+      id: "workbuddy", name: "WorkBuddy", detected: true, config_dir: "/home/.workbuddy",
+      skills_dir: "/home/.workbuddy/skills", certified_global_rule_target: path,
+    }]);
+    toolStores.managedToolIds.set(["workbuddy"]);
+    apiMocks.getInjectionTargets.mockResolvedValue({ workbuddy: path });
+    apiMocks.getToolCapabilityOverrides.mockResolvedValue({ workbuddy: { customGlobalRuleTarget: path } });
+    render(SettingsModule);
+    await editSettingsToolRow("workbuddy");
+    expect(await screen.findByDisplayValue(path)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Direct" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
+      "workbuddy", expect.objectContaining({ customGlobalRuleTarget: path })
+    ));
   });
 
   it("does not persist certified default Global Rule targets during unrelated Settings saves", async () => {

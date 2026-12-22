@@ -23,6 +23,7 @@ const toolApiMocks = vi.hoisted(() => ({
 const skillInventoryMocks = vi.hoisted(() => ({
   DEFAULT_SKILL_INVENTORY_TTL_MS: 60_000,
   prewarmSkillInventory: vi.fn(),
+  invalidateSkillInventory: vi.fn(),
 }));
 
 const appUpdateMocks = vi.hoisted(() => ({
@@ -203,12 +204,43 @@ describe("AppShell primary navigation", () => {
     });
   });
 
-  it("prewarms Skill inventory after initialized startup", async () => {
-    render(AppShell);
+  it("drops the accent from window chrome while the window is unfocused", async () => {
+    const { container } = render(AppShell);
+    const shell = container.querySelector(".app");
 
-    await waitFor(() => {
-      expect(skillInventoryMocks.prewarmSkillInventory).toHaveBeenCalledTimes(1);
-    });
+    await fireEvent.blur(window);
+    expect(shell).toHaveClass("window-inactive");
+    await fireEvent.focus(window);
+    expect(shell).not.toHaveClass("window-inactive");
+  });
+
+  it("separates the toolbar only while the page's own scroller has moved", async () => {
+    const { container } = render(AppShell);
+    const main = container.querySelector(".main");
+    // Page modules are stubbed here, so provide the shared scroller they render.
+    const page = main.querySelector(".content").appendChild(document.createElement("div"));
+    page.className = "view-scroll-content";
+    const nested = page.appendChild(document.createElement("div"));
+
+    nested.scrollTop = 40;
+    await fireEvent.scroll(nested);
+    expect(main).not.toHaveClass("content-scrolled");
+    page.scrollTop = 40;
+    await fireEvent.scroll(page);
+    expect(main).toHaveClass("content-scrolled");
+    page.scrollTop = 0;
+    await fireEvent.scroll(page);
+    expect(main).not.toHaveClass("content-scrolled");
+  });
+
+  it("prewarms Skill inventory once without polling while idle", async () => {
+    vi.useFakeTimers();
+    render(AppShell);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(skillInventoryMocks.prewarmSkillInventory).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(skillInventoryMocks.prewarmSkillInventory).toHaveBeenCalledTimes(1);
   });
 
   it("checks for app updates after startup without blocking navigation", async () => {
@@ -438,8 +470,8 @@ describe("AppShell primary navigation", () => {
         primary_config_dir: "/Users/leon/.codex",
       },
       {
-        id: "trae-solo-cn",
-        name: "Trae Solo CN",
+        id: "trae-cn",
+        name: "TRAE CN",
         detected: true,
         config_dir: "/Users/leon/.trae-cn",
         primary_config_dir: "/Users/leon/.trae-cn",
@@ -451,7 +483,7 @@ describe("AppShell primary navigation", () => {
     await waitFor(() => {
       expect(screen.getByText("Choose tools to manage")).toBeInTheDocument();
     });
-    expect(screen.getByText("Trae Solo CN")).toBeInTheDocument();
+    expect(screen.getByText("TRAE CN")).toBeInTheDocument();
     expect(screen.getByText("/Users/leon/.trae-cn")).toBeInTheDocument();
   });
 
@@ -467,8 +499,8 @@ describe("AppShell primary navigation", () => {
         primary_config_dir: "/Users/leon/.codex",
       },
       {
-        id: "trae-solo-cn",
-        name: "Trae Solo CN",
+        id: "trae-cn",
+        name: "TRAE CN",
         detected: true,
         config_dir: "/Users/leon/.trae-cn",
         primary_config_dir: "/Users/leon/.trae-cn",
@@ -481,9 +513,9 @@ describe("AppShell primary navigation", () => {
     await user.click(screen.getByRole("button", { name: "Start" }));
 
     await waitFor(() => {
-      expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith(["codex", "trae-solo-cn"]);
+      expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith(["codex", "trae-cn"]);
     });
-    expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["codex", "trae-solo-cn"]);
+    expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["codex", "trae-cn"]);
   });
 
   it("allows first-run onboarding to be skipped into an empty managed scope", async () => {
@@ -498,8 +530,8 @@ describe("AppShell primary navigation", () => {
         primary_config_dir: "/Users/leon/.codex",
       },
       {
-        id: "trae-solo-cn",
-        name: "Trae Solo CN",
+        id: "trae-cn",
+        name: "TRAE CN",
         detected: true,
         config_dir: "/Users/leon/.trae-cn",
         primary_config_dir: "/Users/leon/.trae-cn",
@@ -514,7 +546,7 @@ describe("AppShell primary navigation", () => {
     await waitFor(() => {
       expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith([]);
     });
-    expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["codex", "trae-solo-cn"]);
+    expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["codex", "trae-cn"]);
   });
 
   it("prompts to enable unhandled detected tools after onboarding", async () => {
@@ -528,8 +560,8 @@ describe("AppShell primary navigation", () => {
         primary_config_dir: "/Users/leon/.codex",
       },
       {
-        id: "trae-solo-cn",
-        name: "Trae Solo CN",
+        id: "trae-cn",
+        name: "TRAE CN",
         detected: true,
         config_dir: "/Users/leon/.trae-cn",
         primary_config_dir: "/Users/leon/.trae-cn",
@@ -541,7 +573,7 @@ describe("AppShell primary navigation", () => {
     await waitFor(() => {
       expect(screen.getByText("New Tools Detected")).toBeInTheDocument();
     });
-    expect(screen.getByText("Trae Solo CN")).toBeInTheDocument();
+    expect(screen.getByText("TRAE CN")).toBeInTheDocument();
     expect(screen.getByText("/Users/leon/.trae-cn")).toBeInTheDocument();
   });
 
@@ -554,9 +586,9 @@ describe("AppShell primary navigation", () => {
       config_dir: "/Users/leon/.codex",
       primary_config_dir: "/Users/leon/.codex",
     };
-    const traeSoloCn = {
-      id: "trae-solo-cn",
-      name: "Trae Solo CN",
+    const traeCn = {
+      id: "trae-cn",
+      name: "TRAE CN",
       detected: true,
       config_dir: "/Users/leon/.trae-cn",
       primary_config_dir: "/Users/leon/.trae-cn",
@@ -567,7 +599,7 @@ describe("AppShell primary navigation", () => {
     toolApiMocks.loadTools
       .mockResolvedValueOnce([codex])
       .mockImplementationOnce(async () => {
-        const refreshed = [codex, traeSoloCn];
+        const refreshed = [codex, traeCn];
         tools.set(refreshed);
         return refreshed;
       });
@@ -582,7 +614,7 @@ describe("AppShell primary navigation", () => {
     await waitFor(() => {
       expect(screen.getByText("New Tools Detected")).toBeInTheDocument();
     });
-    expect(screen.getByText("Trae Solo CN")).toBeInTheDocument();
+    expect(screen.getByText("TRAE CN")).toBeInTheDocument();
   });
 
   it("prompts for unhandled detected tools after the window regains focus", async () => {
@@ -594,9 +626,9 @@ describe("AppShell primary navigation", () => {
       config_dir: "/Users/leon/.codex",
       primary_config_dir: "/Users/leon/.codex",
     };
-    const traeSoloCn = {
-      id: "trae-solo-cn",
-      name: "Trae Solo CN",
+    const traeCn = {
+      id: "trae-cn",
+      name: "TRAE CN",
       detected: true,
       config_dir: "/Users/leon/.trae-cn",
       primary_config_dir: "/Users/leon/.trae-cn",
@@ -606,7 +638,7 @@ describe("AppShell primary navigation", () => {
     toolApiMocks.loadTools
       .mockResolvedValueOnce([codex])
       .mockImplementationOnce(async () => {
-        const refreshed = [codex, traeSoloCn];
+        const refreshed = [codex, traeCn];
         tools.set(refreshed);
         return refreshed;
       });
@@ -624,7 +656,7 @@ describe("AppShell primary navigation", () => {
     await waitFor(() => {
       expect(screen.getByText("New Tools Detected")).toBeInTheDocument();
     });
-    expect(screen.getByText("Trae Solo CN")).toBeInTheDocument();
+    expect(screen.getByText("TRAE CN")).toBeInTheDocument();
   });
 
   it("records skipped newly detected tools without enabling them", async () => {
@@ -639,8 +671,8 @@ describe("AppShell primary navigation", () => {
         primary_config_dir: "/Users/leon/.codex",
       },
       {
-        id: "trae-solo-cn",
-        name: "Trae Solo CN",
+        id: "trae-cn",
+        name: "TRAE CN",
         detected: true,
         config_dir: "/Users/leon/.trae-cn",
         primary_config_dir: "/Users/leon/.trae-cn",
@@ -653,7 +685,7 @@ describe("AppShell primary navigation", () => {
     await user.click(screen.getByRole("button", { name: "Skip" }));
 
     await waitFor(() => {
-      expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["trae-solo-cn"]);
+      expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["trae-cn"]);
     });
     expect(toolApiMocks.setManagedTools).not.toHaveBeenCalled();
     expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
@@ -671,8 +703,8 @@ describe("AppShell primary navigation", () => {
         primary_config_dir: "/Users/leon/.codex",
       },
       {
-        id: "trae-solo-cn",
-        name: "Trae Solo CN",
+        id: "trae-cn",
+        name: "TRAE CN",
         detected: true,
         config_dir: "/Users/leon/.trae-cn",
         primary_config_dir: "/Users/leon/.trae-cn",
@@ -685,15 +717,15 @@ describe("AppShell primary navigation", () => {
     await user.click(screen.getByRole("button", { name: "Confirm Enable" }));
 
     await waitFor(() => {
-      expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith(["codex", "trae-solo-cn"]);
+      expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith(["codex", "trae-cn"]);
     });
-    expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["trae-solo-cn"]);
+    expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["trae-cn"]);
     expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
   });
 
   it("does not prompt handled detected tools after onboarding", async () => {
     toolApiMocks.getManagedTools.mockResolvedValue(["codex"]);
-    toolApiMocks.getHandledNewToolIds.mockResolvedValue(["trae-solo-cn"]);
+    toolApiMocks.getHandledNewToolIds.mockResolvedValue(["trae-cn"]);
     tools.set([
       {
         id: "codex",
@@ -703,8 +735,8 @@ describe("AppShell primary navigation", () => {
         primary_config_dir: "/Users/leon/.codex",
       },
       {
-        id: "trae-solo-cn",
-        name: "Trae Solo CN",
+        id: "trae-cn",
+        name: "TRAE CN",
         detected: true,
         config_dir: "/Users/leon/.trae-cn",
         primary_config_dir: "/Users/leon/.trae-cn",
@@ -717,6 +749,6 @@ describe("AppShell primary navigation", () => {
       expect(screen.getByRole("button", { name: "Dashboard" })).toBeInTheDocument();
     });
     expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
-    expect(screen.queryByText("Trae Solo CN")).not.toBeInTheDocument();
+    expect(screen.queryByText("TRAE CN")).not.toBeInTheDocument();
   });
 });

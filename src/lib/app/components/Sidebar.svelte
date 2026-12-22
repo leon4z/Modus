@@ -108,14 +108,15 @@
   .sidebar {
     position: relative;
     box-sizing: border-box;
-    padding: 72px 10px 16px 10px;
+    /* Native rows start directly below the 52px toolbar band. */
+    padding: 52px 10px 10px;
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
     height: 100vh;
     overflow-y: auto;
     overflow-x: hidden;
-    background: var(--bg-sidebar);
+    background: transparent;
     transition: width 0.42s cubic-bezier(0.22, 1, 0.36, 1);
     will-change: width;
   }
@@ -151,13 +152,33 @@
   }
   
   .nav-section { margin-bottom: 24px; }
-  
-  .nav-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 13px; font-weight: 500; color: var(--color-text-main); opacity: var(--sidebar-item-opacity); background: transparent; border: 1px solid transparent; border-radius: 9px; cursor: pointer; width: 100%; text-align: left; margin-bottom: 2px; transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, color 0.15s ease; }
-  .nav-item:hover { background: var(--sidebar-item-hover); opacity: var(--sidebar-item-hover-opacity); }
-  .nav-item.active { background: var(--sidebar-item-active); border-color: transparent; opacity: var(--sidebar-item-active-opacity); font-weight: 600; }
-  .nav-item { -webkit-app-region: no-drag; }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 32px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--color-text-main);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+  }
+  .nav-item :global(svg) { color: var(--sidebar-icon); }
+  .nav-item:hover { background: var(--sidebar-item-hover); }
+  .nav-item.active { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+  .nav-item.active :global(svg) { color: inherit; }
+  /* Like native lists, an unfocused window drops the accent from selection and icons. */
+  :global(.window-inactive) .nav-item :global(svg) { color: var(--color-text-muted); }
+  :global(.window-inactive) .nav-item.active { background: var(--sidebar-item-inactive); color: var(--color-text-main); }
   .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nav-update-tag { margin-left: auto; max-width: 56px; padding: 1px 6px; border-radius: 999px; background: rgba(245, 158, 11, 0.12); color: #f59e0b; font-size: 10px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-update-tag { margin-left: auto; max-width: 56px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); font-size: 11px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-item.active .nav-update-tag { background: rgba(255, 255, 255, 0.22); color: inherit; }
   .nav-bottom { margin-top: auto; padding-top: 14px; }
 
   @media (prefers-reduced-motion: reduce) {

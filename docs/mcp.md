@@ -1,9 +1,5 @@
 # MCP
 
-- Status: active
-- Source-of-Truth: true
-- Type: product
-
 MCP helps the user inspect and edit local MCP configuration entries for supported AI coding tools.
 
 The module is focused on configuration text. It shows what Modus can read from local MCP configuration files and lets the user edit supported entries without taking over server lifecycle management.
@@ -29,7 +25,7 @@ The module is focused on configuration text. It shows what Modus can read from l
 
 ## What Modus Shows
 
-MCP entries are parsed from local configuration files. Modus may show names, formats, transport fields, and other non-secret summary information.
+MCP entries are parsed from local configuration files. When clients use different files, look for the [client label](./settings.md#tool-management) beside the source. Servers with the same name in different files or sections have separate entries. Modus may show names, formats, transport fields, and other non-secret summary information.
 
 The detailed editor shows the selected configuration fragment so the user can inspect or change the text. Values that already exist in the user's local configuration can be visible in the editor because the user opened that file-backed fragment intentionally.
 

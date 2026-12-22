@@ -16,7 +16,7 @@
   import { normalizePrimaryView } from "$lib/app/views.js";
   import { loadTools, activeView, activeToolId, detectedTools, managedTools, managedToolIds, appInitialized, pendingSubTab, theme } from "$lib/features/tools/index.js";
   import {
-    DEFAULT_SKILL_INVENTORY_TTL_MS,
+    invalidateSkillInventory,
     prewarmSkillInventory,
   } from "$lib/features/skills/queries/skillInventoryQuery.js";
   import { appUpdateState, loadAppUpdateState, runAppUpdateCheck } from "$lib/features/appUpdates/index.js";
@@ -56,6 +56,22 @@
   let searchOpen = $state(false);
   let sidebarCollapsed = $state(false);
   let sidebarWidth = $state(200);
+  let windowActive = $state(true);
+  let contentScrolled = $state(false);
+
+  // Only the page's own scroller passes under the toolbar; nested panes keep their own edges.
+  /** @param {Event} event */
+  function trackContentScroll(event) {
+    const target = event.target;
+    if (target instanceof HTMLElement && target.classList.contains("view-scroll-content")) {
+      contentScrolled = target.scrollTop > 0;
+    }
+  }
+
+  $effect(() => {
+    void currentView;
+    contentScrolled = false;
+  });
   const SIDEBAR_COLLAPSED_KEY = "modus.sidebar.collapsed";
   const FOCUS_DISCOVERY_COOLDOWN_MS = 30000;
   const SKILL_INVENTORY_PREWARM_DELAY_MS = 250;
@@ -69,10 +85,6 @@
     "installing",
     "restart_needed",
   ]);
-  const SKILL_INVENTORY_KEEPWARM_INTERVAL_MS = Math.max(
-    15000,
-    Math.floor(DEFAULT_SKILL_INVENTORY_TTL_MS * 0.75)
-  );
   let lastFocusDiscoveryAt = Date.now();
   let lastAppUpdateStartupCheckAt = 0;
   let appUpdateStartupCheckInFlight = false;
@@ -90,16 +102,12 @@
     skillInventoryPrewarmTimer = null;
   }
 
-  function scheduleSkillInventoryPrewarm(delayMs = SKILL_INVENTORY_PREWARM_DELAY_MS) {
+  function scheduleSkillInventoryPrewarm() {
     cancelSkillInventoryPrewarm();
     skillInventoryPrewarmTimer = setTimeout(() => {
       skillInventoryPrewarmTimer = null;
-      void prewarmSkillInventory({ ttl: SKILL_INVENTORY_KEEPWARM_INTERVAL_MS }).finally(() => {
-        if ($appInitialized && !showOnboarding) {
-          scheduleSkillInventoryPrewarm(SKILL_INVENTORY_KEEPWARM_INTERVAL_MS);
-        }
-      });
-    }, delayMs);
+      void prewarmSkillInventory();
+    }, SKILL_INVENTORY_PREWARM_DELAY_MS);
   }
 
   function cancelAppUpdateStartupCheck() {
@@ -242,6 +250,7 @@
     }
 
     async function handleWindowFocus() {
+      windowActive = true;
       if (!$appInitialized || showOnboarding || showNewToolsPrompt) return;
       void requestAppUpdateStartupCheck({ requireReadyUi: true });
       const now = Date.now();
@@ -251,8 +260,9 @@
         const loadedTools = await loadTools();
         if (!cancelled) {
           showNewToolPromptForCandidates(loadedTools || $detectedTools);
-          if ($appInitialized && !showOnboarding && !showNewToolsPrompt) {
-            scheduleSkillInventoryPrewarm();
+          if ($appInitialized && !showOnboarding && !showNewToolsPrompt
+            && currentView === "skills" && !globalRefreshing) {
+            await skillsModuleRef?.refreshIfStale();
           }
         }
       } catch {
@@ -260,14 +270,21 @@
       }
     }
 
+    function handleWindowBlur() {
+      windowActive = false;
+    }
+
     startup();
+    windowActive = document.hasFocus();
     window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("blur", handleWindowBlur);
     return () => {
       cancelled = true;
       cancelSkillInventoryPrewarm();
       cancelAppUpdateStartupCheck();
       cancelAppUpdateKeepwarm();
       window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("blur", handleWindowBlur);
     };
   });
 
@@ -330,6 +347,7 @@
     handledNewToolIds = handled;
     managedToolIds.set(selected);
     appInitialized.set(true);
+    invalidateSkillInventory();
     scheduleSkillInventoryPrewarm();
     startAppUpdateKeepwarm();
     showOnboarding = false;
@@ -366,6 +384,7 @@
     await setManagedTools(merged);
     await persistHandledNewToolIds(promptToolIds);
     managedToolIds.set(merged);
+    invalidateSkillInventory();
     scheduleSkillInventoryPrewarm();
     showNewToolsPrompt = false;
     newToolsDetected = [];
@@ -492,7 +511,7 @@
           {#if $detectedTools.length === 0}
             <div class="onboarding-empty">{$t("onboarding.empty")}</div>
           {:else}
-            <div class="onboarding-list onboarding-list-full">
+            <div class="item-list onboarding-list onboarding-list-full">
               {#each $detectedTools as tool}
                 <button
                   type="button"
@@ -503,7 +522,7 @@
                 >
                   <span class="onboarding-check" aria-hidden="true">
                     {#if onboardingSelections[tool.id]}
-                      <Check size={16} />
+                      <Check size={12} strokeWidth={3} />
                     {/if}
                   </span>
                   <ToolIcon toolId={tool.id} size={16} />
@@ -539,7 +558,7 @@
     >
       <h3><Telescope size={14}/> {$t("onboarding.new_tool_title")}</h3>
       <p class="onboarding-desc">{$t("onboarding.new_tool_desc")}</p>
-      <div class="onboarding-list">
+      <div class="item-list onboarding-list">
         {#each newToolsDetected as tool}
           <button
             class="onboarding-item"
@@ -566,6 +585,7 @@
 <div
   class="app"
   class:sidebar-collapsed={sidebarCollapsed}
+  class:window-inactive={!windowActive}
   aria-hidden={showOnboarding ? "true" : undefined}
   inert={showOnboarding ? true : undefined}
   style={`--current-sidebar-width: ${sidebarCollapsed ? 0 : sidebarWidth}px;`}
@@ -581,7 +601,12 @@
     </button>
   </div>
   <Sidebar bind:collapsed={sidebarCollapsed} bind:sidebarWidth />
-  <main class="main" class:sidebar-collapsed={sidebarCollapsed}>
+  <main
+    class="main"
+    class:sidebar-collapsed={sidebarCollapsed}
+    class:content-scrolled={contentScrolled}
+    onscrollcapture={trackContentScroll}
+  >
 
     <div class="content">
       {#if currentView === "dashboard"}
@@ -648,10 +673,10 @@
     display: flex; height: 100vh; overflow: hidden; background: var(--bg-app);
     --window-toolbar-height: 52px;
     --window-top-row-baseline: calc(var(--window-toolbar-height) / 2);
-    --window-sidebar-toggle-left: clamp(86px, calc(var(--current-sidebar-width, 200px) - 44px), 316px);
-    --window-sidebar-toggle-size: var(--header-ghost-control-size, 32px);
+    --window-sidebar-toggle-left: clamp(92px, calc(var(--current-sidebar-width, 200px) - 44px), 316px);
+    --window-sidebar-toggle-size: var(--toolbar-pill-size);
     --window-chrome-top: calc(var(--window-top-row-baseline) - (var(--window-sidebar-toggle-size) / 2));
-    --collapsed-header-safe-left: clamp(136px, calc(92px + 3vw), 168px);
+    --collapsed-header-safe-left: clamp(148px, calc(104px + 3vw), 168px);
     --collapsed-content-inset-x: clamp(20px, calc(168px - 9vw), 40px);
   }
   .app-window-chrome {
@@ -668,6 +693,8 @@
     position: absolute;
     top: 0;
     left: var(--window-sidebar-toggle-left);
+    width: var(--window-sidebar-toggle-size);
+    height: var(--window-sidebar-toggle-size);
     padding: 0;
     pointer-events: auto;
     -webkit-app-region: no-drag;
@@ -675,21 +702,17 @@
   .main {
     flex: 1; display: flex; flex-direction: column; overflow: hidden;
     background: var(--bg-main);
-    border-radius: 16px 0 0 16px;
-    border-left: 1px solid var(--main-surface-separator);
     margin: 0;
-    transition: border-radius 0.42s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.42s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .main.sidebar-collapsed {
-    border-left-color: transparent;
-    border-radius: 0;
+  .main.content-scrolled :global(.view-fixed-header) {
+    border-bottom-color: var(--border-color);
   }
   .content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 
   :global(.main .view-fixed-header),
   :global(.main .view-scroll-content),
   :global(.main .view-pinned-toolbar) {
-    transition: padding-left 0.42s cubic-bezier(0.22, 1, 0.36, 1), padding-right 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: padding-left 0.42s cubic-bezier(0.22, 1, 0.36, 1), padding-right 0.42s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease;
   }
 
   :global(.main.sidebar-collapsed .view-fixed-header) {
@@ -703,7 +726,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .main,
     :global(.main .view-fixed-header),
     :global(.main .view-scroll-content),
     :global(.main .view-pinned-toolbar) {
@@ -722,10 +744,9 @@
     font-size: 12px;
     font-weight: 500;
     color: var(--color-text-main);
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    background: var(--bg-menu);
+    border-radius: 999px;
+    box-shadow: var(--shadow-popover);
     z-index: 12000;
     pointer-events: none;
     text-align: center;
@@ -742,16 +763,12 @@
     align-items: center;
     justify-content: center;
     z-index: 1000;
-    backdrop-filter: var(--overlay-filter);
-    -webkit-backdrop-filter: var(--overlay-filter);
   }
 
   .onboarding-screen-overlay {
     align-items: stretch;
     justify-content: stretch;
     background: var(--bg-main);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 
   .onboarding-screen {
@@ -789,7 +806,7 @@
     margin: 0;
     font-size: clamp(30px, 3.2vw, 48px);
     line-height: 1.08;
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: 0;
     color: var(--color-text-main);
   }
@@ -797,7 +814,7 @@
   .onboarding-hero-copy p {
     max-width: 720px;
     margin: 16px 0 0;
-    font-size: 16px;
+    font-size: 15px;
     line-height: 1.52;
     color: var(--color-text-muted);
   }
@@ -807,9 +824,8 @@
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     overflow: hidden;
-    background: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: 14px;
+    background: var(--bg-group);
+    border-radius: 12px;
   }
 
   .onboarding-panel-header {
@@ -817,7 +833,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 16px 28px;
+    padding: 12px 12px 8px 16px;
   }
 
   .onboarding-selected-count {
@@ -835,7 +851,7 @@
   .onboarding-panel-action {
     min-height: 30px;
     padding: 0 12px;
-    border: 1px solid var(--border-color);
+    border: 0;
     border-radius: 8px;
     background: var(--bg-subtle);
     color: var(--color-text-muted);
@@ -847,20 +863,16 @@
 
   .onboarding-panel-action:hover {
     background: var(--bg-hover);
-    border-color: var(--border-active);
     color: var(--color-text-main);
   }
 
   .onboarding-panel-action:focus-visible,
   .onboarding-item:focus-visible {
-    outline: 2px solid var(--border-active);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
   .onboarding-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
     margin-bottom: 20px;
   }
 
@@ -868,21 +880,20 @@
     min-height: 0;
     overflow-y: auto;
     margin: 0;
-    padding: 14px 28px 22px;
+    padding: 0 0 4px;
   }
 
   .onboarding-item {
     display: grid;
-    grid-template-columns: 30px 18px minmax(160px, 1fr) minmax(180px, 34%);
+    grid-template-columns: 18px 18px minmax(160px, 1fr) minmax(180px, 34%);
     align-items: center;
     gap: 10px;
-    min-height: 56px;
-    padding: 0 14px;
-    background: var(--bg-main);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
+    min-height: 44px;
+    padding: 0 16px;
+    background: transparent;
+    border: none;
     cursor: pointer;
-    transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    transition: background 0.16s ease;
     font-family: inherit;
     font-size: inherit;
     text-align: left;
@@ -892,34 +903,28 @@
   .onboarding-modal .onboarding-item {
     grid-template-columns: 18px minmax(100px, 1fr) minmax(120px, auto) 16px;
     min-height: 44px;
-    padding: 0 14px;
+    padding: 0 12px;
   }
 
   .onboarding-item:hover {
     background: var(--bg-hover);
-    border-color: var(--border-active);
-  }
-
-  .onboarding-item.selected {
-    border-color: var(--border-active);
-    background: var(--bg-active);
   }
 
   .onboarding-check {
-    width: 24px;
-    height: 24px;
+    width: 18px;
+    height: 18px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     border: 1px solid var(--border-active);
-    border-radius: 7px;
-    color: var(--bg-card);
+    border-radius: 4px;
+    color: var(--accent-contrast);
     background: var(--bg-card);
   }
 
   .onboarding-item.selected .onboarding-check {
-    background: var(--color-text-main);
-    border-color: var(--color-text-main);
+    background: var(--accent);
+    border-color: var(--accent);
   }
 
   .onboarding-name {
@@ -928,7 +933,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--color-text-main);
   }
 
@@ -940,7 +945,7 @@
     font-size: 11px;
     color: var(--color-text-muted);
     opacity: 0.78;
-    font-family: "SF Mono", monospace;
+    font-family: var(--font-mono);
   }
 
   .onboarding-empty {
@@ -958,9 +963,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 24px;
-    padding: 0 72px;
+    padding: 0 80px;
     border-top: 1px solid var(--border-color);
-    background: var(--bg-panel);
   }
 
   .onboarding-footer span {
@@ -978,8 +982,7 @@
 
   .onboarding-modal {
     background: var(--bg-modal);
-    border: 1px solid var(--border-modal);
-    border-radius: 16px;
+    border-radius: var(--radius-window);
     padding: 32px;
     max-width: 520px;
     width: 90%;
@@ -992,7 +995,7 @@
   }
 
   .onboarding-modal h3 {
-    font-size: 16px;
+    font-size: 15px;
     color: var(--color-text-main);
     margin: 0 0 8px;
     display: flex;
@@ -1018,7 +1021,7 @@
     }
 
     .onboarding-item {
-      grid-template-columns: 30px 18px minmax(120px, 1fr) minmax(120px, 32%);
+      grid-template-columns: 18px 18px minmax(120px, 1fr) minmax(120px, 32%);
     }
   }
 
@@ -1027,8 +1030,5 @@
   :global(.lucide) { display: block; flex-shrink: 0; }
   @keyframes spin { 100% { transform: rotate(360deg); } }
   /* Overlay */
-  :global([data-theme="dark"]) .main {
-    background: var(--bg-main);
-  }
 
 </style>

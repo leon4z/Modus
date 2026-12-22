@@ -196,12 +196,10 @@
     font-size: 11px;
     font-weight: 600;
     color: var(--color-text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
   }
 
   .section-title.blocked {
-    color: #f59e0b;
+    color: var(--color-warning);
   }
 
   .overview-grid,
@@ -219,9 +217,8 @@
     gap: 10px;
     align-items: start;
     padding: 8px 10px;
-    border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: var(--bg-hover);
+    background: var(--bg-group);
     font-size: 12px;
   }
 
@@ -244,16 +241,15 @@
   }
 
   .confirmation-group {
-    border: 1px solid var(--border-color);
     border-radius: 8px;
     overflow: hidden;
-    background: var(--bg-card);
+    background: var(--bg-group);
   }
 
   .group-header {
     width: 100%;
     border: 0;
-    background: var(--bg-hover);
+    background: transparent;
     color: var(--color-text-main);
     padding: 8px 10px;
     display: flex;
@@ -293,7 +289,7 @@
   }
 
   .confirmation-row.danger {
-    background: rgba(239, 68, 68, 0.07);
+    background: color-mix(in srgb, var(--color-danger) 7%, transparent);
   }
 
   .path {
@@ -301,7 +297,7 @@
     align-items: flex-start;
     gap: 6px;
     color: var(--color-text-muted);
-    font-family: "SF Mono", "Cascadia Code", "Fira Code", monospace;
+    font-family: var(--font-mono);
     line-height: 1.45;
   }
 
@@ -331,13 +327,11 @@
     border-radius: 999px;
     color: var(--color-text-muted);
     background: var(--bg-hover);
-    border: 1px solid var(--border-color);
   }
 
   .badge.risk {
-    color: #f59e0b;
-    border-color: rgba(245, 158, 11, 0.24);
-    background: rgba(245, 158, 11, 0.08);
+    color: var(--color-warning);
+    background: color-mix(in srgb, var(--color-warning) 8%, transparent);
   }
 
   .notice {
@@ -348,9 +342,8 @@
   }
 
   .notice.warning {
-    color: #fbbf24;
-    background: rgba(251, 191, 36, 0.08);
-    border: 1px solid rgba(251, 191, 36, 0.18);
+    color: var(--color-warning);
+    background: color-mix(in srgb, var(--color-warning) 8%, transparent);
   }
 
   .preview-note,

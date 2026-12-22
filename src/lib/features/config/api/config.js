@@ -20,7 +20,10 @@ export async function readConfigFile(toolId, fileId) {
  * @param {string} toolId
  * @param {string} fileId
  * @param {string} content
+ * @param {string} [expectedRevision]
  */
-export async function saveConfigFile(toolId, fileId, content) {
-  return invoke("save_config_file", { toolId, fileId, content });
+export async function saveConfigFile(toolId, fileId, content, expectedRevision) {
+  return invoke("save_config_file", {
+    toolId, fileId, content, ...(expectedRevision ? { expectedRevision } : {}),
+  });
 }

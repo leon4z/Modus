@@ -2,7 +2,8 @@
 
 use crate::adapters::ToolAdapter;
 use crate::platform::tool_adapters::declared::{
-    directory_diagnostics, file_diagnostics, DeclaredCapability, DeclaredToolAdapter,
+    directory_diagnostics, existing_rule, file_diagnostics, native_user_source, DeclaredCapability,
+    DeclaredToolAdapter,
 };
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityFormat,
@@ -11,6 +12,8 @@ use crate::platform::tool_capabilities::{
 };
 use crate::platform::tool_catalog::registry;
 use std::path::{Path, PathBuf};
+
+pub(crate) const INSTRUCTION_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
     let definition = registry::definition("opencode").expect("missing OpenCode catalog definition");
@@ -22,6 +25,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
             definition.config_dir.resolve_path(home),
             capabilities(home),
         )
+        .with_existing_rules(instruction_files)
         .with_skills_dir(home.join(".config/opencode/skills"))
         .with_generic_skills(true)
         .with_mac_app(home, "ai.opencode.desktop", None)
@@ -30,7 +34,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
 }
 
 fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
-    vec![
+    let mut result = vec![
         capability(
             "global-rule",
             ToolCapabilityKind::Rule,
@@ -55,19 +59,6 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
                     ToolCapabilityAction::Inject,
                 ],
             ),
-        ),
-        capability(
-            "instructions-config",
-            ToolCapabilityKind::Rule,
-            ToolCapabilityScope::Global,
-            ToolCapabilityAccess::ReadOnly,
-            ToolCapabilityFormat::Jsonc,
-            home.join(".config/opencode/opencode.jsonc#instructions"),
-            "Instructions",
-            file_diagnostics(),
-            "OpenCode instructions can reference custom files and globs; Modus treats the config fragment as read-only source evidence, not a fixed rule directory.",
-            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-            vec![],
         ),
         capability(
             "project-agents-md",
@@ -130,53 +121,212 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
                 ],
             ),
         ),
-        capability(
-            "mcp-config",
-            ToolCapabilityKind::Mcp,
+    ];
+    let dir = home.join(".config/opencode");
+    for (name, instructions_id) in INSTRUCTION_CONFIGS
+        .into_iter()
+        .zip(["json-instructions", "instructions-config"])
+    {
+        result.push(capability(
+            instructions_id,
+            ToolCapabilityKind::Rule,
             ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Writable,
+            ToolCapabilityAccess::ReadOnly,
             ToolCapabilityFormat::Jsonc,
-            home.join(".config/opencode/opencode.jsonc#mcp"),
-            "MCP configuration",
+            dir.join(format!("{name}#instructions")),
+            "Instructions",
             file_diagnostics(),
-            "OpenCode MCP config fragment in the user config was verified locally with a no-secret stdio server probe.",
+            "OpenCode instructions are references, not a rule directory or injection target.",
             ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-            runtime_action_gates(
-                "OpenCode MCP configuration",
-                "~/.config/opencode/opencode.jsonc#mcp",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                ],
-            ),
+            vec![],
+        ));
+    }
+    // Legacy config.json is still managed by MCP and Config only.
+    for (name, mcp_id, config_id) in [
+        ("config.json", "legacy-mcp", "legacy-config"),
+        ("opencode.json", "json-mcp", "json-config"),
+        ("opencode.jsonc", "mcp-config", "ordinary-config"),
+    ] {
+        for (id, kind, suffix) in [
+            (mcp_id, ToolCapabilityKind::Mcp, "#mcp"),
+            (config_id, ToolCapabilityKind::OrdinaryConfig, ""),
+        ] {
+            result.push(capability(
+                id,
+                kind,
+                ToolCapabilityScope::Global,
+                ToolCapabilityAccess::Writable,
+                ToolCapabilityFormat::Jsonc,
+                dir.join(format!("{name}{suffix}")),
+                name,
+                file_diagnostics(),
+                "OpenCode merges user configuration sources in order. Edits target one source.",
+                ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
+                runtime_action_gates(
+                    "OpenCode user configuration",
+                    &format!("~/.config/opencode/{name}{suffix}"),
+                    &[
+                        ToolCapabilityAction::View,
+                        ToolCapabilityAction::Read,
+                        ToolCapabilityAction::Diagnose,
+                        ToolCapabilityAction::Edit,
+                        ToolCapabilityAction::Save,
+                    ],
+                ),
+            ));
+        }
+    }
+    // V2 imports V1 settings once. Neither is a layer of the main config.
+    for (id, file, label, format) in [
+        (
+            "opencode-cli",
+            "cli.json",
+            "V2 · cli.json",
+            ToolCapabilityFormat::Json,
         ),
-        capability(
-            "ordinary-config",
+        (
+            "opencode-tui-jsonc",
+            "tui.jsonc",
+            "V1 · tui.jsonc",
+            ToolCapabilityFormat::Jsonc,
+        ),
+        (
+            "opencode-tui",
+            "tui.json",
+            "V1 · tui.json",
+            ToolCapabilityFormat::Jsonc,
+        ),
+    ] {
+        result.push(native_user_source(
+            id,
             ToolCapabilityKind::OrdinaryConfig,
             ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::Jsonc,
-            home.join(".config/opencode/opencode.jsonc"),
-            "Config",
-            file_diagnostics(),
-            "OpenCode user configuration file; local install uses opencode.jsonc and probes confirmed runtime behavior.",
-            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-            runtime_action_gates(
-                "OpenCode user configuration",
-                "~/.config/opencode/opencode.jsonc",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                ],
-            ),
-        ),
-    ]
+            format,
+            &dir.join(file),
+            label,
+            &[ToolCapabilityAction::Edit, ToolCapabilityAction::Save],
+        ));
+    }
+    result
+}
+
+fn instruction_files(dir: &Path) -> Vec<crate::adapters::ToolCapability> {
+    use crate::platform::config_writeback::Snapshot;
+    use crate::platform::tool_capabilities::parse_json_value_for_format;
+    use crate::platform::tool_catalog::availability;
+
+    let Some(home) = dir.parent().and_then(Path::parent) else {
+        return vec![];
+    };
+    if !availability::is_available("opencode") || !Snapshot::is_direct(dir) {
+        return vec![];
+    }
+    let protected = availability::ProtectedSources::current();
+    let foreign = std::cell::LazyCell::new(|| availability::other_user_roots(home, "opencode"));
+    let mut paths = std::collections::BTreeSet::new();
+    for file in INSTRUCTION_CONFIGS {
+        let source = dir.join(file);
+        if !source
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024)
+            || protected.blocks(&source, false)
+        {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&source) else {
+            continue;
+        };
+        let Ok(config) = parse_json_value_for_format(&ToolCapabilityFormat::Jsonc, &raw) else {
+            continue;
+        };
+        let Some(entries) = config.get("instructions").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for entry in entries.iter().filter_map(|v| v.as_str()) {
+            // Relative entries depend on the active project. Never fetch URLs or
+            // traverse a directory pattern while inspecting global instructions.
+            let path = match entry.strip_prefix("~/") {
+                Some(rel) if Path::new(rel).is_relative() => home.join(rel),
+                _ => PathBuf::from(entry),
+            };
+            if !path.is_absolute()
+                || !path.starts_with(home)
+                || entry.contains(['#', '$', '\0'])
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+            {
+                continue;
+            }
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.to_ascii_lowercase().ends_with(".md")
+                || parent.to_string_lossy().contains(['*', '?', '['])
+                || !Snapshot::is_direct(parent)
+            {
+                continue;
+            }
+            if !name.contains(['*', '?', '[']) {
+                paths.insert(path);
+                continue;
+            }
+            if parent == home || protected.blocks(parent, true) || foreign(parent, true) {
+                continue;
+            }
+            let Ok(pattern) = glob::Pattern::new(name) else {
+                continue;
+            };
+            let Ok(files) = std::fs::read_dir(parent) else {
+                continue;
+            };
+            for f in files.flatten() {
+                if f.file_name()
+                    .to_str()
+                    .is_some_and(|s| !s.starts_with('.') && pattern.matches(s))
+                {
+                    paths.insert(f.path());
+                }
+            }
+        }
+    }
+    let Ok(canonical_home) = home.canonicalize() else {
+        return vec![];
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    if let Ok(primary) = dir.join("AGENTS.md").canonicalize() {
+        seen.insert(primary);
+    }
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            if !path.symlink_metadata().ok()?.is_file()
+                || protected.blocks(&path, false)
+                || foreign(&path, false)
+            {
+                return None;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if path.symlink_metadata().ok()?.nlink() != 1 {
+                    return None;
+                }
+            }
+            // Use the actual case on case-insensitive volumes, retaining the
+            // original home prefix (macOS may expose it via /var).
+            let real = path.canonicalize().ok()?;
+            if !seen.insert(real.clone()) {
+                return None;
+            }
+            let path = home.join(real.strip_prefix(&canonical_home).ok()?);
+            let label = format!("~/{}", path.strip_prefix(home).ok()?.to_str()?);
+            existing_rule(format!("instructions-{label}"), label, &path)
+        })
+        .collect()
 }
 
 fn capability(
@@ -212,6 +362,59 @@ fn capability(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn referenced_rules_are_existing_local_files_rechecked_on_save() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let tool = super::create(home);
+        let dir = home.join(".config/opencode");
+        let rules = home.join("rules");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&rules).unwrap();
+        let a = rules.join("a.md");
+        let b = rules.join("b.md");
+        fs::write(&a, "first").unwrap();
+        fs::write(&b, "second").unwrap();
+        fs::write(rules.join("other.txt"), "skip").unwrap();
+        fs::write(home.join("skip.md"), "skip").unwrap();
+        fs::hard_link(home.join("skip.md"), rules.join("alias.md")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&b, rules.join("0-linked.md")).unwrap();
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        fs::write(home.join(".claude/CLAUDE.md"), "private").unwrap();
+        fs::write(
+            dir.join("opencode.json"),
+            r#"{"instructions":["~/.claude/CLAUDE.md","~/rules/A.md"]}"#,
+        )
+        .unwrap();
+        let config = dir.join("opencode.jsonc");
+        fs::write(
+            &config,
+            format!(
+                r#"{{// comment
+            "instructions":["~/rules/a.md", "{}/*.md", "skip.md", "~/rules/../skip.md",
+                "https://example.invalid/ignore.md","~/rules/other.txt","~/rules/missing.md"],}}"#,
+                rules.display()
+            ),
+        )
+        .unwrap();
+        let found = tool.read_rules().unwrap();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|r| r.content == "second"));
+        assert!(tool
+            .write_rule(rules.join("missing.md").to_str().unwrap(), "no")
+            .is_err());
+        tool.write_rule(a.to_str().unwrap(), "updated").unwrap();
+        assert_eq!(fs::read_to_string(&a).unwrap(), "updated");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "second");
+        fs::write(&config, "{}").unwrap();
+        fs::remove_file(dir.join("opencode.json")).unwrap();
+        assert!(tool.read_rules().unwrap().is_empty());
+        assert!(tool.write_rule(a.to_str().unwrap(), "stale").is_err());
+        assert_eq!(fs::read_to_string(a).unwrap(), "updated");
+    }
+
     use super::*;
     use crate::platform::tool_capabilities::capability_projections::{
         project_capabilities, ToolCapabilityAction as ProjectedAction,

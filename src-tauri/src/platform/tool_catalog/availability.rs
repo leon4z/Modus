@@ -43,6 +43,10 @@ impl Policy {
     }
 
     fn is_available(&self, id: &str) -> bool {
+        // Keep old preferences dormant without applying them to TRAE or custom tools.
+        if matches!(id.trim(), "trae-solo" | "trae_solo" | "trae-solo-cn" | "trae_solo_cn") {
+            return false;
+        }
         registry::definition(id)
             .is_none_or(|definition| !self.suspended && !self.disabled.contains(definition.id))
     }
@@ -209,6 +213,52 @@ fn saved_paths(config: &AppConfig, id: &str) -> Vec<PathBuf> {
     paths
 }
 
+// Files named by another client's configuration are references, not an
+// ownership transfer. Include inactive tools and custom locations here.
+pub(crate) fn other_user_roots(home: &Path, owner: &str) -> impl Fn(&Path, bool) -> bool {
+    let config = crate::platform::config::load_config();
+    let mut roots = vec![
+        home.join(".agents"),
+        home.join(".gemini"),
+        home.join(".grok"),
+        home.join("Library/Application Support"),
+        crate::platform::env::generic_skills_dir(),
+    ];
+    for tool in registry::definitions()
+        .iter()
+        .filter(|tool| tool.id != owner)
+    {
+        roots.extend(declared_paths(tool, home));
+        roots.extend(saved_paths(&config, tool.id));
+    }
+    for tool in &config.custom_tools {
+        roots.extend(
+            [
+                &tool.config_dir,
+                &tool.rule_directory,
+                &tool.global_rule_file,
+                &tool.rule_file,
+                &tool.skills_dir,
+                &tool.tool_config,
+                &tool.mcp_config,
+            ]
+            .into_iter()
+            .filter_map(|v| source_path(v)),
+        );
+    }
+    let roots: BTreeSet<_> = roots
+        .into_iter()
+        .filter(|p| p.is_absolute())
+        .map(|p| resolved_source(&p))
+        .collect();
+    move |path: &Path, directory: bool| {
+        let path = resolved_source(path);
+        roots
+            .iter()
+            .any(|root| path.starts_with(root) || (directory && root.starts_with(&path)))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ProtectedSources {
     roots: Vec<PathBuf>,
@@ -344,6 +394,25 @@ pub(crate) fn with_test_policy<T>(content: &str, f: impl FnOnce() -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removed_trae_ids_stay_inactive_without_losing_saved_preferences() {
+        use crate::platform::tool_catalog::normalization::normalize_config;
+
+        for id in ["trae-solo", "trae_solo", "trae-solo-cn", "trae_solo_cn"] {
+            assert!(registry::definition(id).is_none());
+            assert!(!is_available(id));
+            assert!(retain_selections(&[], vec![id.into()]).is_empty());
+            let mut config = AppConfig::default();
+            config.managed_tools = vec![id.into()];
+            config.tool_paths.entry(id.into()).or_default().config_dir = "/old".into();
+            normalize_config(&mut config);
+            assert_eq!(config.tool_paths[id].config_dir, "/old");
+            assert_eq!(retain_selections(&config.managed_tools, vec!["trae".into()]), ["trae", id]);
+            assert!(!config.tool_paths.contains_key("trae"));
+            assert!(!config.tool_paths.contains_key("trae-cn"));
+        }
+    }
 
     #[test]
     fn bundled_builtin_tool_policy_is_valid() {

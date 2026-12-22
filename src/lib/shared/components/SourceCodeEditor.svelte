@@ -13,6 +13,7 @@
   import {
     bracketMatching,
     defaultHighlightStyle,
+    HighlightStyle,
     indentOnInput,
     StreamLanguage,
     syntaxHighlighting,
@@ -85,6 +86,29 @@
     provide: (field) => EditorView.decorations.from(field),
   });
 
+  // CodeMirror's stock syntax colors only suit light backgrounds, so map them to themed variables.
+  const SYNTAX_COLORS = /** @type {Record<string, string>} */ ({
+    "#404740": "var(--color-text-muted)",
+    "#940": "var(--color-text-muted)",
+    "#a11": "var(--code-string)",
+    "#e40": "var(--code-string)",
+    "#708": "var(--code-keyword)",
+    "#219": "var(--code-keyword)",
+    "#164": "var(--code-literal)",
+    "#085": "var(--code-literal)",
+    "#167": "var(--code-literal)",
+    "#256": "var(--code-literal)",
+    "#00f": "var(--code-name)",
+    "#30a": "var(--code-name)",
+    "#00c": "var(--code-name)",
+    "#f00": "var(--color-danger)",
+  });
+  const syntaxStyle = HighlightStyle.define(defaultHighlightStyle.specs.map((spec) => ({
+    ...spec,
+    ...(spec.color ? { color: SYNTAX_COLORS[spec.color] || spec.color } : {}),
+    ...(spec.fontWeight ? { textDecoration: "none" } : {}),
+  })));
+
   const editorTheme = EditorView.theme(
     {
       "&": {
@@ -99,7 +123,7 @@
         outline: "none",
       },
       ".cm-scroller": {
-        fontFamily: "SFMono-Regular, Consolas, monospace",
+        fontFamily: "var(--font-mono)",
         fontSize: "13px",
         fontWeight: "400",
         lineHeight: "1.75",
@@ -308,7 +332,7 @@
       rectangularSelection(),
       crosshairCursor(),
       highlightActiveLine(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      syntaxHighlighting(syntaxStyle, { fallback: true }),
       search({ top: true }),
       externalSearchHighlightField,
       EditorView.lineWrapping,

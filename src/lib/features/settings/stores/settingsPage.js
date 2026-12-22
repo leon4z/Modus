@@ -2,4 +2,5 @@
 import { writable } from "svelte/store";
 
 export const activeSettingsTab = writable("general");
+/** @type {import("svelte/store").Writable<string | null>} */
 export const focusedSettingsToolId = writable(null);

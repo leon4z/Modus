@@ -25,6 +25,7 @@ pub struct SkillOverviewItem {
 pub enum SkillStatus {
     NoVariant,
     VariantNotInstalled,
+    DirectRead,
     VariantInstalledCopy,
     VariantInstalledSymlink,
     VariantDrifted,
@@ -42,6 +43,8 @@ pub struct SkillSourceEntry {
     pub updated_at: Option<String>,
     pub content_hash: Option<String>,
     pub symlink_target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_link_target: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -55,6 +58,8 @@ pub struct ToolSkillStatus {
     pub updated_at: Option<String>,
     pub content_hash: Option<String>,
     pub symlink_target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_link_target: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SkillSourceEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +73,7 @@ pub struct SkillEntry {
     pub display_name: String,
     pub description: String,
     pub path: Option<String>,
+    pub shared_sources: Vec<SkillSourceEntry>,
     pub tool_statuses: Vec<ToolSkillStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<crate::adapters::skills::SkillPackageInfo>,

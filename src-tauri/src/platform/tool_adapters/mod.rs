@@ -29,22 +29,30 @@ use crate::platform::tool_capabilities::skills::{McpServerInfo, SkillInfo};
 pub struct ToolPresence {
     pub detected: bool,
     pub app_detected: bool,
+    pub ide_detected: bool,
     pub cli_detected: bool,
     pub label: String,
 }
 
 impl ToolPresence {
     pub fn from_presence(app_detected: bool, cli_detected: bool) -> Self {
-        let label = match (app_detected, cli_detected) {
-            (true, true) => "APP+CLI",
-            (true, false) => "APP",
-            (false, true) => "CLI",
-            (false, false) => "",
-        }
-        .to_string();
+        Self::from_clients(app_detected, false, cli_detected)
+    }
+
+    pub fn from_clients(app_detected: bool, ide_detected: bool, cli_detected: bool) -> Self {
+        let label = [
+            app_detected.then_some("APP"),
+            ide_detected.then_some("IDE"),
+            cli_detected.then_some("CLI"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("+");
         Self {
-            detected: app_detected || cli_detected,
+            detected: app_detected || ide_detected || cli_detected,
             app_detected,
+            ide_detected,
             cli_detected,
             label,
         }
@@ -54,6 +62,7 @@ impl ToolPresence {
         Self {
             detected,
             app_detected: false,
+            ide_detected: false,
             cli_detected: false,
             label: String::new(),
         }
@@ -121,6 +130,10 @@ pub trait ToolAdapter: Send + Sync {
         false
     }
 
+    fn capabilities_with_apps(&self, _apps: &MacAppInventory) -> Vec<ToolCapability> {
+        self.capabilities()
+    }
+
     /// Product capability declarations used to gate read/write/diagnostic behavior.
     fn capabilities(&self) -> Vec<ToolCapability> {
         let mut capabilities = vec![];
@@ -185,7 +198,7 @@ where
         .any(|path| is_executable_file(&path.join(command)))
 }
 
-fn command_search_paths() -> impl Iterator<Item = PathBuf> {
+pub(crate) fn command_search_paths() -> impl Iterator<Item = PathBuf> {
     unique_command_paths(path_env_command_dirs().chain(fallback_command_dirs()))
 }
 

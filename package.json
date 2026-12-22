@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "docs:check": "node scripts/check-docs.js",
+    "docs:check": "node --test scripts/check-docs.test.js && node scripts/check-docs.js",
     "src:check": "node scripts/check-src-structure.js",
     "updater:check-config": "node scripts/check-updater-config.js",
     "updater:manifest": "node scripts/create-updater-manifest.js",
@@ -25,7 +25,7 @@
     "tauri:build:pre-release": "node scripts/tauri-edition.js pre-release build --config src-tauri/tauri.pre-release.conf.json",
     "check:warning:incremental": "node scripts/check-warning-incremental.js",
     "check:warning:baseline:update": "node scripts/check-warning-incremental.js --update-baseline",
-    "verify": "npm test && (cd src-tauri && cargo test --quiet) && npm run check:incremental && npm run check:warning:incremental && npm run docs:check && npm run src:check && npm run updater:check-config"
+    "verify": "npm test && (cd src-tauri && cargo test --quiet) && npm run check:incremental && npm run check:warning:incremental && npm run docs:check && npm run src:check && npm run updater:check-config && npm run build"
   },
   "license": "MIT",
   "dependencies": {

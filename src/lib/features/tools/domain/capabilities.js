@@ -1,5 +1,12 @@
 // Purpose: Shared frontend interpretation helpers for tool capability metadata.
 
+export const workBuddyToolIds = ["workbuddy", "workbuddy-ai"];
+
+/** @param {string} toolId */
+export function isWorkBuddy(toolId) {
+  return workBuddyToolIds.includes(toolId);
+}
+
 const readableAccessStates = new Set(["writable", "read_only", "readable"]);
 
 /** @param {string} toolId */
@@ -193,7 +200,7 @@ function skillToolDirectoryActions(capability, sourceRole, toolId) {
     "link",
     "sync",
   ];
-  if (sourceRole === "tool_directory" && canWriteCapability(capability) && !usesBoundedUserSources(toolId)) {
+  if (sourceRole === "tool_directory" && canWriteCapability(capability) && capability.id !== "trae-cli-skills" && !usesBoundedUserSources(toolId)) {
     for (const action of ["install", "link", "uninstall"]) {
       if (!actions.includes(action)) actions.push(action);
     }
@@ -388,23 +395,34 @@ function getUserConfiguredGlobalRuleTarget(tool) {
 /**
  * @param {any} tool
  */
-function getCertifiedRuleDirectory(tool) {
-  const nativeProjection = listCapabilityProjections(tool, "rules").find((candidate) => (
-    candidate.sourceRole === "native_file_source"
-    && (!candidate.exclusionReason
-      || (tool?.id === "antigravity-2" && projectionAllowsAction(candidate, "view")))
-    && candidate.evidence?.source_confidence !== "user_configured"
-    && Boolean(candidate.evidence?.source_path)
-    && projectionIsDirectorySource(candidate)
-  ));
-  if (nativeProjection) {
-    return {
-      type: "directory",
-      path: stripSourcePath(nativeProjection.evidence?.source_path || ""),
-      projection: nativeProjection,
-    };
+function nativeRuleSources(tool) {
+  /** @type {Map<string, string>} */
+  const directories = new Map();
+  let hasFixedFiles = false;
+  for (const candidate of listCapabilityProjections(tool, "rules")) {
+    if (candidate.sourceRole !== "native_file_source"
+      || candidate.evidence?.source_confidence === "user_configured"
+      || !projectionHasRuleSourcePath(candidate)) continue;
+    if (projectionIsDirectorySource(candidate)) {
+      if (!candidate.exclusionReason || (tool?.id === "antigravity-2" && projectionAllowsAction(candidate, "view"))) {
+        const path = capabilityPath(candidate.evidence);
+        const key = normalizedComparablePath(path);
+        if (!directories.has(key)) directories.set(key, path);
+      }
+    } else if (projectionAllowsAction(candidate, "view") || projectionAllowsAction(candidate, "save")) {
+      hasFixedFiles = true;
+    }
   }
-  return null;
+  // Settings shows the default folder even if only a secondary workspace exists.
+  // Rules discovers all sources independently from the original capabilities.
+  const root = normalizedComparablePath(tool?.default_config_dir || tool?.config_dir || "");
+  if (root && tool?.id === "openclaw") {
+    return { directories: [`${root}/workspace`], hasFixedFiles };
+  }
+  if (root && tool?.id === "cursor" && directories.size) {
+    return { directories: [`${root}/rules`], hasFixedFiles };
+  }
+  return { directories: [...directories.values()], hasFixedFiles };
 }
 
 /**
@@ -420,9 +438,11 @@ export function summarizeRuleSourceState(tool, overrides = {}) {
   const overrideGlobalRuleFile = usesBoundedUserSources(tool?.id) && !certifiedGlobalRuleFile ? "" : normalizedOptionalPath(
     override.customGlobalRuleTarget ?? override.custom_global_rule_target
   ) || getUserConfiguredGlobalRuleTarget(tool);
-  const certifiedRuleSource = getCertifiedRuleDirectory(tool);
-  const sourceType = customRuleSourcePath || certifiedRuleSource?.path ? "directory" : "";
-  const sourcePath = customRuleSourcePath || certifiedRuleSource?.path || "";
+  const native = nativeRuleSources(tool);
+  const sourcePaths = customRuleSourcePath ? [customRuleSourcePath] : native.directories;
+  // The editor takes one path. Displaying several roots must never combine them into an override.
+  const sourcePath = sourcePaths[0] || "";
+  const sourceType = sourcePath ? "directory" : "";
   const globalRuleFile = overrideGlobalRuleFile || certifiedGlobalRuleFile;
   const hasUserOverride = Boolean(customRuleSourcePath || overrideGlobalRuleFile);
 
@@ -430,12 +450,14 @@ export function summarizeRuleSourceState(tool, overrides = {}) {
     supported: Boolean(sourcePath || certifiedGlobalRuleFile),
     sourceType,
     sourcePath,
+    sourcePaths,
+    hasFixedRuleFiles: Boolean(certifiedGlobalRuleFile || native.hasFixedFiles),
     globalRuleFile,
     overrideRuleSourcePath: customRuleSourcePath,
     overrideRuleSourceType: customRuleSourcePath ? "directory" : "",
     overrideGlobalRuleFile,
-    certifiedRuleSourcePath: certifiedRuleSource?.path || "",
-    certifiedRuleSourceType: certifiedRuleSource?.type || "",
+    certifiedRuleSourcePath: native.directories[0] || "",
+    certifiedRuleSourceType: native.directories.length ? "directory" : "",
     certifiedGlobalRuleFile,
     source: hasUserOverride ? "user_override" : sourcePath || certifiedGlobalRuleFile ? "certified_default" : "missing",
     missingGlobalRuleTarget: !globalRuleFile,
@@ -628,7 +650,8 @@ export function getRulePromptDecision(tool, input = {}) {
     }
     if (effectiveTarget) return noRulePrompt;
     if (filelessCapability) return { kind: "exception", reason: "unsupported_rule_management", capability: filelessCapability };
-    if (hasDirectorySource && !hasSingleFileSource) return { kind: "context", reason: "global_rule_file_unsupported" };
+    const hasGlobalTarget = normalSources.some((projection) => projection.sourceRole === "global_target");
+    if (hasDirectorySource && !hasGlobalTarget) return { kind: "context", reason: "global_rule_file_unsupported" };
     if (unknownProjection) return { kind: "exception", reason: "unsupported_rule_management", capability: unknownProjection.evidence };
     if (unsupportedFormatProjection) return { kind: "exception", reason: "unsupported_rule_format", capability: unsupportedFormatProjection.evidence };
     if (unsupportedProjection) return { kind: "exception", reason: "unsupported_rule_management", capability: unsupportedProjection.evidence };

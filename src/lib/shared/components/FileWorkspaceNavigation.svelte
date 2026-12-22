@@ -3,6 +3,12 @@
   import { AlertTriangle, FileCode, FileText, Folder, FolderOpen } from "lucide-svelte";
   let {
     title = "Files",
+    /** @type {import("svelte").Snippet | undefined} */
+    headerActions = undefined,
+    /** @type {import("svelte").Snippet | undefined} */
+    inlineRow = undefined,
+    inlineParent = "",
+    replacePath = "",
     items = [],
     onToggle = () => {},
     onSelect = () => {},
@@ -77,14 +83,21 @@
 </script>
 
 <div class="file-workspace-nav">
-  <div class="file-workspace-nav__header">{title}</div>
+  <div class="file-workspace-nav__header">
+    {title}
+    {@render headerActions?.()}
+  </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="file-workspace-nav__list" oncontextmenu={handleBlankContextMenu}>
+    {#if !replacePath && !inlineParent}{@render inlineRow?.()}{/if}
     {#each items as item (item.id)}
-      {#if item.kind === "directory" || item.kind === "root"}
+      {#if replacePath && replacePath === item.path}
+        {@render inlineRow?.()}
+      {:else if item.kind === "directory" || item.kind === "root"}
         <button
           type="button"
           class="file-workspace-nav__row file-workspace-nav__row--directory"
+          class:file-workspace-nav__row--selected={item.selected}
           class:file-workspace-nav__row--root={item.kind === "root"}
           style={`--file-workspace-row-padding: ${rowPadding(item)}`}
           aria-label={item.ariaLabel || itemTitle(item)}
@@ -106,6 +119,7 @@
             <span class="file-workspace-nav__meta">{item.meta}</span>
           {/if}
         </button>
+        {#if !replacePath && inlineParent && inlineParent === item.path}{@render inlineRow?.()}{/if}
       {:else}
         <button
           type="button"
@@ -130,10 +144,10 @@
           </span>
           <span class="file-workspace-nav__main">
             <span class="file-workspace-nav__label">{item.label}</span>
+            {#if item.meta}
+              <span class="file-workspace-nav__meta">{item.meta}</span>
+            {/if}
           </span>
-          {#if item.meta}
-            <span class="file-workspace-nav__meta">{item.meta}</span>
-          {/if}
         </button>
       {/if}
     {/each}
@@ -147,7 +161,7 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-elevated-subtle);
+    background: var(--bg-group);
   }
 
   .file-workspace-nav__header {
@@ -158,9 +172,8 @@
     align-items: center;
     padding: 8px 14px;
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--color-text-muted);
-    border-bottom: 1px solid var(--border-color);
     box-sizing: border-box;
   }
 
@@ -173,15 +186,15 @@
 
   .file-workspace-nav__row {
     width: 100%;
-    min-height: 38px;
+    min-height: 32px;
     display: flex;
     align-items: center;
     gap: 9px;
-    padding: 6px 8px 6px var(--file-workspace-row-padding);
+    padding: 4px 8px 4px var(--file-workspace-row-padding);
     border: 0;
     border-radius: 8px;
     background: transparent;
-    color: var(--color-text-muted);
+    color: var(--color-text-main);
     text-align: left;
     cursor: pointer;
     box-sizing: border-box;
@@ -193,7 +206,7 @@
   }
 
   .file-workspace-nav__row:focus-visible {
-    outline: 2px solid var(--border-active);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
@@ -203,17 +216,16 @@
   }
 
   .file-workspace-nav__row--selected {
-    background: var(--bg-card);
-    color: var(--color-text-main);
-    box-shadow: var(--shadow-soft);
+    background: var(--accent);
+    color: var(--accent-contrast);
   }
 
   .file-workspace-nav__row--abnormal {
-    color: #b45309;
+    color: var(--color-warning);
   }
 
   .file-workspace-nav__row--root {
-    font-weight: 650;
+    font-weight: 600;
   }
 
   .file-workspace-nav__folder-icon,
@@ -231,9 +243,13 @@
     color: var(--color-text-muted);
   }
 
-  .file-workspace-nav__row:hover .file-workspace-nav__folder-icon,
-  .file-workspace-nav__row--selected .file-workspace-nav__file-icon {
-    color: var(--color-text-main);
+  .file-workspace-nav__row--selected:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--accent-contrast);
+  }
+
+  .file-workspace-nav__row--selected :is(.file-workspace-nav__folder-icon, .file-workspace-nav__file-icon, .file-workspace-nav__meta) {
+    color: inherit;
   }
 
   .file-workspace-nav__main {
@@ -241,6 +257,12 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+  }
+
+  :global(.window-inactive) .file-workspace-nav__row--selected,
+  :global(.window-inactive) .file-workspace-nav__row--selected:hover:not(:disabled) {
+    background: var(--sidebar-item-inactive);
+    color: var(--color-text-main);
   }
 
   .file-workspace-nav__label,
@@ -253,13 +275,18 @@
 
   .file-workspace-nav__label {
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 400;
   }
 
   .file-workspace-nav__meta {
     flex: 0 0 auto;
     max-width: 72px;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--color-text-muted);
+  }
+
+  .file-workspace-nav__main .file-workspace-nav__meta {
+    max-width: 100%;
+    margin-top: 2px;
   }
 </style>
