@@ -48,6 +48,15 @@ function expectAnyCssBlockToContain(source, marker, expected) {
 }
 
 describe("button visual system", () => {
+  it("keeps the skill toolbar menus clickable inside the draggable header", () => {
+    const appCss = readSource("src/app.css");
+    const skills = readSource("src/lib/features/skills/components/SkillsModule.svelte");
+
+    // The header passes the pointer through, so menus that open from it must opt back in.
+    expectAnyCssBlockToContain(appCss, ".management-header-row .management-header-actions {", "pointer-events: none;");
+    expect(cssBlock(skills, ".skill-dismiss, .skill-menu {")).toContain("pointer-events: auto;");
+  });
+
   it("keeps shared neutral, primary, destructive, and icon-only actions borderless", () => {
     const appCss = readSource("src/app.css");
 

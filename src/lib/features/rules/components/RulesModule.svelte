@@ -2886,17 +2886,17 @@
                           {commonRuleSaving ? $t("rules.global.saving") : $t("rules.global.save")}
                         </button>
                       {:else}
-                        {#if managedRulesState && defaultRulesList.some((item) => item.id === "common_rule")}
-                          <button class="file-viewer-btn" type="button" onclick={() => showTargets = true}>
-                            {$t("rules.preview.targets")}
-                          </button>
-                        {/if}
                         <SourceReadModeToggle
                           bind:preview={commonRuleMdPreview}
                           editing={isCommonRuleEditing}
                           sourceLabel={$t("rules.editor.mode_src")}
                           readLabel={$t("rules.editor.mode_read")}
                         />
+                        {#if managedRulesState && defaultRulesList.some((item) => item.id === "common_rule")}
+                          <button class="file-viewer-btn" type="button" onclick={() => showTargets = true}>
+                            {$t("rules.preview.targets")}
+                          </button>
+                        {/if}
                         <button
                           type="button"
                           class="file-viewer-btn"

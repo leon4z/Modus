@@ -1103,6 +1103,8 @@
   .skill-count { font-size: 11px; opacity: .65; font-variant-numeric: tabular-nums; }
   .skill-actions { display: flex; position: relative; align-items: center; gap: 4px; }
   .skill-actions .filtering { color: var(--color-text-main); opacity: 1; }
+  /* The window toolbar ignores the pointer outside its known controls so it can drag the window. */
+  .skill-dismiss, .skill-menu { pointer-events: auto; -webkit-app-region: no-drag; }
   .skill-dismiss { position: fixed; inset: 0; z-index: 20; border: none; background: transparent; }
   .skill-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; display: grid; padding: 4px; min-width: 155px; background: var(--bg-menu); border-radius: 12px; box-shadow: var(--shadow-popover); }
   .skill-menu button { text-align: left; border: none; background: transparent; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; color: var(--color-text-main); }
