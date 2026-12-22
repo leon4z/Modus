@@ -6,6 +6,7 @@ use super::{
     ToolCapabilityKind, ToolCapabilityScope,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -159,18 +160,45 @@ fn parse_mcp_server(name: &str, value: &JsonValue) -> McpServerInfo {
             McpServerActivationState::Disabled
         },
         description,
+        address_key: address_key(value),
     }
 }
 
-fn parse_servers_from_json_value(value: &JsonValue, raw_source_path: &str) -> Vec<McpServerInfo> {
-    json_mcp_servers(value, raw_source_path)
-        .map(|(servers, _)| {
-            servers
-                .iter()
-                .map(|(name, server)| parse_mcp_server(name, server))
-                .collect()
-        })
-        .unwrap_or_default()
+fn address_key(server: &JsonValue) -> Option<String> {
+    let address = ["url", "serverUrl", "httpUrl"]
+        .iter()
+        .find_map(|key| server.get(key).and_then(JsonValue::as_str))?;
+    if address.contains("${") {
+        return None;
+    }
+    let mut url = reqwest::Url::parse(address).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    url.set_fragment(None);
+    let path = url.path().trim_end_matches('/').to_string();
+    url.set_path(&path);
+    Some(format!("{:x}", Sha256::digest(url.as_str())))
+}
+
+fn parse_servers_from_json_value(
+    value: &JsonValue,
+    raw_source_path: &str,
+) -> Result<Vec<McpServerInfo>, String> {
+    if let Some((servers, _)) = json_mcp_servers(value, raw_source_path) {
+        return Ok(servers
+            .iter()
+            .map(|(name, server)| parse_mcp_server(name, server))
+            .collect());
+    }
+    // A server section of the wrong type is a broken file, not a file without servers.
+    let broken = candidate_paths(raw_source_path)
+        .iter()
+        .any(|path| json_value_at_path(value, path).is_some_and(|section| !section.is_null()));
+    if broken {
+        return Err("malformed: invalid MCP server section".into());
+    }
+    Ok(vec![])
 }
 
 pub fn parse_mcp_servers_for_capability(
@@ -529,12 +557,12 @@ fn parse_generic_mcp_content(
         ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => {
             let value = parse_json_value_for_format(format, content)
                 .map_err(|error| format!("malformed: {}", error))?;
-            Ok(parse_servers_from_json_value(&value, raw_source_path))
+            parse_servers_from_json_value(&value, raw_source_path)
         }
         ToolCapabilityFormat::Unknown => {
             let value: JsonValue =
                 serde_json::from_str(content).map_err(|error| format!("malformed: {}", error))?;
-            Ok(parse_servers_from_json_value(&value, raw_source_path))
+            parse_servers_from_json_value(&value, raw_source_path)
         }
         ToolCapabilityFormat::Toml => {
             let value: toml::Value = content
@@ -542,14 +570,14 @@ fn parse_generic_mcp_content(
                 .map_err(|error: toml::de::Error| format!("malformed: {}", error))?;
             let json =
                 serde_json::to_value(value).map_err(|error| format!("malformed: {}", error))?;
-            Ok(parse_servers_from_json_value(&json, raw_source_path))
+            parse_servers_from_json_value(&json, raw_source_path)
         }
         ToolCapabilityFormat::Yaml => {
             let value: serde_yaml::Value =
                 serde_yaml::from_str(content).map_err(|error| format!("malformed: {}", error))?;
             let json =
                 serde_json::to_value(value).map_err(|error| format!("malformed: {}", error))?;
-            Ok(parse_servers_from_json_value(&json, raw_source_path))
+            parse_servers_from_json_value(&json, raw_source_path)
         }
         _ => Ok(vec![]),
     }
@@ -767,6 +795,35 @@ mod tests {
             supporting_sources: vec![],
             action_evidence: vec![],
         }
+    }
+
+    #[test]
+    fn address_key_matches_only_the_same_full_address() {
+        let key = |value: JsonValue| parse_mcp_server("kb", &value).address_key;
+        let base = key(serde_json::json!({"url": "https://kb.example.com/mcp"}));
+        assert!(base.as_ref().is_some_and(|key| !key.contains("example")));
+        assert_eq!(base, key(serde_json::json!({"serverUrl": "https://KB.example.com/mcp/"})));
+        for other in ["https://kb.example.com/other", "https://kb.example.com/mcp?project=a"] {
+            assert_ne!(base, key(serde_json::json!({ "url": other })));
+        }
+        assert_eq!(None, key(serde_json::json!({"url": "https://${HOST}/mcp"})));
+        assert_eq!(None, key(serde_json::json!({"command": "npx"})));
+    }
+
+    #[test]
+    fn server_section_of_the_wrong_type_is_malformed_not_empty() {
+        let read = |content: &str| {
+            parse_generic_mcp_content(&ToolCapabilityFormat::Json, "/tmp/mcp.json#mcpServers", content)
+        };
+        assert!(read(r#"{"mcpServers": []}"#).is_err_and(|error| error.starts_with("malformed:")));
+        assert!(read(r#"{"mcpServers": null}"#).unwrap().is_empty());
+        assert!(read("{}").unwrap().is_empty());
+        // Codex declares its file without naming the section.
+        let codex = |content: &str| {
+            parse_generic_mcp_content(&ToolCapabilityFormat::Toml, "/tmp/config.toml", content)
+        };
+        assert!(codex("mcp_servers = \"oops\"").is_err_and(|error| error.starts_with("malformed:")));
+        assert!(codex("model = \"x\"").unwrap().is_empty());
     }
 
     #[test]

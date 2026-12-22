@@ -1453,6 +1453,7 @@ mod tests {
             enabled: true,
             activation_state: crate::adapters::skills::McpServerActivationState::Enabled,
             description: None,
+            address_key: None,
         }
     }
 

@@ -4,12 +4,16 @@
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
-  import { activeToolId, clientSourceLabels, managedTools } from "$lib/features/tools/index.js";
+  import { activeToolId, clientSourceLabels, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import {
     listMcpConfigSources,
     readMcpServerConfigFragment,
     saveMcpServerConfigFragment,
   } from "$lib/features/mcp/api/mcp.js";
+  import { buildMcpEntries, buildMcpOverview } from "$lib/features/mcp/domain/mcpOverview.js";
+  import BaseCard from "$lib/shared/components/BaseCard.svelte";
+  import ToolIconStack from "$lib/shared/components/ToolIconStack.svelte";
+  import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { t } from "$lib/shared/i18n/index.js";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import {
@@ -28,6 +32,8 @@
   let {
     searchOpen = $bindable(false),
     globalSearchQuery = $bindable(""),
+    /** @type {"overview" | "tool"} */
+    view = $bindable("overview"),
   } = $props();
 
   let currentToolId = $derived($activeToolId);
@@ -42,7 +48,11 @@
   let success = $state("");
   let backupPath = $state("");
   /** @type {any[]} */
-  let sources = $state([]);
+  let toolSources = $state([]);
+  let overviewSources = $state(/** @type {{ tool: any, sources: any[], failed?: boolean }[] | null} */ (null));
+  let overviewKey = $state("");
+  let overviewGeneration = 0;
+  let openGeneration = 0;
   /** @type {any | null} */
   let selectedEntry = $state(null);
   let openedContent = $state("");
@@ -54,18 +64,38 @@
   let currentContentSearchVersion = $state(0);
   let currentContentSearchKey = $state("");
 
-  let clientLabels = $derived(clientSourceLabels(currentToolId, sources.filter(source =>
+  let overview = $derived(buildMcpOverview(overviewSources || []));
+  let filteredServices = $derived(overview.services.filter((service) => !mcpListFilterQuery
+    || [service.name, service.address, ...service.tools.map((tool) => tool.name)].join(" ").toLowerCase().includes(mcpListFilterQuery)));
+  // The overview opens entries of any tool without changing the selected one.
+  let viewToolId = $derived(view === "overview" ? selectedEntry?.toolId || "" : currentToolId || "");
+  /** @type {any[]} */
+  let sources = $derived(view === "overview"
+    ? overviewSources?.find((item) => item.tool.id === viewToolId)?.sources || []
+    : toolSources);
+  let selectedService = $derived(view === "overview" && selectedEntry
+    ? overview.services.find((service) => service.name === selectedEntry.label) || null : null);
+  let serviceOptions = $derived((selectedService?.entries || []).map((entry, _, all) => ({
+    id: entry.id,
+    toolId: entry.toolId,
+    name: [
+      mcpTools.find((/** @type {any} */ tool) => tool.id === entry.toolId)?.name || entry.toolId,
+      all.filter((/** @type {any} */ item) => item.toolId === entry.toolId).length > 1 ? entrySourceName(entry) : "",
+    ].filter(Boolean).join(" · "),
+  })));
+
+  let clientLabels = $derived(clientSourceLabels(viewToolId, sources.filter(source =>
     source.state === "loaded" || ["malformed", "unreadable", "error"].includes(source.state)
   )));
-  let entries = $derived(buildEntries(sources));
+  let entries = $derived(entriesOf(sources, viewToolId));
   let traeSections = $derived(
-    ["trae", "trae-cn"].includes(currentToolId || "")
+    ["trae", "trae-cn"].includes(viewToolId)
       && sources.some((/** @type {any} */ source) => source.exists && ["mcpServers", "servers"].includes(source.label))
   );
   let emptyState = $derived(emptyStateFromSources(sources));
   let isDirty = $derived(String(draftContent ?? "") !== String(openedContent ?? ""));
   let lineCount = $derived(String(draftContent ?? "").split("\n").length);
-  let selectedEntryId = $derived(selectedEntry ? `${selectedEntry.sourceId}:${selectedEntry.server?.name || selectedEntry.label || ""}` : "");
+  let selectedEntryId = $derived(selectedEntry ? `${selectedEntry.toolId}:${selectedEntry.sourceId}:${selectedEntry.server?.name || selectedEntry.label || ""}` : "");
   let mcpListFilterQuery = $derived(searchOpen && !selectedEntry ? globalSearchQuery.trim().toLowerCase() : "");
   let filteredEntries = $derived.by(() => {
     if (!mcpListFilterQuery) return entries;
@@ -80,9 +110,25 @@
   let showCurrentContentSearchControls = $derived(Boolean(activeMcpExternalSearchQuery && selectedEntryId));
 
   $effect(() => {
+    if ($pendingSubTab !== "tool" && $pendingSubTab !== "default") return;
+    setView($pendingSubTab === "tool" ? "tool" : "overview");
+    pendingSubTab.set(null);
+  });
+
+  $effect(() => {
     if (mcpTools.length === 0) {
-      sources = [];
+      toolSources = [];
+      overviewSources = null;
+      overviewKey = "";
       selectedEntry = null;
+      return;
+    }
+    if (view === "overview") {
+      const key = mcpTools.map((/** @type {any} */ tool) => tool.id).join("\n");
+      if (overviewKey === key) return;
+      overviewKey = key;
+      closeEntry();
+      loadOverview({ reason: "entry" }).catch(() => {});
       return;
     }
     const hasCurrent = currentToolId && mcpTools.some((/** @type {any} */ tool) => tool.id === currentToolId);
@@ -111,50 +157,63 @@
     if (currentContentSearchMatchCount > 0) currentContentSearchVersion += 1;
   });
 
-  /**
-   * @param {any[]} sourceList
-   */
-  function buildEntries(sourceList) {
-    // The same file can contain distinct server tables (TRAE) or be
-    // registered by several clients. Keep the original ID for all writes.
-    const seen = new Set();
-    const capabilities = mcpTools.find(tool => tool.id === currentToolId)?.capabilities || [];
-    return sourceList.flatMap((/** @type {any} */ source) => {
-      if (source.state === "loaded" && source.servers?.length) {
-        const cap = capabilities.find((/** @type {any} */ item) => item.id === source.id);
-        // Without table metadata the adapter ID is the only safe boundary
-        // between separate declarations such as the two Cordis patches.
-        const section = cap?.source_path ? cap.source_path.split("#")[1] || ""
-          : ["mcpServers", "servers"].includes(source.label) ? source.label : source.id;
-        return source.servers.filter((/** @type {any} */ server) => {
-          const key = JSON.stringify([source.path || source.id, section, server.name]);
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        }).map((/** @type {any} */ server) => ({
-          kind: "server",
-          id: `${source.id}:${server.name}`,
-          sourceId: source.id,
-          sourceLabel: source.label,
-          source,
-          label: server.name,
-          path: source.path,
-          format: source.format,
-          editable: source.editable,
-          exists: source.exists,
-          state: source.state,
-          server,
-        }));
-      }
-      return [];
-    });
+  /** @param {any[]} sourceList @param {string} toolId */
+  function entriesOf(sourceList, toolId) {
+    return buildMcpEntries(sourceList, toolId, mcpTools.find((/** @type {any} */ tool) => tool.id === toolId)?.capabilities);
+  }
+
+  /** @param {"overview" | "tool"} next */
+  function setView(next) {
+    if (next === view) return;
+    closeEntry();
+    // Either view may have saved an entry, so the other one reads the files again.
+    loadedToolId = "";
+    overviewKey = "";
+    overviewGeneration += 1;
+    view = next;
+  }
+
+  /** @param {{ reason?: string, run?: any | null }} [options] */
+  async function loadOverview(options = {}) {
+    const generation = ++overviewGeneration;
+    const run = options.run || startMcpRun(options.reason || "entry");
+    loadingList = true;
+    error = "";
+    const next = await trackModulePerformanceRequest(run, "mcp-overview-list", () => Promise.all(
+      mcpTools.map(async (/** @type {any} */ tool) => {
+        try {
+          return { tool, sources: await listMcpConfigSources(tool.id) || [] };
+        } catch {
+          return { tool, sources: [], failed: true };
+        }
+      }),
+    ));
+    if (generation !== overviewGeneration) return;
+    overviewSources = next;
+    loadingList = false;
+    markModulePerformance(run, "mcp-list-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
+    if (options.run) return;
+    markModulePerformance(run, "mcp-list-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
+    finishAndRecordModulePerformanceRun(run, next.some((/** @type {any} */ item) => item.failed) ? "partial" : "success");
+  }
+
+  /** @param {any} service */
+  function openService(service) {
+    const entry = service.entries.find(canOpenEntry) || service.entries[0];
+    openEntry(entry).catch(() => {});
+  }
+
+  /** @param {string} id */
+  function selectServiceEntry(id) {
+    const entry = selectedService?.entries.find((/** @type {any} */ item) => item.id === id);
+    if (entry && id !== selectedEntry?.id) openEntry(entry).catch(() => {});
   }
 
   /** @param {string} reason */
   function startMcpRun(reason) {
     const run = beginModulePerformanceRun({
       module: "mcp",
-      view: currentToolId || "",
+      view: view === "overview" ? "overview" : currentToolId || "",
       reason,
       counters: { sources: sources.length, entries: entries.length },
     });
@@ -171,15 +230,15 @@
     success = "";
     backupPath = "";
     try {
-      sources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(toolId));
-      setModulePerformanceCounters(run, { sources: sources.length, entries: buildEntries(sources).length });
+      toolSources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(toolId));
+      setModulePerformanceCounters(run, { sources: toolSources.length, entries: entriesOf(toolSources, toolId).length });
       markModulePerformance(run, "mcp-list-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
       if (!options.run) {
         markModulePerformance(run, "mcp-list-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
         finishAndRecordModulePerformanceRun(run, "success");
       }
     } catch (/** @type {any} */ e) {
-      sources = [];
+      toolSources = [];
       error = String(e);
       if (options.run && run) run.status = "partial";
       markModulePerformance(run, "mcp-list-failed", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -193,12 +252,12 @@
     const run = startMcpRun("manual-refresh");
     isRefreshing = true;
     try {
-      if (currentToolId) {
+      if (view === "overview" || currentToolId) {
         if (selectedEntry?.exists && !selectedEntry.readError && !isDirty) {
           await rereadEntry(run);
         } else {
           closeEntry();
-          await loadSources(currentToolId, { run });
+          await reloadList(run);
         }
       }
       markModulePerformance(run, "mcp-refresh-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -215,6 +274,7 @@
   /** @param {any} entry @param {boolean} [editAfterOpen] @param {any} [runOverride] */
   async function openEntry(entry, editAfterOpen = false, runOverride = null) {
     const openedFromList = !selectedEntry;
+    const generation = ++openGeneration;
     const run = runOverride || startMcpRun("open-entry");
     selectedEntry = entry;
     openedContent = "";
@@ -235,7 +295,8 @@
 
     loadingContent = true;
     try {
-      const result = await trackModulePerformanceRequest(run, "mcp-entry-read", () => readMcpServerConfigFragment(/** @type {string} */ (currentToolId), entry.sourceId, entry.server.name));
+      const result = await trackModulePerformanceRequest(run, "mcp-entry-read", () => readMcpServerConfigFragment(entry.toolId, entry.sourceId, entry.server.name));
+      if (generation !== openGeneration) return;
       openedContent = result.content || "";
       draftContent = openedContent;
       selectedEntry = { ...entry, ...result, kind: entry.kind };
@@ -246,24 +307,33 @@
       markModulePerformance(run, "mcp-entry-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       if (!runOverride) finishAndRecordModulePerformanceRun(run, "success");
     } catch (/** @type {any} */ e) {
+      if (generation !== openGeneration) return;
       error = String(e);
       selectedEntry = { ...entry, editable: false, readError: true };
       if (runOverride && run) run.status = "partial";
       markModulePerformance(run, "mcp-entry-failed", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       if (!runOverride) finishAndRecordModulePerformanceRun(run, "failed");
     } finally {
-      loadingContent = false;
+      if (generation === openGeneration) loadingContent = false;
     }
   }
 
   /** @param {any} [runOverride] */
   async function rereadEntry(runOverride = null) {
-    if (!selectedEntry || !currentToolId) return;
+    if (!selectedEntry) return;
     await openEntry(selectedEntry, false, runOverride);
-    await loadSources(currentToolId, { run: runOverride });
+    await reloadList(runOverride);
+  }
+
+  /** @param {any} run */
+  async function reloadList(run) {
+    if (view === "overview") await loadOverview({ run });
+    else if (currentToolId) await loadSources(currentToolId, { run });
   }
 
   function closeEntry() {
+    openGeneration += 1;
+    loadingContent = false;
     selectedEntry = null;
     openedContent = "";
     draftContent = "";
@@ -294,7 +364,8 @@
 
   /** @param {string} nextContent */
   async function saveEntry(nextContent) {
-    if (!selectedEntry?.editable || !selectedEntry?.exists || !currentToolId) return;
+    if (!selectedEntry?.editable || !selectedEntry?.exists) return;
+    const toolId = selectedEntry.toolId;
     const run = startMcpRun("save-entry");
     saving = true;
     error = "";
@@ -302,7 +373,7 @@
     backupPath = "";
     try {
       const result = await trackModulePerformanceRequest(run, "mcp-entry-save", () => saveMcpServerConfigFragment(
-        currentToolId, selectedEntry.sourceId, selectedEntry.server.name, nextContent, selectedEntry.revision,
+        toolId, selectedEntry.sourceId, selectedEntry.server.name, nextContent, selectedEntry.revision,
       ));
       // The saved entry can differ from the draft, for example when a comment moves outside it.
       const savedContent = result.content ?? nextContent;
@@ -312,8 +383,13 @@
       success = $t("mcp.panel.save_success");
       backupPath = result.backup_path || "";
       selectedEntry = { ...selectedEntry, content: savedContent, revision: result.revision, stale: false };
-      sources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(currentToolId));
-      setModulePerformanceCounters(run, { sources: sources.length, entries: buildEntries(sources).length });
+      const savedSources = await trackModulePerformanceRequest(run, "mcp-source-list", () => listMcpConfigSources(toolId));
+      if (view === "overview") {
+        overviewSources = (overviewSources || []).map((item) => item.tool.id === toolId ? { tool: item.tool, sources: savedSources } : item);
+      } else {
+        toolSources = savedSources;
+      }
+      setModulePerformanceCounters(run, { sources: savedSources.length, entries: entriesOf(savedSources, toolId).length });
       markModulePerformance(run, "mcp-save-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
       markModulePerformance(run, "mcp-save-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       finishAndRecordModulePerformanceRun(run, "success");
@@ -370,11 +446,16 @@
     if (entry.kind !== "server") {
       return [sourceStatusLabel(entry)].filter(Boolean).join(" · ");
     }
+    return $t("mcp.panel.entry_source", { label: entrySourceName(entry) });
+  }
+
+  /** @param {any} entry */
+  function entrySourceName(entry) {
     const client = clientLabels.get(entry.path);
-    const source = ["qoder", "qoder-cn", "cursor"].includes(currentToolId || "") || entry.sourceId === "trae-cli-mcp"
+    const source = ["qoder", "qoder-cn", "cursor"].includes(entry.toolId) || entry.sourceId === "trae-cli-mcp"
       ? entry.path?.split("/").pop() || entry.sourceLabel
       : entry.sourceLabel;
-    return $t("mcp.panel.entry_source", { label: [client, source].filter(Boolean).join(" · ") });
+    return [client, source].filter(Boolean).join(" · ");
   }
 
   /** @param {any} entry */
@@ -472,7 +553,19 @@
       class:management-header-row--search-open={searchOpen}
       data-tauri-drag-region
     >
-      <h2 data-tauri-drag-region>{$t("mcp.panel.title")}</h2>
+      <h2 class="management-header-title" data-tauri-drag-region>{$t("mcp.panel.title")}</h2>
+      <div use:slidingPill class="content-tabs" aria-label={$t("mcp.panel.title")}>
+        {#each ["overview", "tool"] as tab}
+          <button
+            type="button"
+            class="content-tab"
+            class:active={view === tab}
+            aria-current={view === tab ? "page" : undefined}
+            disabled={saving || (editing && isDirty)}
+            onclick={() => setView(/** @type {"overview" | "tool"} */ (tab))}
+          >{$t(tab === "overview" ? "skills.view.all" : "rules.tab.tool")}</button>
+        {/each}
+      </div>
       <div class="header-actions management-header-actions">
         {#if searchOpen}
           <div class="workspace-search-anchor">
@@ -534,7 +627,17 @@
     </div>
   </div>
 
-  {#if mcpTools.length > 0}
+  {#if view === "overview" && serviceOptions.length > 0}
+    <div class="view-pinned-toolbar">
+      <ProtectedToolSelector
+        tools={serviceOptions}
+        activeToolId={selectedEntry?.id}
+        ariaLabel={$t("mcp.overview.configured")}
+        disabled={editing || saving}
+        onSelect={selectServiceEntry}
+      />
+    </div>
+  {:else if view === "tool" && mcpTools.length > 0}
     <div class="view-pinned-toolbar">
       <ProtectedToolSelector
         tools={mcpTools}
@@ -545,10 +648,10 @@
     </div>
   {/if}
 
-  <div class="view-scroll-content mcp-scroll">
+  <div class="view-scroll-content mcp-scroll" class:mcp-overview={view === "overview" && !selectedEntry}>
     <ModulePerformanceBar moduleId="mcp" />
 
-    {#if currentToolId === "opencode" && sources.filter((/** @type {any} */ item) => item.exists).length > 1}
+    {#if view === "tool" && currentToolId === "opencode" && sources.filter((/** @type {any} */ item) => item.exists).length > 1}
       <div class="backup-note">{$t("config.panel.opencode_order", { files: sources.map((/** @type {any} */ item) => item.label).join(" → ") })}</div>
     {/if}
     {#if traeSections && entries.length}
@@ -634,7 +737,56 @@
             />
           </FileViewerShell>
         {/if}
+        {#if selectedService && (selectedService.missing.length || selectedService.unclear.length)}
+          <dl class="service-gaps">
+            {#if selectedService.missing.length}
+              <dt>{$t("mcp.overview.missing")}</dt>
+              <dd>{selectedService.missing.map(({ tool, alias }) => alias
+                ? $t("mcp.overview.missing_alias", { tool: tool.name, name: alias }) : tool.name).join(" · ")}</dd>
+            {/if}
+            {#if selectedService.unclear.length}
+              <dt>{$t("mcp.overview.unclear")}</dt>
+              <dd class="unclear">{selectedService.unclear.map((tool) => tool.name).join(" · ")}</dd>
+            {/if}
+          </dl>
+        {/if}
       </div>
+    {:else if view === "overview"}
+      {#if !overviewSources}
+        <PrimaryState message={$t("mcp.panel.loading")} />
+      {:else}
+        {#if overview.unclear.length}
+          <div class="backup-note">{$t("mcp.overview.unclear_note", { tools: overview.unclear.map((tool) => tool.name).join(" · ") })}</div>
+        {/if}
+        {#if overview.services.length === 0}
+          <PrimaryState message={$t(overview.supportedCount ? "mcp.overview.empty" : "mcp.overview.unsupported")} />
+        {:else if filteredServices.length === 0}
+          <PrimaryState message={$t("module_search.empty_scope", { scope: $t("module_search.scope_mcp") })} />
+        {:else}
+          <div class="item-list entry-list">
+            {#each filteredServices as service (service.name)}
+              <BaseCard compact
+                showIcon={false}
+                title={service.name}
+                description={service.address}
+                onclick={() => openService(service)}
+              >
+                {#snippet titleMarker()}
+                  {#if service.sameAddress.length}
+                    <span class="same-address">{$t("mcp.overview.same_address", { names: service.sameAddress.join(" · ") })}</span>
+                  {/if}
+                {/snippet}
+                {#snippet indicators()}
+                  <ToolIconStack
+                    tools={service.tools}
+                    hint={$t("mcp.overview.configured")}
+                  />
+                {/snippet}
+              </BaseCard>
+            {/each}
+          </div>
+        {/if}
+      {/if}
     {:else if error}
       <PrimaryState message={error} tone="error" />
     {:else if loadingList}
@@ -708,6 +860,14 @@
     flex: 0 1 auto;
     min-height: 0;
     overflow-y: auto;
+  }
+  /* The page scrolls here, so tooltips can reach past the list edge. */
+  .mcp-overview {
+    overflow-y: auto;
+  }
+  .mcp-overview .entry-list {
+    flex-shrink: 0;
+    overflow: visible;
   }
   .entry-card {
     display: flex;
@@ -784,6 +944,31 @@
     flex-direction: column;
     min-height: 0;
     flex: 1 1 0;
+  }
+  .same-address {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--color-text-muted);
+  }
+  .service-gaps {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 14px;
+    flex-shrink: 0;
+    margin: 12px 0 0;
+    padding: 0 2px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--color-text-muted);
+  }
+  .service-gaps dd {
+    margin: 0;
+  }
+  .service-gaps .unclear {
+    color: var(--color-warning);
   }
   .entry-detail :global(.file-viewer-titlebar) {
     padding-left: calc((var(--file-viewer-header-height) - 30px) / 2);

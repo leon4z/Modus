@@ -434,6 +434,10 @@ pub struct McpServerInfo {
     #[serde(default)]
     pub activation_state: McpServerActivationState,
     pub description: Option<String>,
+    /// Digest of the full address, so the UI can tell equal addresses apart from equal hosts
+    /// without receiving paths or query values that may hold credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_key: Option<String>,
 }
 
 #[cfg(test)]

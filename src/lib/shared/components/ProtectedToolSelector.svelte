@@ -8,9 +8,12 @@
     resolveToolSelectorMode,
   } from "$lib/shared/utils/toolSelectorCapsule.js";
 
+  // An item may carry its own `id` plus a `toolId` for the icon, when one tool appears more than once.
   let {
+    /** @type {any[]} */
     tools = [],
     activeToolId = null,
+    disabled = false,
     ariaLabel = "Tools",
     class: className = "",
     onSelect = () => {},
@@ -99,7 +102,7 @@
   >
     {#each tools as tool (tool.id)}
       <div class="tool-selector-capsule__segment tool-selector-capsule__segment--measure">
-        <ToolIcon toolId={tool.id} size={16} />
+        <ToolIcon toolId={tool.toolId || tool.id} size={16} />
         <span class="tool-selector-capsule__label">{tool.name}</span>
       </div>
     {/each}
@@ -113,9 +116,10 @@
         class:is-active={activeToolId === tool.id}
         aria-pressed={activeToolId === tool.id}
         aria-label={tool.name}
+        {disabled}
         onclick={() => onSelect(tool.id)}
       >
-        <ToolIcon toolId={tool.id} size={16} />
+        <ToolIcon toolId={tool.toolId || tool.id} size={16} />
         {#if mode === "full"}
           <span class="tool-selector-capsule__label">{tool.name}</span>
         {/if}

@@ -5,6 +5,7 @@
   import { RefreshCw, Search, X, Plus, ListFilter, Check } from "lucide-svelte";
   import "./skillStatusColors.css";
   import SkillIndicators from "./SkillIndicators.svelte";
+  import ToolIconStack from "$lib/shared/components/ToolIconStack.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
@@ -729,6 +730,13 @@
     }
   });
 
+  /** Sidebar order, so the same tool keeps its position in every row. @param {string[]} ids */
+  function overviewTools(ids) {
+    const managed = $managedTools.filter((/** @type {any} */ tool) => ids.includes(tool.id));
+    const others = ids.filter(id => !managed.some((/** @type {any} */ tool) => tool.id === id));
+    return [...managed, ...others.map(id => ({ id, name: id }))];
+  }
+
   /** @param {any} item */
   function skillListSearchText(item) {
     const packageMembers = item?.package?.members || [];
@@ -977,7 +985,10 @@
                 {#if summary.different}<SkillIndicators view="marker" mode="different" />{/if}
               {/snippet}
               {#snippet indicators()}
-                <SkillIndicators view="overview" info={summary} />
+                <ToolIconStack
+                  tools={overviewTools(summary.availableIds)}
+                  hint={$t("skills.ui.summary", { sources: summary.count, count: summary.available })}
+                />
               {/snippet}
             </BaseCard>
           {/each}

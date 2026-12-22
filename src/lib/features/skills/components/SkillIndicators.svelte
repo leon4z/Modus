@@ -1,5 +1,5 @@
 <script>
-  import { Layers, Blocks, Share2, Link2, HardDrive, FileDiff, CircleAlert, CircleHelp, CircleMinus } from "lucide-svelte";
+  import { Blocks, Share2, Link2, HardDrive, FileDiff, CircleAlert, CircleHelp, CircleMinus } from "lucide-svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import { t } from "$lib/shared/i18n/index.js";
 
@@ -16,7 +16,6 @@
   });
   let hint = $derived.by(() => {
     const lines = [];
-    if (info && view === "overview") lines.push($t("skills.ui.summary", { sources: info.count, count: info.available }));
     if (info && view === "common") lines.push(info.used ? $t("skills.ui.usage", { count: info.used, direct: info.readers, links: info.links }) : $t("skills.ui.unused"));
     for (const key of modes) lines.push($t("skills.ui." + key), $t("skills.hint." + key));
 
@@ -29,10 +28,7 @@
   <Tooltip class="skill-tip" label={hint} placement={view === "manage" || view === "marker" ? "right" : "left"} maxWidth="320px">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Standalone status tips need keyboard focus. Cards use their parent button.) -->
     <span class="indicators" class:tool={view === "tool"} role="img" aria-label={view === "tool" ? modes.map(key => $t("skills.ui." + key)).join(" · ") : hint} tabindex={view === "manage" ? 0 : undefined}>
-      {#if info && view === "overview"}
-        <span class="count"><Layers size={14} color="var(--skill-violet)"/><span>{info.count}</span></span>
-        <span class="count"><Blocks size={14} color="var(--skill-blue)"/><span>{info.available}</span></span>
-      {:else if info && view === "common"}
+      {#if info && view === "common"}
         <span class="count"><Blocks size={14} color="var(--skill-blue)"/><span>{info.used}</span></span>
       {/if}
       {#each modes as key}

@@ -16,7 +16,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import McpPanel from "$lib/features/mcp/components/McpPanel.svelte";
-import { activeToolId, managedToolIds, tools } from "$lib/features/tools/index.js";
+import { activeToolId, managedToolIds, pendingSubTab, tools } from "$lib/features/tools/index.js";
 import {
   modulePerformanceSummaries,
   setModulePerformanceDiagnosticsEnabledState,
@@ -98,11 +98,88 @@ describe("McpPanel configuration sources", () => {
     const higher = source({ id: "mcp-config", label: "opencode.jsonc", path: "/test/opencode.jsonc", tool_id: "opencode", format: "jsonc" });
     apiMocks.listMcpConfigSources.mockResolvedValue([lower, higher]);
     apiMocks.readMcpServerConfigFragment.mockResolvedValue({ content: "{}" });
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     expect(await screen.findByText(/opencode.json → opencode.jsonc/)).toBeInTheDocument();
     expect(screen.getAllByText("browser-tools")).toHaveLength(2);
     await fireEvent.click(screen.getByText("Source: opencode.json"));
     expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith("opencode", "json-mcp", "browser-tools");
+  });
+
+  describe("overview", () => {
+    const kb = (name = "kb") => ({ name, server_type: "http", url: "https://kb.test", address_key: "k1" });
+    /** @type {Record<string, () => any[]>} */
+    const files = {
+      codex: () => [source({ servers: [kb()] })],
+      "claude-code": () => [source({ tool_id: "claude-code", path: "/test/claude.json", format: "json", servers: [kb()] })],
+      opencode: () => [source({ tool_id: "opencode", state: "empty", servers: [], server_count: 0 })],
+    };
+    beforeEach(() => {
+      const names = { codex: "Codex", "claude-code": "Claude Code", opencode: "OpenCode" };
+      tools.set(Object.entries(names).map(([id, name]) => ({
+        id, name, detected: true, capabilities: [{ kind: "mcp", scope: "global", access: "writable" }],
+      })));
+      managedToolIds.set(Object.keys(names));
+      apiMocks.listMcpConfigSources.mockImplementation(async (id) => files[id]());
+      apiMocks.readMcpServerConfigFragment.mockImplementation(async (id) => ({
+        content: `{"from":"${id}"}`, editable: true, revision: `${id}-1`,
+      }));
+    });
+
+    it("opens a service, switches tools and saves to the tool on screen", async () => {
+      apiMocks.saveMcpServerConfigFragment.mockResolvedValue({ revision: "next" });
+      const user = userEvent.setup();
+      render(McpPanel);
+      await user.click(await screen.findByRole("button", { name: /^kb/ }));
+      await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("claude-code"));
+      expect(screen.getByText("Not configured").nextElementSibling).toHaveTextContent("OpenCode");
+
+      await user.click(screen.getByRole("button", { name: "Codex" }));
+      await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("codex"));
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.getByRole("button", { name: "Claude Code" })).toBeDisabled();
+      await replaceSourceEditorText(user, '{"from":"edited"}');
+      expect(screen.getByRole("button", { name: "Tools" })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(apiMocks.saveMcpServerConfigFragment)
+        .toHaveBeenCalledWith("codex", "mcp-config", "kb", '{"from":"edited"}', "codex-1"));
+      expect(get(activeToolId)).toBe("codex");
+    });
+
+    it("ignores a slow read after switching to another tool", async () => {
+      let finish = /** @type {(value: any) => void} */ (() => {});
+      apiMocks.readMcpServerConfigFragment.mockImplementation((id) => id === "claude-code"
+        ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({ content: "codex text", editable: true }));
+      const user = userEvent.setup();
+      render(McpPanel);
+      await user.click(await screen.findByRole("button", { name: /^kb/ }));
+      await user.click(screen.getByRole("button", { name: "Codex" }));
+      await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("codex text"));
+      finish({ content: "claude text", editable: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.getByRole("textbox")).toHaveTextContent("codex text");
+    });
+
+    it("keeps readable tools when one of them fails and names the failed one", async () => {
+      apiMocks.listMcpConfigSources.mockImplementation(async (id) => {
+        if (id === "opencode") throw new Error("read failed");
+        return files[id]();
+      });
+      const user = userEvent.setup();
+      render(McpPanel);
+      expect(await screen.findByText(/could not be read: OpenCode/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /^kb/ }));
+      expect((await screen.findByText("Unclear")).nextElementSibling).toHaveTextContent("OpenCode");
+      expect(screen.queryByText("Not configured")).not.toBeInTheDocument();
+    });
+
+    it("opens the tool view when the dashboard asks for one tool", async () => {
+      activeToolId.set("codex");
+      pendingSubTab.set("tool");
+      render(McpPanel);
+      await screen.findByText(/Source: MCP configuration/);
+      expect(screen.getByRole("button", { name: "Tools" })).toHaveAttribute("aria-current", "page");
+      expect(get(pendingSubTab)).toBeNull();
+    });
   });
 
   it("shows MCP server cards and opens a selected server configuration fragment", async () => {
@@ -117,7 +194,7 @@ describe("McpPanel configuration sources", () => {
       content: "command = \"npx\"\nenabled = false",
     });
 
-    const { container } = render(McpPanel);
+    const { container } = render(McpPanel, { view: "tool" });
 
     await screen.findByText("browser-tools");
     expect(screen.getByText(/Source: MCP configuration/)).toBeInTheDocument();
@@ -163,7 +240,7 @@ describe("McpPanel configuration sources", () => {
       content: "command = \"npx\"",
     });
 
-    const { container } = render(McpPanel);
+    const { container } = render(McpPanel, { view: "tool" });
 
     await screen.findByText("browser-tools");
     expect(screen.getByRole("button", { name: /alpha-tools/ })).toBeInTheDocument();
@@ -199,7 +276,7 @@ describe("McpPanel configuration sources", () => {
       content: "command = \"npx\"\nneedle = true\nneedle = false",
     });
 
-    const { container } = render(McpPanel);
+    const { container } = render(McpPanel, { view: "tool" });
 
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     await screen.findByRole("textbox");
@@ -236,7 +313,7 @@ describe("McpPanel configuration sources", () => {
       })
       .mockRejectedValueOnce(new Error("Read failed"));
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     await screen.findByRole("textbox");
@@ -280,7 +357,7 @@ describe("McpPanel configuration sources", () => {
       }),
     ]);
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await waitFor(() => {
       expect(screen.getAllByText(message).length).toBeGreaterThan(0);
@@ -302,7 +379,7 @@ describe("McpPanel configuration sources", () => {
       }),
     ]);
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await screen.findByText("No MCP services detected");
     expect(screen.queryByText("MCP configuration has no services")).not.toBeInTheDocument();
@@ -335,7 +412,7 @@ describe("McpPanel configuration sources", () => {
       }),
     ]);
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await screen.findByText("MCP configuration is malformed");
     expect(screen.queryByText("No MCP services detected")).not.toBeInTheDocument();
@@ -359,7 +436,7 @@ describe("McpPanel configuration sources", () => {
         servers: [],
       }),
     ]);
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     await screen.findByText("MCP configuration file was not found");
     expect(screen.queryByText(/pi-mcp-adapter/)).not.toBeInTheDocument();
     expect(apiMocks.readMcpServerConfigFragment).not.toHaveBeenCalled();
@@ -378,7 +455,7 @@ describe("McpPanel configuration sources", () => {
       }),
     ]);
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await screen.findByText("MCP 配置格式错误");
     expect(screen.queryByText("MCP configuration source is malformed")).not.toBeInTheDocument();
@@ -403,7 +480,7 @@ describe("McpPanel configuration sources", () => {
       servers: [],
     });
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     await screen.findByRole("button", { name: /Edit/ });
@@ -437,7 +514,7 @@ describe("McpPanel configuration sources", () => {
       apiMocks.readMcpServerConfigFragment.mockResolvedValueOnce({ ...entry, content: '{"command":["external"]}', revision: "latest" });
     }
     apiMocks.saveMcpServerConfigFragment.mockRejectedValueOnce("configuration_changed");
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     await user.click(await screen.findByRole("button", { name: /Edit/ }));
     const draft = '{"command":["draft"]}';
@@ -472,7 +549,7 @@ describe("McpPanel configuration sources", () => {
     activeToolId.set(id);
     apiMocks.listMcpConfigSources.mockResolvedValue(files);
     apiMocks.readMcpServerConfigFragment.mockResolvedValue({ content: "{}" });
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     const item = await screen.findByText("Source: APP / CLI · settings.json");
     expect(screen.getAllByText("browser-tools")).toHaveLength(2);
     expect(screen.getByText("Source: IDE · mcp.json")).toBeVisible();
@@ -494,7 +571,7 @@ describe("McpPanel configuration sources", () => {
       ...desktop, source_id: desktop.id, server: desktop.servers[0], content: "{}", revision: "gui",
     });
     apiMocks.saveMcpServerConfigFragment.mockResolvedValue({ revision: "next" });
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     await screen.findByText(/--add-mcp/);
     expect(screen.getAllByRole("button", { name: /browser-tools/ })).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: /browser-tools.*mcpServers/ }));
@@ -521,7 +598,7 @@ describe("McpPanel configuration sources", () => {
         state: "malformed", editable: false, servers: [], server_count: 0,
       }),
     ]);
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     await screen.findByRole("button", { name: /browser-tools/ });
     expect(screen.getByText(/TRAE CLI contains unreadable/)).toBeInTheDocument();
   });
@@ -553,7 +630,7 @@ describe("McpPanel configuration sources", () => {
     apiMocks.saveMcpServerConfigFragment
       .mockResolvedValueOnce({ revision: "second-revision", content: fragment("saved-by-backend") })
       .mockResolvedValueOnce({ revision: "third-revision" });
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     for (const [command, revision] of [["node", "first-revision"], ["python3", "second-revision"]]) {
       await user.click(await screen.findByRole("button", { name: /Edit/ }));
@@ -582,7 +659,7 @@ describe("McpPanel configuration sources", () => {
       ...overlay, source_id: overlay.id, server: overlay.servers[0], content: "serverName: browser-tools\ntransport: stdio\ncommand: python3", revision: "overlay-revision",
     });
     apiMocks.saveMcpServerConfigFragment.mockResolvedValueOnce({ revision: "saved" });
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
     expect(await screen.findByText(/Desktop profile contains unreadable/)).toBeVisible();
     expect(screen.getAllByRole("button", { name: /browser-tools/ })).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: /browser-tools.*User override/ }));
@@ -641,7 +718,7 @@ describe("McpPanel configuration sources", () => {
       content: "command = \"npx\"\ndisabled = true",
     });
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await screen.findByText("browser-tools");
     expect(screen.queryByText("Enabled")).not.toBeInTheDocument();
@@ -672,7 +749,7 @@ describe("McpPanel configuration sources", () => {
     });
     apiMocks.saveMcpServerConfigFragment.mockRejectedValue(new Error("Invalid TOML"));
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     await screen.findByRole("button", { name: /Edit/ });
@@ -697,7 +774,7 @@ describe("McpPanel configuration sources", () => {
       content: "command = \"npx\"",
     });
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     await screen.findByRole("button", { name: /Edit/ });
@@ -721,7 +798,7 @@ describe("McpPanel configuration sources", () => {
     activeToolId.set("dev_tool");
     apiMocks.listMcpConfigSources.mockResolvedValue([]);
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await screen.findByRole("button", { name: /Dev Tool/ });
     await screen.findByText("This tool does not support MCP configuration");
@@ -731,7 +808,7 @@ describe("McpPanel configuration sources", () => {
   it("shows loading while MCP sources are pending", async () => {
     apiMocks.listMcpConfigSources.mockReturnValue(new Promise(() => {}));
 
-    render(McpPanel);
+    render(McpPanel, { view: "tool" });
 
     await waitFor(() => {
       expect(screen.getByText("Loading...")).toBeInTheDocument();

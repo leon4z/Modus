@@ -130,7 +130,7 @@ describe("SkillsModule local-source behavior", () => {
     expect([...card.querySelectorAll("[data-mode]")].map(node => node.dataset.mode)).toEqual(["local", "direct"]);
   });
 
-  it("keeps differences next to the title and the description below both counts", async () => {
+  it("keeps differences next to the title and the description below the tool icons", async () => {
     const sources = ["one", "two"].map(name => ({
       path: "/" + name, status: "variant_installed_copy", path_origin: "tool", content_hash: name,
     }));
@@ -143,7 +143,7 @@ describe("SkillsModule local-source behavior", () => {
     const heading = card.querySelector(".card-heading");
     expect(heading.querySelector('[data-mode="different"]')).toBeInTheDocument();
     expect(heading.querySelector(".card-indicators [data-mode]")).toBeNull();
-    expect([...heading.querySelectorAll(".count")].map(node => node.textContent.trim())).toEqual(["2", "1"]);
+    expect(heading.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^2 sources · 1 tools\n/);
     expect(heading.nextElementSibling).toHaveTextContent("Full width description");
   });
 
