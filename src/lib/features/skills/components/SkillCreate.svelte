@@ -67,11 +67,11 @@
       </select>
     </label>
     {#if editor}
-      <label>SKILL.md<textarea class="code" spellcheck="false" bind:value={content} disabled={pending} oninput={() => error = ""}></textarea></label>
+      <label>SKILL.md<textarea class="text-field code" spellcheck="false" bind:value={content} disabled={pending} oninput={() => error = ""}></textarea></label>
     {:else}
-      <label>{$t("skills.ui.name")}<input bind:value={name} placeholder="code-review" maxlength="64"/></label>
+      <label>{$t("skills.ui.name")}<input class="text-field" bind:value={name} placeholder="code-review" maxlength="64"/></label>
       {#if name && !valid}<small>{$t("skills.ui.invalid")}</small>{/if}
-      <label>{$t("skills.ui.desc")}<textarea bind:value={description} rows="3" placeholder={$t("skills.ui.hint")}></textarea></label>
+      <label>{$t("skills.ui.desc")}<textarea class="text-field" bind:value={description} rows="3" placeholder={$t("skills.ui.hint")}></textarea></label>
     {/if}
     {#if path}<code>{path}</code>{/if}
     {#if items.some(item => item.name === name)}<small>{$t("skills.ui.same")}</small>{/if}
@@ -92,8 +92,7 @@
   header { justify-content:space-between; font-size:15px }
   header button { display:flex; background:none; padding:4px; color:var(--color-text-muted) }
   label { display:grid; gap:6px; min-width:0 }
-  input,textarea { box-sizing:border-box; width:100%; min-width:0; font:inherit; background:var(--bg-input); color:inherit; border:1px solid var(--border-color); border-radius:8px; padding:9px 10px; resize:vertical }
-  .code { height:42vh; font:13px/1.65 var(--font-mono) }
+  textarea.code { height:42vh; font:13px/1.65 var(--font-mono) }
   small,code { overflow-wrap:anywhere; font-size:11px; color:var(--color-text-muted) }
   small { color:var(--color-warning) }
   footer { justify-content:flex-end; margin-top:6px }

@@ -38,7 +38,23 @@ export const translationProviderState = writable({ ...defaultTranslationProvider
 
 /** @param {unknown} error */
 export function translationErrorKey(error) {
+  const status = /returned HTTP (\d+)$/.exec(String(error))?.[1];
+  if (status) {
+    if (status === "401" || status === "403") return "settings.translation.provider_denied";
+    if (status === "404") return "settings.translation.provider_not_found";
+    if (status === "429") return "settings.translation.provider_limited";
+    return Number(status) >= 500 ? "settings.translation.provider_down" : "";
+  }
   switch (String(error)) {
+    case "translation provider request failed":
+      return "settings.translation.provider_unreachable";
+    case "translation provider returned an unreadable response":
+    case "translation provider returned empty content":
+      return "settings.translation.provider_bad_reply";
+    case "translation model is not configured":
+      return "settings.translation.provider_no_model";
+    case "translation API key is not configured":
+      return "settings.translation.provider_no_key";
     case "system_unavailable":
       return "settings.translation.packs.unavailable";
     case "system_unsupported":

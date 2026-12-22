@@ -2988,7 +2988,7 @@
                       {#snippet titleContent()}
                         {#if !editingDefaultRule || isCrmContentEditing}
                           <input
-                            class="crm-title-input file-viewer-title-input"
+                            class="text-field file-viewer-title-input"
                             bind:value={ruleEditorName}
                             placeholder={$t("settings.rules.name_placeholder")}
                             aria-label={$t("settings.rules.label_name")}
@@ -3378,6 +3378,7 @@
             {$t(ruleTreeNameDialog.mode === "new_file" || ruleTreeNameDialog.item?.kind === "file" ? "rules.tool.context_file_name" : "rules.tool.context_directory_name")}
           </span>
           <input
+            class="text-field mono"
             bind:value={ruleTreeNameDialogValue}
             placeholder={ruleTreeNameDialog.mode === "new_file" || ruleTreeNameDialog.item?.kind === "file" ? $t("rules.tool.create_name_placeholder") : $t("rules.tool.create_dialog_folder_placeholder")}
             aria-label={$t(ruleTreeNameDialog.mode === "new_file" || ruleTreeNameDialog.item?.kind === "file" ? "rules.tool.context_file_name" : "rules.tool.context_directory_name")}
@@ -3427,7 +3428,7 @@
         </div>
         {#if toolRuleCreateOptions.length > 1}
           <select
-            class="select-field"
+            class="select-field mono"
             value={ruleCreateDialogLocationId}
             onchange={(event) => selectToolRuleCreateOption(event.currentTarget.value)}
             aria-label={$t("rules.tool.create_target")}
@@ -3443,7 +3444,7 @@
         {#if location?.kind === "directory"}
           <label class="rule-create-field">
             <span class="rule-create-label">{$t("rules.tool.create_name")}</span>
-            <span class="rule-create-filename">
+            <span class="text-field-group mono rule-create-filename">
               <input
                 bind:value={ruleCreateDialogFileName}
                 placeholder={$t("rules.tool.create_name_placeholder")}
@@ -3470,6 +3471,7 @@
                 </div>
                 <input
                   id="rule-child-dir"
+                  class="text-field mono"
                   bind:this={childDirInput}
                   bind:value={ruleCreateDialogChildDirName}
                   placeholder={$t("rules.tool.create_dialog_folder_placeholder")}
@@ -3853,37 +3855,8 @@
     font-weight: 600;
     line-height: 1.2;
   }
-  .rule-create-field input,
-  .rule-create-filename {
-    width: 100%;
-    height: 34px;
-    min-width: 0;
-    box-sizing: border-box;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-card);
-    color: var(--color-text-main);
-    padding: 0 10px;
-    font-size: 12px;
-    line-height: 32px;
-    outline: none;
-    box-shadow: none;
-  }
-  .rule-create-filename {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .rule-create-filename span {
     color: var(--color-text-muted);
-  }
-  .rule-create-filename input {
-    padding: 0;
-    height: 100%;
-    background: transparent;
-    border: 0;
-  }
-  .rule-create-field input:focus,
-  .rule-create-filename:focus-within {
-    border-color: var(--border-active);
   }
   .rule-create-error {
     color: var(--color-danger);
@@ -4410,27 +4383,9 @@
     text-overflow: ellipsis;
   }
   .crm-title-ph { color: var(--color-text-muted); opacity: 0.65; font-weight: 500; }
-  .crm-title-input {
-    width: 100%;
-    box-sizing: border-box;
-    background: var(--bg-card);
-    color: var(--color-text-main);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    padding: 8px 12px;
-    font-size: 15px;
-    font-weight: 600;
-    outline: none;
-    transition: border-color 0.2s, box-shadow 0.2s;
-  }
-  .crm-title-input:focus {
-    border-color: var(--border-active);
-  }
   .file-viewer-title-input {
     max-width: 320px;
-    min-height: 32px;
-    padding: 5px 10px;
-    font-size: 13px;
+    font-weight: 600;
   }
   .custom-rule-detail .file-viewer-title {
     min-width: 0;

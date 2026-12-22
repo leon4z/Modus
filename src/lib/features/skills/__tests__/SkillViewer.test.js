@@ -285,6 +285,33 @@ describe("SkillViewer local-source behavior", () => {
     expect(screen.queryByText("返回原文")).not.toBeInTheDocument();
   });
 
+  it("explains a failed translation above the document and retries the same language", async () => {
+    apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "SKILL.md", is_dir: false }]);
+    apiMocks.readSkillContent.mockResolvedValue({ skill_md_content: "# Demo" });
+    apiMocks.translateMarkdown.mockRejectedValueOnce("translation provider request failed");
+    render(SkillViewer, { props: { skill: createSkill(), initialTab: "content" } });
+    const translate = async () => {
+      await fireEvent.click(await screen.findByRole("button", { name: "翻译 Markdown" }));
+      await fireEvent.click(screen.getByRole("menuitem", { name: "译为英文" }));
+    };
+
+    await translate();
+    expect(await screen.findByRole("alert")).toHaveTextContent("连不上翻译服务");
+    expect(screen.queryByText(/provider request failed/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Demo" })).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    apiMocks.translateMarkdown.mockRejectedValueOnce("translation provider returned HTTP 429");
+    await translate();
+    expect(await screen.findByRole("alert")).toHaveTextContent("额度已用完");
+    apiMocks.translateMarkdown.mockResolvedValue({ content: "# Hello", targetLanguage: "en" });
+    await fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByRole("heading", { name: "Hello" })).toBeInTheDocument();
+    expect(apiMocks.translateMarkdown.mock.lastCall?.[1]).toBe("en");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("hides markdown translation action for non-markdown files", async () => {
     apiMocks.listSkillFiles.mockResolvedValue([{ relative_path: "notes.txt", is_dir: false }]);
     apiMocks.readSkillContent.mockResolvedValue({});

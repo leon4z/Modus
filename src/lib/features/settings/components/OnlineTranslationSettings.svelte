@@ -1,5 +1,5 @@
 <script>
-  // Free online selection stays in the settings draft until the user saves or explicitly tests.
+  // Each change is saved by the settings page at once. Checks contact a service only when the user asks.
   import { ArrowDown, ArrowUp, RefreshCw } from "lucide-svelte";
   import { t } from "$lib/shared/i18n/index.js";
   import { getOnlineTranslationStatus } from "../api/settings.js";
@@ -7,9 +7,9 @@
 
   /** @typedef {{strategy: string, services: string[]}} Preferences */
   /** @typedef {{service: string, status: string, weight: number, latencyMs: number | null, retrySeconds: number}} Status */
-  /** @type {{online: Preferences, disabled: boolean, checking: boolean, checkingService: string | null,
+  /** @type {{online: Preferences, disabled: boolean, checking: boolean, checkingService: string | null, message: string, messageFailed: boolean,
    *  onchange: (prefs: Preferences) => void, oncheck: (service?: string | null) => void }} */
-  let { online, disabled, checking, checkingService, onchange, oncheck } = $props();
+  let { online, disabled, checking, checkingService, message, messageFailed, onchange, oncheck } = $props();
   let rows = $state(/** @type {Status[]} */ ([]));
   let failed = $state(false);
   let invalid = $state(false);
@@ -91,6 +91,7 @@
       {$t(checking && !checkingService ? "settings.translation.testing" : "settings.translation.online.check_all")}
     </button>
   </div>
+  {#if message}<p class="message" class:failed={messageFailed} role="status">{message}</p>{/if}
   {#if failed}
     <p role="alert">{$t("settings.translation.online_invalid")}</p>
     {#if invalid}
@@ -169,6 +170,8 @@
   .strategy button[aria-pressed="true"] { background: var(--toolbar-pill-selected); }
   p, ul { margin: 0; padding: 0; }
   p { line-height: 1.55; color: var(--color-text-muted); }
+  .message { color: var(--accent); }
+  .message.failed { color: var(--color-danger); }
   .summary { justify-content: space-between; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
   strong { font-weight: 500; }
   .check-all { gap: 5px; color: var(--accent); }

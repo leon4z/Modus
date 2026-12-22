@@ -423,7 +423,7 @@ describe("SettingsModule", () => {
     apiMocks.getSystemTranslationStatus.mockReturnValueOnce(probe.promise).mockResolvedValue("unsupported");
     const section = await openSystemSettings();
     await fireEvent.click(section.getByRole("button", { name: "AI translation" }));
-    expect(section.getByRole("button", { name: "Test" })).toBeEnabled();
+    expect(section.getByRole("button", { name: "Save and test" })).toBeDisabled();
     await fireEvent.click(section.getByRole("button", { name: "System (free)" }));
     expect(await section.findByText(/macOS 15/)).toBeInTheDocument();
     probe.resolve("installed");
@@ -472,12 +472,14 @@ describe("SettingsModule", () => {
     const section = within(row.closest(".settings-list-row"));
     await fireEvent.click(section.getByRole("button", { name: "Edit translation settings" }));
     await fireEvent.click(section.getByRole("button", { name: "System (free)" }));
-    await fireEvent.click(await section.findByRole("button", { name: "Download language packs" }));
     expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith(expect.objectContaining({
       mode: "system", model: "original", provider: "anthropic-messages",
     }));
-    expect(apiMocks.testTranslationProvider).not.toHaveBeenCalled();
+    expect(await section.findByRole("button", { name: "Download language packs" })).toBeDisabled();
     saved.resolve({ ...apiMocks.setTranslationProviderConfig.mock.calls[0][0], apiKeyConfigured: true });
+    await waitFor(() => expect(section.getByRole("button", { name: "Download language packs" })).toBeEnabled());
+    expect(apiMocks.testTranslationProvider).not.toHaveBeenCalled();
+    await fireEvent.click(section.getByRole("button", { name: "Download language packs" }));
     expect(await section.findByText("System translation failed. Try again.")).toBeInTheDocument();
     expect(section.queryByText("Test passed")).toBeNull();
     expect(section.getByRole("button", { name: "Test" })).toBeEnabled();
@@ -499,7 +501,7 @@ describe("SettingsModule", () => {
     const section = within(row.closest(".settings-list-row"));
     await fireEvent.click(section.getByRole("button", {name: "Edit translation settings"}));
     expect(section.getByRole("button", {name: "System (free)"})).toHaveAttribute("aria-pressed", "true");
-    expect(section.queryByPlaceholderText("Enter new API key")).not.toBeInTheDocument();
+    expect(section.queryByLabelText("API key")).not.toBeInTheDocument();
     await fireEvent.click(section.getByRole("button", {name: "Free online"}));
     const online = { strategy: "priority", services: ["google", "mymemory"] };
     expect(await section.findByRole("switch", { name: "Enable Google Translate" })).toBeChecked();
@@ -507,6 +509,7 @@ describe("SettingsModule", () => {
     expect(section.getByRole("switch", { name: "Enable Bilibili" })).not.toBeChecked();
     expect(section.getByText(/Only enabled services/)).toBeInTheDocument();
     expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
+    await waitFor(() => expect(section.getByRole("button", { name: "Check enabled services" })).toBeEnabled());
     await fireEvent.click(section.getByRole("button", { name: "Check enabled services" }));
     expect(await section.findByText("2 of 2 services available")).toBeInTheDocument();
     expect(apiMocks.checkOnlineTranslationServices).toHaveBeenCalledWith(online, null);
@@ -517,10 +520,11 @@ describe("SettingsModule", () => {
     });
     await fireEvent.click(section.getByRole("button", {name: "AI translation"}));
     expect(section.getByDisplayValue("custom-ai")).toBeInTheDocument();
-    expect(section.getByText("API key configured")).toBeInTheDocument();
+    expect(section.getByDisplayValue("••••••••••••")).toBeInTheDocument();
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "ai", model: "custom-ai" }));
   });
 
-  it("keeps the last service enabled and saves the chosen order before a single check", async () => {
+  it("keeps the last service enabled and saves each choice at once", async () => {
     const online = { strategy: "priority", services: ["google", "mymemory"] };
     apiMocks.getTranslationProviderConfig.mockResolvedValue({ enabled: true, mode: "free-online", online });
     apiMocks.setTranslationProviderConfig.mockImplementation(async (config) => config);
@@ -532,29 +536,36 @@ describe("SettingsModule", () => {
     await fireEvent.click(button("Edit translation settings"));
     await section.findByRole("switch", { name: "Enable Bilibili" });
     expect(button("Check Bilibili")).toBeDisabled();
+    const savedTimes = (count) => waitFor(() => {
+      expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledTimes(count);
+      expect(button("Check enabled services")).toBeEnabled();
+    });
     await fireEvent.click(toggle("MyMemory"));
+    await savedTimes(1);
     expect(toggle("Google Translate")).toBeDisabled();
     await fireEvent.click(toggle("Bilibili"));
+    await savedTimes(2);
     await fireEvent.click(button("Move Bilibili up"));
+    await savedTimes(3);
     expect(button("Move Bilibili up")).toBeDisabled();
-    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
     expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
     await fireEvent.click(button("Check Bilibili"));
     expect(await section.findByText("1 of 1 services available")).toBeInTheDocument();
     const next = { strategy: "priority", services: ["bilibili", "google"] };
-    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith(expect.objectContaining({ online: next }));
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenLastCalledWith(expect.objectContaining({ online: next }));
     expect(apiMocks.checkOnlineTranslationServices).toHaveBeenCalledWith(next, "bilibili");
     expect(await section.findByText(/Available · 75 ms/)).toBeInTheDocument();
     await fireEvent.click(button("Smart routing"));
     expect(section.getAllByText("14.3%")).toHaveLength(2);
+    await savedTimes(4);
     await fireEvent.click(button("Collapse translation settings"));
-    await fireEvent.click(button("Edit translation settings"));
-    expect(button("Priority order")).toHaveAttribute("aria-pressed", "true");
-    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledTimes(1);
+    await fireEvent.click(await section.findByRole("button", { name: "Edit translation settings" }));
+    expect(button("Smart routing")).toHaveAttribute("aria-pressed", "true");
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledTimes(4);
     expect(apiMocks.checkOnlineTranslationServices).toHaveBeenCalledTimes(1);
   });
 
-  it("recovers invalid selections only through an explicit draft change", async () => {
+  it("recovers invalid selections only through an explicit choice", async () => {
     apiMocks.getTranslationProviderConfig.mockResolvedValue({
       enabled: false, mode: "free-online", online: { strategy: "unknown", services: [] },
     });
@@ -565,10 +576,124 @@ describe("SettingsModule", () => {
     await fireEvent.click(section.getByRole("button", { name: "Edit translation settings" }));
     expect(await section.findByRole("alert")).toHaveTextContent(/Could not load the service list/);
     expect(section.getByRole("button", { name: "Check enabled services" })).toBeDisabled();
+    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
+    apiMocks.setTranslationProviderConfig.mockImplementation(async (config) => config);
     await fireEvent.click(section.getByRole("button", { name: "Select Google Translate and MyMemory" }));
     expect(await section.findByRole("switch", { name: "Enable Google Translate" })).toBeChecked();
-    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: false, online: { strategy: "priority", services: ["google", "mymemory"] },
+    }));
     expect(apiMocks.checkOnlineTranslationServices).not.toHaveBeenCalled();
+  });
+
+  /** @param {any} config */
+  async function openTranslationSettings(config) {
+    apiMocks.getTranslationProviderConfig.mockResolvedValue({
+      enabled: true, provider: "openai-compatible", baseUrl: "https://a.test/v1", model: "", apiKeyConfigured: false, ...config,
+    });
+    apiMocks.setTranslationProviderConfig.mockImplementation(async (next) => ({ ...next, apiKeyConfigured: config.apiKeyConfigured === true }));
+    render(SettingsModule);
+    const row = await screen.findByText("Markdown Translation");
+    const section = within(/** @type {HTMLElement} */ (row.closest(".settings-list-row")));
+    await fireEvent.click(section.getByRole("button", { name: "Edit translation settings" }));
+    return section;
+  }
+
+  it("applies a clicked mode at once and restores the old one when saving fails", async () => {
+    const section = await openTranslationSettings({ mode: "ai", model: "model-a", apiKeyConfigured: true });
+    const mode = (name) => section.getByRole("button", { name });
+    apiMocks.setTranslationProviderConfig.mockRejectedValueOnce("disk full");
+    await fireEvent.click(mode("System (free)"));
+    expect(await section.findByText(/disk full/)).toHaveClass("failed");
+    expect(mode("AI translation")).toHaveAttribute("aria-pressed", "true");
+    expect(section.getByText(/AI translation ·/)).toBeInTheDocument();
+
+    await fireEvent.click(mode("System (free)"));
+    expect(await section.findByText("Translation settings saved")).toBeInTheDocument();
+    expect(mode("System (free)")).toHaveAttribute("aria-pressed", "true");
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "system", model: "model-a" }));
+    expect(section.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the saved mode until a new AI form is complete and saved", async () => {
+    const section = await openTranslationSettings({ mode: "system" });
+    await fireEvent.click(section.getByRole("button", { name: "AI translation" }));
+    expect(section.getByText(/keeps using System/)).toBeInTheDocument();
+    expect(section.getByRole("button", { name: "Save" })).toBeDisabled();
+    await fireEvent.input(section.getByPlaceholderText("Enter API key"), { target: { value: "secret-key" } });
+    const model = section.getByPlaceholderText(/model/i);
+    await fireEvent.input(model, { target: { value: "model-b" } });
+
+    // Turning translation off now must not switch to the unfinished AI profile.
+    await fireEvent.click(section.getByRole("checkbox", { name: "Enabled" }));
+    await waitFor(() => expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: false, mode: "system", model: "",
+    })));
+    await waitFor(() => expect(section.getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(section.getByDisplayValue("model-b")).toBeInTheDocument();
+    expect(apiMocks.setTranslationApiKey).not.toHaveBeenCalled();
+
+    await fireEvent.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiMocks.setTranslationApiKey).toHaveBeenCalledWith("secret-key"));
+    expect(apiMocks.setTranslationProviderConfig).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "ai", model: "model-b" }));
+  });
+
+  it("cancels AI edits in place and asks before collapsing discards them", async () => {
+    const section = await openTranslationSettings({ mode: "ai", model: "model-a", apiKeyConfigured: true });
+    expect(section.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    await fireEvent.input(section.getByDisplayValue("model-a"), { target: { value: "model-x" } });
+    await fireEvent.click(section.getByRole("button", { name: "Cancel" }));
+    expect(section.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    await fireEvent.input(section.getByDisplayValue("model-a"), { target: { value: "model-b" } });
+    const collapse = () => fireEvent.click(section.getByRole("button", { name: "Collapse translation settings" }));
+    await collapse();
+    expect(await screen.findByText("Discard unsaved AI translation settings?")).toBeInTheDocument();
+    await fireEvent.click(/** @type {HTMLElement} */ (screen.getAllByRole("button", { name: "Cancel" }).at(-1)));
+    expect(section.getByDisplayValue("model-b")).toBeInTheDocument();
+    await collapse();
+    await fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    await fireEvent.click(await section.findByRole("button", { name: "Edit translation settings" }));
+    expect(section.getByDisplayValue("model-a")).toBeInTheDocument();
+    expect(apiMocks.setTranslationProviderConfig).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved API key until something is typed and only reveals the typed text", async () => {
+    const section = await openTranslationSettings({ mode: "ai", model: "model-a", apiKeyConfigured: true });
+    const mask = "••••••••••••";
+    const key = /** @type {HTMLInputElement} */ (section.getByLabelText("API key"));
+    await fireEvent.focus(key);
+    expect(key).toHaveValue(mask);
+    expect(section.queryByRole("button", { name: "Show typed API key" })).not.toBeInTheDocument();
+    await fireEvent.input(key, { target: { value: mask.slice(1) } });
+    expect(key).toHaveValue(mask);
+    expect(section.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+
+    await fireEvent.input(key, { target: { value: mask.slice(6) + "new-key" + mask.slice(6) } });
+    expect(key).toHaveValue("new-key");
+    expect(key).toHaveAttribute("type", "password");
+    await fireEvent.click(section.getByRole("button", { name: "Show typed API key" }));
+    expect(key).toHaveAttribute("type", "text");
+    await fireEvent.input(key, { target: { value: "" } });
+    expect(key).toHaveValue(mask);
+    expect(key).toHaveAttribute("type", "password");
+
+    await fireEvent.input(key, { target: { value: "new-key" } });
+    await fireEvent.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiMocks.setTranslationApiKey).toHaveBeenCalledWith("new-key"));
+    await waitFor(() => expect(key).toHaveValue(mask));
+  });
+
+  it("warns that the saved API key goes to a changed address without blocking the save", async () => {
+    const section = await openTranslationSettings({ mode: "ai", model: "model-a", apiKeyConfigured: true });
+    const warning = () => section.queryByText(/saved key will be sent to the new address/);
+    const address = section.getByDisplayValue("https://a.test/v1");
+    await fireEvent.input(address, { target: { value: "https://a.test/v1/" } });
+    expect(warning()).not.toBeInTheDocument();
+    await fireEvent.input(address, { target: { value: "https://b.test/v1" } });
+    expect(warning()).toBeInTheDocument();
+    expect(section.getByRole("button", { name: "Save" })).toBeEnabled();
+    await fireEvent.input(section.getByLabelText("API key"), { target: { value: "new-key" } });
+    expect(warning()).not.toBeInTheDocument();
   });
 
   it("saves translation provider settings and stores a new API key separately", async () => {
@@ -609,12 +734,11 @@ describe("SettingsModule", () => {
     await waitFor(() => {
       expect(section.getByDisplayValue("model-translate")).toBeInTheDocument();
     });
-    const keyInput = section.getByPlaceholderText("Enter new API key");
+    const keyInput = section.getByPlaceholderText("Enter API key");
     keyInput.value = "secret-key";
     await fireEvent.input(keyInput);
-    expect(section.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-    expect(section.getByRole("button", { name: "Test" })).toBeInTheDocument();
-    await fireEvent.click(section.getByRole("button", { name: "Confirm" }));
+    expect(section.getByRole("button", { name: "Save and test" })).toBeEnabled();
+    await fireEvent.click(section.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith({
@@ -626,7 +750,6 @@ describe("SettingsModule", () => {
       });
       expect(apiMocks.setTranslationApiKey).toHaveBeenCalledWith("secret-key");
     });
-    expect(section.getByText("API key configured")).toBeInTheDocument();
     expect(section.getByDisplayValue("••••••••••••")).toBeInTheDocument();
     expect(section.queryByRole("button", { name: "Clear key" })).not.toBeInTheDocument();
   });
@@ -658,7 +781,7 @@ describe("SettingsModule", () => {
     const modelInput = await section.findByDisplayValue("model-translate");
     modelInput.value = "model-next";
     await fireEvent.input(modelInput);
-    await fireEvent.click(section.getByRole("button", { name: "Test" }));
+    await fireEvent.click(section.getByRole("button", { name: "Save and test" }));
 
     await waitFor(() => {
       expect(rowElement.querySelector(".settings-translation-message")?.textContent).toBe("Testing...");

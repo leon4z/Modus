@@ -105,7 +105,7 @@
   let translatingFile = $state(false);
   let translationRequest = 0;
   let translationResult = $state(/** @type {{ content: string, targetLanguage: string } | null} */ (null));
-  let translationMsg = $state("");
+  let translationError = $state(/** @type {{ text: string, targetLanguage: string } | null} */ (null));
 
   let activeTab = $state("content");
   let loadingInstall = $state(false);
@@ -875,7 +875,7 @@
     translatingFile = false;
     translationMenuOpen = false;
     translationResult = null;
-    translationMsg = "";
+    translationError = null;
   }
 
   function bumpSkillSearchLoadId() {
@@ -1132,7 +1132,7 @@
   $effect(() => {
     if (activeTab !== "install") sourceMenu = null;
     if (activeTab === "content") return;
-    if (translatingFile || translationResult || translationMenuOpen || translationMsg) clearTranslationResult();
+    if (translatingFile || translationResult || translationMenuOpen || translationError) clearTranslationResult();
     if (!skillSearchOpen && !skillSearchQuery) return;
     skillSearchOpen = false;
     skillSearchResultsOpen = false;
@@ -1142,7 +1142,7 @@
 
   $effect(() => {
     if (translationProviderEnabled) return;
-    if (translatingFile || translationResult || translationMenuOpen || translationMsg) clearTranslationResult();
+    if (translatingFile || translationResult || translationMenuOpen || translationError) clearTranslationResult();
   });
 
   $effect(() => {
@@ -1221,7 +1221,7 @@
   async function translateCurrentFile(targetLanguage) {
     if (!canTranslateCurrentSkillFile || translatingFile) return;
     translationMenuOpen = false;
-    translationMsg = "";
+    translationError = null;
     translatingFile = true;
     const request = ++translationRequest;
     const mode = $translationProviderState.mode;
@@ -1237,7 +1237,7 @@
       mdPreview = true;
     } catch (/** @type {any} */ e) {
       if (request !== translationRequest) return;
-      translationMsg = $t(translationErrorKey(e) || "skills.viewer.translation_failed", { err: e });
+      translationError = { text: $t(translationErrorKey(e) || "skills.viewer.translation_failed", { err: e }), targetLanguage };
     } finally {
       if (request === translationRequest) translatingFile = false;
     }
@@ -2467,7 +2467,7 @@
                   {/if}
                 </div>
                 {#if renaming === src.key}
-                  <div class="entry-form"><input aria-label={$t("skills.ui.name")} bind:value={newName}/>
+                  <div class="entry-form"><input class="text-field" aria-label={$t("skills.ui.name")} bind:value={newName}/>
                     <button class="btn-text" onclick={() => renaming = ""}>{$t("skills.viewer.cancel")}</button>
                     <button class="primary-pill-btn" disabled={loadingInstall || !newName.trim() || newName.trim() === skill.name} onclick={() => changeSource(src,"rename")}>{$t("skills.ui.rename")}</button>
                   </div>
@@ -2662,7 +2662,7 @@
                     <form class="tree-entry" style:padding-left={14 + (entryParent ? entryParent.split("/").length * 18 : 0) + "px"}
                       onsubmit={event => { event.preventDefault(); addEntry(); }}>
                       {#if renamePath}<Pencil size={15}/>{:else if entryKind === "file"}<FilePlus size={15}/>{:else}<FolderPlus size={15}/>{/if}
-                      <input use:focusEntry aria-label={label} placeholder={label} bind:value={entryName}
+                      <input class="text-field mono" use:focusEntry aria-label={label} placeholder={label} bind:value={entryName}
                         readonly={savingFile} aria-invalid={!!entryError} oninput={() => entryError = ""}
                         onblur={() => { if (!savingFile) entryKind = ""; }} />
                       {#if entryError}<span role="alert">{entryError}</span>
@@ -2743,8 +2743,6 @@
                 {/if}
                 {#if translatingFile}
                   <span class="file-viewer-inline-status">{$t("skills.viewer.translating")}</span>
-                {:else if translationMsg}
-                  <span class="file-viewer-inline-status translation-error">{translationMsg}</span>
                 {/if}
                 {#if canEditCurrentSkillFile && hasFileTreeNavigation}
                   <button type="button" class="file-viewer-btn" onclick={startEditFile}>
@@ -2815,6 +2813,15 @@
                 />
               {:else}
                 {#if saveError}<div class="save-error" role="alert">{saveError}</div>{/if}
+                {#if translationError && !editingFile}
+                  {@const failed = translationError}
+                  <div class="translation-notice" role="alert">
+                    <AlertCircle size={15} />
+                    <span>{failed.text}</span>
+                    <button type="button" class="btn-text" onclick={() => translateCurrentFile(failed.targetLanguage)}>{$t("skills.viewer.translation_retry")}</button>
+                    <button type="button" class="icon-btn" aria-label={$t("global.action.close")} onclick={() => translationError = null}><X size={14} /></button>
+                  </div>
+                {/if}
                 <ContentEditor
                   bind:value={editContent}
                   bind:preview={mdPreview}
@@ -2897,7 +2904,7 @@
                   <div class="abnormal-rename-row">
                     <input
                       id="duplicate-source-rename"
-                      class="abnormal-rename-input"
+                      class="text-field"
                       type="text"
                       bind:value={duplicateRenameName}
                       aria-label={$t("skills.viewer.abnormal_rename_name_label")}
@@ -2987,18 +2994,12 @@
     display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center;
     gap: 4px 9px; padding: 4px 6px; color: var(--color-text-muted);
   }
-  .tree-entry input {
-    width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 7px;
-    border: 1px solid var(--border-active); border-radius: 8px;
-    background: var(--bg-input); color: var(--color-text-main); font-size: 12px;
-  }
-  .tree-entry input:focus { outline: 1px solid var(--skill-blue); }
-  .tree-entry input[aria-invalid="true"] { outline-color: var(--skill-red); }
+  .tree-entry input { height: auto; padding: 6px 7px; }
   .tree-entry span { grid-column: 2; color: var(--skill-red); font-size: 11px; overflow-wrap: anywhere; }
   .source-list { margin-top: 8px; }
   .source-management,.entry-form { display:flex; gap:9px; align-items:center; padding:9px 12px; font-size:13px }
   .source-management strong { font-weight: 500; }
-  .entry-form input { flex:1; min-width:0; background:var(--bg-input); border:1px solid var(--border-color); color:inherit; border-radius:8px; padding:8px }
+  .entry-form input,.abnormal-rename-row input { flex:1 }
   .source-management > div { flex:1; min-width:0 }
   .skill-icon, .variant-usage-hint {
     display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px;
@@ -3372,6 +3373,7 @@
     min-height: 0;
     height: 100%;
     display: flex;
+    flex-direction: column;
   }
   .content-scrollable--padded {
     padding: 20px;
@@ -3384,13 +3386,21 @@
     color: var(--color-text-muted);
     font-size: 12px;
   }
-  .translation-error {
-    max-width: 260px;
-    color: var(--color-danger);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .translation-notice {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 20px 0;
+    padding: 4px 6px 4px 12px;
+    border-radius: 10px;
+    background: var(--bg-danger);
+    color: var(--color-text-main);
+    font-size: 12px;
   }
+  .translation-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .translation-notice > :global(svg) { flex-shrink: 0; color: var(--color-danger); }
+  .translation-notice button { flex-shrink: 0; min-height: 26px; font-weight: 500; }
   .translation-action-wrap {
     position: relative;
     display: inline-flex;
@@ -3598,23 +3608,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-  .abnormal-rename-input {
-    min-width: 0;
-    flex: 1;
-    height: 34px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-card);
-    color: var(--color-text-main);
-    padding: 0 10px;
-    font: inherit;
-    font-size: 12px;
-    box-sizing: border-box;
-  }
-  .abnormal-rename-input:focus {
-    outline: none;
-    box-shadow: var(--focus-ring);
   }
   .source-picker-item {
     width: 100%;

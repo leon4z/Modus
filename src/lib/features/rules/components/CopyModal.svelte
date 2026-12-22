@@ -73,7 +73,7 @@
         {#if targetPaths.length > 0}
           <label class="field">
             <span class="field-label">{$t('rules.copy.target_file')}</span>
-            <select class="select-field" bind:value={selectedPath}>
+            <select class="select-field mono" bind:value={selectedPath}>
               {#each targetPaths as path}<option value={path}>{path}</option>{/each}
             </select>
           </label>

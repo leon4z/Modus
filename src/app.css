@@ -66,6 +66,8 @@
   --bg-menu: #FFFFFF;
   --bg-modal: #FFFFFF;
   --bg-input: #FFFFFF;
+  --border-input: rgba(0, 0, 0, 0.15);
+  --color-placeholder: rgba(0, 0, 0, 0.4);
   --switch-off: rgba(0, 0, 0, 0.16);
   --scrollbar-thumb: #C7C7C7;
   --scrollbar-hover: #9A9A9A;
@@ -119,7 +121,9 @@
   --bg-group: #262627;
   --bg-menu: #2C2C2D;
   --bg-modal: #1F1F20;
-  --bg-input: #2C2C2D;
+  --bg-input: #1C1C1D;
+  --border-input: rgba(255, 255, 255, 0.13);
+  --color-placeholder: rgba(255, 255, 255, 0.38);
   --switch-off: rgba(255, 255, 255, 0.2);
   --scrollbar-thumb: rgba(255, 255, 255, 0.12);
   --scrollbar-hover: rgba(255, 255, 255, 0.22);
@@ -175,27 +179,97 @@ body {
   outline-offset: 1px;
 }
 
+/* 表单输入框、多行输入框和下拉框共用一套外观。.mono 用于路径、网址、密钥和文件名。
+   .text-field-group 让输入框与后缀或按钮共用一个外框。 */
+.text-field,
+.text-field-group,
+.select-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 10px;
+  border: 1px solid var(--border-input);
+  border-radius: 8px;
+  background-color: var(--bg-input);
+  color: var(--color-text-main);
+  caret-color: var(--accent);
+  font: 13px var(--font-sans);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.text-field.mono,
+.text-field-group.mono,
+.select-field.mono {
+  font: 12px var(--font-mono);
+}
+
+.text-field::placeholder,
+.text-field-group > input::placeholder {
+  color: var(--color-placeholder);
+  font: 13px var(--font-sans);
+  opacity: 1;
+}
+
+.text-field:focus,
+.text-field-group:focus-within,
+.select-field:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.text-field[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.text-field[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 28%, transparent);
+}
+
+.text-field:disabled,
+.select-field:disabled {
+  opacity: 0.5;
+}
+
+textarea.text-field {
+  display: block;
+  height: auto;
+  min-height: var(--control-height);
+  padding: 7px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.text-field-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.text-field-group > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
 /* WebKit 的原生下拉框忽略高度与内边距，统一去掉原生外观并自绘箭头。 */
 .select-field {
   appearance: none;
   -webkit-appearance: none;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  height: 34px;
-  padding: 0 30px 0 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background-color: var(--bg-input);
+  padding-right: 30px;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--color-text-muted) 50%),
     linear-gradient(135deg, var(--color-text-muted) 50%, transparent 50%);
-  background-position: calc(100% - 16px) 14px, calc(100% - 11px) 14px;
+  background-position: calc(100% - 16px) 13px, calc(100% - 11px) 13px;
   background-size: 5px 5px;
   background-repeat: no-repeat;
-  color: var(--color-text-main);
-  font: inherit;
-  font-size: 12px;
   text-overflow: ellipsis;
 }
 

@@ -1,5 +1,5 @@
 <script>
-  import { ChevronDown, X } from "lucide-svelte";
+  import { X } from "lucide-svelte";
   import { t } from "$lib/shared/i18n/index.js";
   import { listSkillFiles, readSkillFile, diffSkillText } from "../api/skills.js";
   /** @type {{sources:any[], initial:string, onClose:()=>void}} */
@@ -59,19 +59,16 @@
     </header>
     <div class="selectors">
       {#each [first, second] as path, index}
-        <div class="picker">
-          <select aria-label={$t(index === 0 ? "skills.ui.left_source" : "skills.ui.right_source")}
-            title={path} value={path}
-            onchange={e => {
-              if (index === 0) left = e.currentTarget.value;
-              else right = e.currentTarget.value;
-            }}>
-            {#each sources as s}
-              <option disabled={s.path === (index === 0 ? second : first)} value={s.path}>{s.label} · {s.path}</option>
-            {/each}
-          </select>
-          <ChevronDown size={14} aria-hidden="true" />
-        </div>
+        <select class="select-field" aria-label={$t(index === 0 ? "skills.ui.left_source" : "skills.ui.right_source")}
+          title={path} value={path}
+          onchange={e => {
+            if (index === 0) left = e.currentTarget.value;
+            else right = e.currentTarget.value;
+          }}>
+          {#each sources as s}
+            <option disabled={s.path === (index === 0 ? second : first)} value={s.path}>{s.label} · {s.path}</option>
+          {/each}
+        </select>
       {/each}
     </div>
     <main>
@@ -101,7 +98,7 @@
     box-shadow: var(--shadow-modal);
   }
   header { display: flex; justify-content: space-between; align-items: center; }
-  button, select {
+  button {
     box-sizing: border-box;
     border: none;
     border-radius: 8px;
@@ -114,26 +111,6 @@
   }
   .close { display: grid; place-items: center; color: var(--color-text-muted); }
   .selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .picker { position: relative; min-width: 0; }
-  select {
-    appearance: none;
-    width: 100%;
-    min-width: 0;
-    padding: 8px 32px 8px 10px;
-    border: 1px solid var(--border-color);
-    background: var(--bg-subtle);
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .picker :global(svg) {
-    position: absolute;
-    pointer-events: none;
-    right: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--color-text-muted);
-  }
   main { display: grid; grid-template-columns: 25% minmax(0, 1fr); min-height: 0; gap: 12px; }
   nav, article { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
   @media (max-width: 720px) {

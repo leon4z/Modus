@@ -1052,7 +1052,7 @@
   <div class="add-overlay" role="dialog" aria-modal="true" aria-label={$t("skills.ui.existing")}>
     <section>
       <header>{$t("skills.ui.existing")} · {currentTool?.name}<button aria-label={$t("skills.viewer.close")} onclick={() => adding = false}><X size={16}/></button></header>
-      <input placeholder={$t("module_search.placeholder_skills")} bind:value={addQuery}/>
+      <input class="text-field" placeholder={$t("module_search.placeholder_skills")} bind:value={addQuery}/>
       {#each addable as item}
         <button onclick={() => {adding = false; openSkillViewer(item, "install", "add:" + currentToolId);}}>
           {item.name}<small>{item.description || ""}</small>
@@ -1103,9 +1103,8 @@
   .add-overlay { position:fixed; inset:0; z-index:1100; background: var(--overlay-bg); display:grid; place-items:center }
   .add-overlay section { width:min(440px,90vw); max-height:70vh; overflow:auto; background: var(--bg-modal); padding:18px; border-radius: var(--radius-window); display:grid; gap:6px; font-size:13px; box-shadow: var(--shadow-modal); }
   .add-overlay header { display:flex; justify-content:space-between; align-items:center; font-weight:600 }
-  .add-overlay button,.add-overlay input { background:none; text-align:left; border:none; color:inherit; border-radius:8px; padding:9px; cursor:pointer; font:inherit }
-  .add-overlay input,.add-overlay button:hover { background:var(--bg-subtle) }
-  .add-overlay input { cursor:text }
+  .add-overlay button { background:none; text-align:left; border:none; color:inherit; border-radius:8px; padding:9px; cursor:pointer; font:inherit }
+  .add-overlay button:hover { background:var(--bg-subtle) }
   .add-overlay small { display:block; color:var(--color-text-muted); margin-top:4px; overflow-wrap:anywhere }
   .skill-count { font-size: 11px; opacity: .65; font-variant-numeric: tabular-nums; }
   .skill-actions { display: flex; position: relative; align-items: center; gap: 4px; }

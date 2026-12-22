@@ -7,14 +7,17 @@
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
+  import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import {
     AlertTriangle,
-    Beaker,
     ChevronDown,
     ChevronRight,
+    ChevronUp,
     Check,
     Download,
+    Eye,
+    EyeOff,
     FileText,
     Folder,
     Languages,
@@ -123,20 +126,19 @@
   let translationProviderOriginal = $state(defaultTranslationProviderConfig());
   let translationProviderLoaded = $state(false);
   let translationApiKeyDraft = $state("");
-  let translationApiKeyFocused = $state(false);
+  let translationApiKeyVisible = $state(false);
   let translationConfigSaving = $state(false);
   let translationConfigTesting = $state(false);
   let checkingService = $state(/** @type {string | null} */ (null));
   let translationConfigMsg = $state(/** @type {{ key: string, vars?: Record<string, any> } | null} */ (null));
   let translationSettingsExpanded = $state(false);
+  /** @type {any} */
+  let confirmDialog = $state(null);
   let systemPackStatus = $state("checking");
   let systemTestStage = $state("preparing");
   let systemProbe = 0;
   let showSystemPacks = $derived(translationSettingsExpanded && $activeSettingsTab === "general"
     && translationProviderConfig.mode === "system");
-  let translationTestLabel = $derived(translationConfigTesting
-    ? $t(showSystemPacks ? "settings.translation.stage." + systemTestStage : "settings.translation.testing")
-    : $t("settings.translation.test"));
   /** @type {null | "application" | "modulePerformance"} */
   let activeLogViewer = $state(null);
   /** @type {any[]} */
@@ -178,22 +180,31 @@
   let showInstallUpdateAction = $derived(hasCurrentCandidate && Boolean($appUpdateState.availableUpdate?.version) && !appUpdateBusy && !["failed", "restart_needed"].includes($appUpdateState.status));
   let showSkipUpdateAction = $derived(showInstallUpdateAction);
   let showRestartUpdateAction = $derived(updateEligible && $appUpdateState.status === "restart_needed");
-  let translationApiKeyDisplayValue = $derived(
-    translationApiKeyDraft || (!translationApiKeyFocused && translationProviderConfig.apiKeyConfigured ? "••••••••••••" : "")
-  );
-  let translationSettingsDirty = $derived(
+  // A saved key never reaches the page. The dots only show that one exists.
+  let savedApiKeyMask = $derived(translationProviderConfig.apiKeyConfigured ? "••••••••••••" : "");
+  let translationKeyMovesToNewAddress = $derived(translationProviderConfig.apiKeyConfigured && !translationApiKeyDraft &&
+    trimAddress(translationProviderConfig.baseUrl) !== trimAddress(translationProviderOriginal.baseUrl));
+  let translationAiDirty = $derived(
     translationApiKeyDraft.trim().length > 0 ||
-    translationProviderConfig.enabled !== translationProviderOriginal.enabled ||
-    translationProviderConfig.mode !== translationProviderOriginal.mode ||
-    (translationProviderConfig.mode === "free-online" && (
-      translationProviderConfig.online.strategy !== translationProviderOriginal.online.strategy ||
-      translationProviderConfig.online.services.join(",") !== translationProviderOriginal.online.services.join(",")
-    )) ||
     translationProviderConfig.provider !== translationProviderOriginal.provider ||
     translationProviderConfig.baseUrl !== translationProviderOriginal.baseUrl ||
     translationProviderConfig.model !== translationProviderOriginal.model
   );
-  let translationConfigMessageText = $derived(translationConfigMsg ? $t(translationConfigMsg.key, translationConfigMsg.vars ?? {}) : "");
+  // AI stays a preview until its form is complete and saved. The saved mode keeps working meanwhile.
+  let translationAiPending = $derived(translationProviderConfig.mode === "ai" && translationProviderOriginal.mode !== "ai");
+  let translationAiComplete = $derived(Boolean(translationProviderConfig.model.trim()) &&
+    (translationProviderConfig.apiKeyConfigured || translationApiKeyDraft.trim().length > 0));
+  let translationAiUnsaved = $derived(translationProviderConfig.mode === "ai" && (translationAiDirty || translationAiPending));
+  let translationTestLabel = $derived($t(translationAiUnsaved ? "settings.translation.save_and_test" : "settings.translation.test"));
+  let translationConfigMessageText = $derived(translationConfigTesting
+    ? $t(showSystemPacks ? "settings.translation.stage." + systemTestStage : "settings.translation.testing")
+    : translationConfigMsg ? $t(translationConfigMsg.key, translationConfigMsg.vars ?? {}) : "");
+
+  // Cancelled or still-downloading packs are normal states, not errors.
+  let translationMessageFailed = $derived(!translationConfigTesting && Boolean(translationConfigMsg) && ![
+    "saved", "test_ok", "online.checked", "system_cancelled", "system_not_ready", "system_busy",
+  ].some((key) => translationConfigMsg?.key === "settings.translation." + key));
+  let translationJustSaved = $derived(!translationConfigTesting && translationConfigMsg?.key === "settings.translation.saved");
 
   onMount(() => {
     void loadSettingsData({ reason: "entry" });
@@ -480,7 +491,7 @@
       translationProviderOriginal = translationProviderConfig;
       translationProviderLoaded = true;
       setTranslationProviderState(translationProviderConfig);
-      translationApiKeyDraft = "";
+      clearTranslationApiKeyDraft();
       if (preferenceVersion === modulePerformancePreferenceVersion) {
         modulePerformanceDiagnosticsEnabled = nextModulePerformanceDiagnosticsEnabled === true;
         setModulePerformanceDiagnosticsEnabledState(modulePerformanceDiagnosticsEnabled);
@@ -1685,72 +1696,135 @@
     translationConfigMsg = { key, vars };
   }
 
-  function cancelTranslationSettingsEdit() {
-    if (translationConfigSaving || translationConfigTesting) return;
-    translationProviderConfig = translationProviderOriginal;
+  /** @param {string} address */
+  function trimAddress(address) {
+    return address.trim().replace(/\/+$/, "");
+  }
+
+  function clearTranslationApiKeyDraft() {
     translationApiKeyDraft = "";
-    translationApiKeyFocused = false;
+    translationApiKeyVisible = false;
+  }
+
+  // The dots stay until something is typed, and come back when the draft is emptied: the saved key is kept.
+  /** @param {Event & { currentTarget: HTMLInputElement }} event */
+  function editTranslationApiKey(event) {
+    const input = event.currentTarget;
+    const typed = input.value.replaceAll("•", "");
+    if (typed.trim()) translationApiKeyDraft = typed;
+    else clearTranslationApiKeyDraft();
     clearTranslationConfigMsg();
+    const shown = translationApiKeyDraft || savedApiKeyMask;
+    if (input.value !== shown) input.value = shown;
+  }
+
+  function resetTranslationAiForm() {
+    const { provider, baseUrl, model } = translationProviderOriginal;
+    translationProviderConfig = { ...translationProviderConfig, provider, baseUrl, model };
+    clearTranslationApiKeyDraft();
+    clearTranslationConfigMsg();
+  }
+
+  async function collapseTranslationSettings() {
+    if (translationConfigSaving || translationConfigTesting) return;
+    if (translationAiDirty && !(await confirmDialog.show({
+      title: $t("settings.translation.discard"),
+      confirmLabel: $t("skills.ui.drop"),
+      variant: "danger",
+    }))) return;
+    resetTranslationAiForm();
+    translationProviderConfig = translationProviderOriginal;
     translationSettingsExpanded = false;
   }
 
   /** @param {ReturnType<typeof defaultTranslationProviderConfig>} config */
   function translationProviderSavePayload(config) {
-    // Saving a free mode must never persist an unfinished AI endpoint or key.
-    const ai = config.mode === "ai" ? config : translationProviderOriginal;
     return {
       enabled: config.enabled,
       mode: config.mode,
       ...(config.mode === "free-online" ? { online: $state.snapshot(config.online) } : {}),
-      provider: ai.provider,
-      baseUrl: ai.baseUrl,
-      model: ai.model,
+      provider: config.provider,
+      baseUrl: config.baseUrl,
+      model: config.model,
     };
   }
 
-  /** @param {boolean} enabled */
-  async function setTranslationProviderEnabled(enabled) {
+  function showTranslationSaved() {
+    setTranslationConfigMsg("settings.translation.saved");
+    const savedMessage = translationConfigMsg;
+    setTimeout(() => {
+      if (translationConfigMsg === savedMessage) clearTranslationConfigMsg();
+    }, 2000);
+  }
+
+  /** @param {any} config */
+  function acceptSavedTranslationProvider(config) {
+    translationProviderOriginal = normalizeTranslationProviderConfig(config);
+    setTranslationProviderState(translationProviderOriginal);
+  }
+
+  /**
+   * Save one switch or choice at once. It builds on the saved profile, so an unfinished AI form is
+   * neither sent nor lost.
+   * @param {{ enabled?: boolean, mode?: string, online?: any }} change
+   */
+  async function saveTranslationChoice(change) {
     if (translationConfigSaving || translationConfigTesting) return;
-    const previousConfig = translationProviderConfig;
-    translationProviderConfig = {
-      ...translationProviderConfig,
-      enabled,
-    };
+    const previous = translationProviderConfig;
+    const keepAiDraft = translationAiDirty;
+    const focused = document.activeElement;
+    translationProviderConfig = { ...translationProviderConfig, ...change };
     translationConfigSaving = true;
     clearTranslationConfigMsg();
     try {
-      const nextConfig = await setTranslationProviderConfig(translationProviderSavePayload(translationProviderConfig));
-      translationProviderConfig = normalizeTranslationProviderConfig(nextConfig);
-      translationProviderOriginal = translationProviderConfig;
-      setTranslationProviderState(translationProviderConfig);
+      acceptSavedTranslationProvider(await setTranslationProviderConfig(
+        translationProviderSavePayload({ ...translationProviderOriginal, ...change }),
+      ));
+      const { provider, baseUrl, model } = previous;
+      translationProviderConfig = {
+        ...translationProviderOriginal,
+        ...(change.mode ? {} : { mode: previous.mode }),
+        ...(keepAiDraft ? { provider, baseUrl, model } : {}),
+      };
+      showTranslationSaved();
     } catch (/** @type {any} */ e) {
-      translationProviderConfig = previousConfig;
-      setTranslationConfigMsg("settings.translation.save_failed", { err: e });
+      const key = translationErrorKey(e);
+      // Keep the online panel open for an unreadable list, because the repair button lives there.
+      if (key !== "settings.translation.online_invalid") translationProviderConfig = previous;
+      setTranslationConfigMsg(key || "settings.translation.save_failed", { err: e });
     } finally {
       translationConfigSaving = false;
     }
+    // Disabling the controls during the save drops keyboard focus.
+    await tick();
+    if (focused instanceof HTMLElement && focused.isConnected && document.activeElement === document.body) focused.focus();
   }
 
-  async function saveTranslationProviderSettings() {
+  /** @param {string} mode */
+  function chooseTranslationMode(mode) {
+    if (mode === translationProviderConfig.mode) return;
+    const aiReady = translationProviderOriginal.model.trim() && translationProviderOriginal.apiKeyConfigured;
+    if (mode === translationProviderOriginal.mode || (mode === "ai" && !aiReady)) {
+      setTranslationProviderField("mode", mode);
+      return;
+    }
+    void saveTranslationChoice({ mode });
+  }
+
+  // The address and key take effect together, so the AI form needs an explicit save.
+  async function saveTranslationAiSettings() {
     if (translationConfigSaving) return false;
-    if (!translationSettingsDirty) return true;
+    if (!translationAiUnsaved) return true;
     translationConfigSaving = true;
     clearTranslationConfigMsg();
     try {
-      let nextConfig = await setTranslationProviderConfig(translationProviderSavePayload(translationProviderConfig));
-      if (translationProviderConfig.mode === "ai" && translationApiKeyDraft.trim()) {
-        nextConfig = await setTranslationApiKey(translationApiKeyDraft);
+      acceptSavedTranslationProvider(await setTranslationProviderConfig(translationProviderSavePayload(translationProviderConfig)));
+      if (translationApiKeyDraft.trim()) {
+        acceptSavedTranslationProvider(await setTranslationApiKey(translationApiKeyDraft));
       }
-      translationProviderConfig = normalizeTranslationProviderConfig(nextConfig);
-      translationProviderOriginal = translationProviderConfig;
-      setTranslationProviderState(translationProviderConfig);
-      translationApiKeyDraft = "";
-      translationApiKeyFocused = false;
-      setTranslationConfigMsg("settings.translation.saved");
-      const savedMessage = translationConfigMsg;
-      setTimeout(() => {
-        if (translationConfigMsg === savedMessage) clearTranslationConfigMsg();
-      }, 2000);
+      translationProviderConfig = translationProviderOriginal;
+      clearTranslationApiKeyDraft();
+      showTranslationSaved();
       return true;
     } catch (/** @type {any} */ e) {
       setTranslationConfigMsg("settings.translation.save_failed", { err: e });
@@ -1764,6 +1838,7 @@
   async function testTranslationProviderSettings(service = null) {
     if (translationConfigSaving || translationConfigTesting) return;
     const mode = translationProviderConfig.mode;
+    if (mode === "ai" ? !translationAiComplete : mode !== translationProviderOriginal.mode) return;
     if (mode === "system") {
       if (!["installed", "download_required"].includes(systemPackStatus)) return;
       systemProbe++;
@@ -1773,8 +1848,7 @@
     checkingService = service;
     clearTranslationConfigMsg();
     try {
-      const saved = await saveTranslationProviderSettings();
-      if (!saved) return;
+      if (mode === "ai" && !(await saveTranslationAiSettings())) return;
       if (mode === "free-online") {
         const online = $state.snapshot(translationProviderConfig.online);
         const states = await checkOnlineTranslationServices(online, service);
@@ -2194,10 +2268,11 @@
                 </div>
                 <div class="settings-info">
                   <div class="settings-title">{$t("settings.translation.title")}</div>
-                  <div class="settings-desc">{$t("settings.translation.mode." + translationProviderConfig.mode)} · {$t("settings.translation.desc")}</div>
-                  {#if translationConfigTesting || translationConfigMessageText}
-                    <div class="settings-translation-message" role="status">{translationConfigTesting ? translationTestLabel : translationConfigMessageText}</div>
-                  {/if}
+                  <!-- A brief confirmation replaces this line, so quick changes do not move the panel. -->
+                  <div class="settings-desc" class:settings-desc--saved={translationJustSaved} role="status">{translationJustSaved
+                    ? translationConfigMessageText
+                    : $t("settings.translation.mode." + translationProviderOriginal.mode) + " · " + $t("settings.translation.desc")}</div>
+                  {#if !translationSettingsExpanded}{@render translationMessage()}{/if}
                 </div>
               </div>
               <div class="settings-row-right">
@@ -2207,50 +2282,10 @@
                     class="icon-btn st-row-action-btn"
                     aria-label={$t("settings.translation.collapse")}
                     disabled={translationConfigSaving || translationConfigTesting}
-                    onclick={cancelTranslationSettingsEdit}
+                    onclick={collapseTranslationSettings}
                   >
-                    <X size={13} />
+                    <ChevronUp size={14} />
                   </button>
-                  {#if translationSettingsDirty}
-                    <button
-                      type="button"
-                      class="icon-btn st-row-action-btn"
-                      aria-label={$t("settings.tools.confirm")}
-                      disabled={translationConfigSaving || translationConfigTesting}
-                      onclick={saveTranslationProviderSettings}
-                    >
-                      <Check size={13} />
-                    </button>
-                  {/if}
-                  {#if showSystemPacks && !translationConfigTesting && systemPackStatus !== "installed"}
-                    {#if systemPackStatus === "download_required"}
-                      <button type="button" class="settings-action-btn" disabled={translationConfigSaving}
-                        onclick={() => testTranslationProviderSettings()}>
-                        <Download size={13} />{$t("settings.translation.packs.download")}
-                      </button>
-                    {:else if systemPackStatus === "failed"}
-                      <button type="button" class="settings-action-btn" disabled={translationConfigSaving}
-                        onclick={() => { systemPackStatus = "checking"; void refreshSystemPacks(); }}>
-                        <RotateCcw size={13} />{$t("settings.translation.packs.retry")}
-                      </button>
-                    {/if}
-                  {:else if translationProviderConfig.mode !== "free-online"}
-                    <Tooltip label={translationTestLabel} disabled={translationConfigTesting} placement="bottom">
-                      <button
-                        type="button"
-                        class="icon-btn st-row-action-btn"
-                        aria-label={translationTestLabel}
-                        disabled={translationConfigSaving || translationConfigTesting}
-                        onclick={() => testTranslationProviderSettings()}
-                      >
-                        {#if translationConfigTesting}
-                          <LoaderCircle class="spin" size={13} />
-                        {:else}
-                          <Beaker size={13} />
-                        {/if}
-                      </button>
-                    </Tooltip>
-                  {/if}
                 {:else}
                   <button
                     type="button"
@@ -2268,8 +2303,8 @@
                       type="checkbox"
                       checked={translationProviderConfig.enabled}
                       aria-label={$t("settings.translation.enabled")}
-                      disabled={translationConfigSaving || translationConfigTesting || translationSettingsDirty}
-                      onchange={(event) => setTranslationProviderEnabled(/** @type {HTMLInputElement} */ (event.currentTarget).checked)}
+                      disabled={translationConfigSaving || translationConfigTesting}
+                      onchange={(event) => saveTranslationChoice({ enabled: /** @type {HTMLInputElement} */ (event.currentTarget).checked })}
                     />
                     <span class="st-toggle-slider"></span>
                   </span>
@@ -2290,7 +2325,7 @@
                           class:active={translationProviderConfig.mode === mode}
                           aria-pressed={translationProviderConfig.mode === mode}
                           disabled={translationConfigSaving || translationConfigTesting}
-                          onclick={() => setTranslationProviderField("mode", mode)}
+                          onclick={() => chooseTranslationMode(mode)}
                         >{$t("settings.translation.mode." + mode)}</button>
                       {/each}
                     </div>
@@ -2303,7 +2338,21 @@
                         <LoaderCircle class="spin" size={13} aria-hidden="true" />
                       {/if}
                       <span>{$t("settings.translation.packs." + systemPackStatus)}</span>
+                      {#if systemPackStatus === "installed" || translationConfigTesting}
+                        {@render translationTestButton()}
+                      {:else if systemPackStatus === "download_required"}
+                        <button type="button" class="settings-action-btn" disabled={translationConfigSaving}
+                          onclick={() => testTranslationProviderSettings()}>
+                          <Download size={13} />{$t("settings.translation.packs.download")}
+                        </button>
+                      {:else if systemPackStatus === "failed"}
+                        <button type="button" class="settings-action-btn" disabled={translationConfigSaving}
+                          onclick={() => { systemPackStatus = "checking"; void refreshSystemPacks(); }}>
+                          <RotateCcw size={13} />{$t("settings.translation.packs.retry")}
+                        </button>
+                      {/if}
                     </div>
+                    {@render translationMessage()}
                   {:else}
                     <div class="settings-translation-hint">{$t("settings.translation.hint." + translationProviderConfig.mode)}</div>
                   {/if}
@@ -2313,7 +2362,9 @@
                       disabled={translationConfigSaving || translationConfigTesting}
                       checking={translationConfigTesting}
                       {checkingService}
-                      onchange={(next) => setTranslationProviderField("online", next)}
+                      message={translationJustSaved ? "" : translationConfigMessageText}
+                      messageFailed={translationMessageFailed}
+                      onchange={(online) => saveTranslationChoice({ mode: "free-online", online })}
                       oncheck={testTranslationProviderSettings}
                     />
                   {:else if translationProviderConfig.mode === "ai"}
@@ -2341,7 +2392,7 @@
                     <label class="settings-translation-field">
                       <span>{$t("settings.translation.base_url")}</span>
                       <input
-                        class="settings-input"
+                        class="text-field mono"
                         value={translationProviderConfig.baseUrl}
                         placeholder="https://api.openai.com/v1"
                         oninput={(event) => setTranslationProviderField("baseUrl", /** @type {HTMLInputElement} */ (event.currentTarget).value)}
@@ -2350,25 +2401,55 @@
                     <label class="settings-translation-field">
                       <span>{$t("settings.translation.model")}</span>
                       <input
-                        class="settings-input"
+                        class="text-field"
                         value={translationProviderConfig.model}
                         placeholder={$t("settings.translation.model_placeholder")}
                         oninput={(event) => setTranslationProviderField("model", /** @type {HTMLInputElement} */ (event.currentTarget).value)}
                       />
                     </label>
-                    <label class="settings-translation-field">
-                      <span>{translationProviderConfig.apiKeyConfigured ? $t("settings.translation.api_key_configured") : $t("settings.translation.api_key_missing")}</span>
-                      <input
-                        class="settings-input"
-                        type="password"
-                        value={translationApiKeyDisplayValue}
-                        placeholder={$t("settings.translation.api_key_placeholder")}
-                        autocomplete="off"
-                        onfocus={() => (translationApiKeyFocused = true)}
-                        onblur={() => (translationApiKeyFocused = false)}
-                        oninput={(event) => (translationApiKeyDraft = /** @type {HTMLInputElement} */ (event.currentTarget).value)}
-                      />
-                    </label>
+                    <div class="settings-translation-field">
+                      <label for="translation-api-key"><span>{$t("settings.translation.api_key")}</span></label>
+                      <div class="text-field-group mono">
+                        <input
+                          id="translation-api-key"
+                          type={translationApiKeyVisible ? "text" : "password"}
+                          value={translationApiKeyDraft || savedApiKeyMask}
+                          placeholder={$t("settings.translation.api_key_placeholder")}
+                          autocomplete="off"
+                          autocapitalize="off"
+                          spellcheck="false"
+                          oninput={editTranslationApiKey}
+                        />
+                        {#if translationApiKeyDraft}
+                          {@const label = $t(translationApiKeyVisible ? "settings.translation.api_key_hide" : "settings.translation.api_key_show")}
+                          <Tooltip {label} placement="bottom">
+                            <button type="button" class="icon-btn settings-key-toggle" aria-label={label}
+                              onclick={() => (translationApiKeyVisible = !translationApiKeyVisible)}>
+                              {#if translationApiKeyVisible}<EyeOff size={15} />{:else}<Eye size={15} />{/if}
+                            </button>
+                          </Tooltip>
+                        {/if}
+                      </div>
+                    </div>
+                    {#if translationKeyMovesToNewAddress}
+                      <div class="settings-translation-hint settings-translation-hint--warning" role="status">{$t("settings.translation.api_key_new_address")}</div>
+                    {/if}
+                    <div class="settings-translation-actions">
+                      {#if translationAiUnsaved}
+                        <button type="button" class="settings-action-btn primary"
+                          disabled={!translationAiComplete || translationConfigSaving || translationConfigTesting}
+                          onclick={saveTranslationAiSettings}>{$t("settings.translation.save")}</button>
+                      {/if}
+                      {@render translationTestButton()}
+                      {#if translationAiDirty}
+                        <button type="button" class="settings-action-btn" disabled={translationConfigSaving || translationConfigTesting}
+                          onclick={resetTranslationAiForm}>{$t("skills.viewer.cancel")}</button>
+                      {/if}
+                    </div>
+                    {#if translationAiPending}
+                      <div class="settings-translation-hint">{$t("settings.translation.ai_pending", { mode: $t("settings.translation.mode." + translationProviderOriginal.mode) })}</div>
+                    {/if}
+                    {@render translationMessage()}
                   {/if}
                 </div>
               </div>
@@ -2490,7 +2571,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_rule_directory")}</span>
                   {#if settingsEditingId === tool.id && canEditRuleSource(tool)}
-                    <input class="settings-input" value={ruleSourceInputValue(tool)} oninput={(e) => { if (e.target) setRuleSourcePath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.rule_source_placeholder")} />
+                    <input class="text-field mono" value={ruleSourceInputValue(tool)} oninput={(e) => { if (e.target) setRuleSourcePath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.rule_source_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickFolder(tool.id, "rule_source")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
@@ -2514,7 +2595,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_global_rule_file")}</span>
                   {#if settingsEditingId === tool.id && canEditGlobalRuleTarget(tool)}
-                    <input class="settings-input" value={effectiveGlobalRuleTarget(tool)} oninput={(e) => { if (e.target) setGlobalRuleTarget(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.global_rule_file_placeholder")} />
+                    <input class="text-field mono" value={effectiveGlobalRuleTarget(tool)} oninput={(e) => { if (e.target) setGlobalRuleTarget(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.global_rule_file_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "global_rule_file")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2538,7 +2619,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_skills")}</span>
                   {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
-                    <input class="settings-input" value={currentPrimaryToolPath(tool, "skills_dir")} oninput={(e) => { if (e.target) setSettingsPath(tool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <input class="text-field mono" value={currentPrimaryToolPath(tool, "skills_dir")} oninput={(e) => { if (e.target) setSettingsPath(tool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickFolder(tool.id, "skills_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
@@ -2583,7 +2664,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_mcp_config")}</span>
                   {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
-                    <input class="settings-input" value={mcpConfigInputValue(tool)} oninput={(e) => { if (e.target) setMcpConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.mcp_config_placeholder")} />
+                    <input class="text-field mono" value={mcpConfigInputValue(tool)} oninput={(e) => { if (e.target) setMcpConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.mcp_config_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "mcp_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2610,7 +2691,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_tool_config_files")}</span>
                   {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
-                    <input class="settings-input" value={ordinaryConfigInputValue(tool)} oninput={(e) => { if (e.target) setToolConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.tool_config_placeholder")} />
+                    <input class="text-field mono" value={ordinaryConfigInputValue(tool)} oninput={(e) => { if (e.target) setToolConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.tool_config_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "tool_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2711,7 +2792,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_rule_directory")}</span>
                   {#if settingsEditingId === customTool.id}
-                    <input class="settings-input" value={customTool.rule_directory || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "rule_directory", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <input class="text-field mono" value={customTool.rule_directory || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "rule_directory", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFolder(customTool.id, "rule_directory")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
@@ -2724,7 +2805,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_global_rule_file")}</span>
                   {#if settingsEditingId === customTool.id}
-                    <input class="settings-input" value={customTool.global_rule_file || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "global_rule_file", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <input class="text-field mono" value={customTool.global_rule_file || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "global_rule_file", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFile(customTool.id, "global_rule_file")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2737,7 +2818,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_skills")}</span>
                   {#if settingsEditingId === customTool.id}
-                    <input class="settings-input" value={customToolSkillsValue(customTool)} oninput={(e) => { if (e.target) setSettingsPath(customTool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <input class="text-field mono" value={customToolSkillsValue(customTool)} oninput={(e) => { if (e.target) setSettingsPath(customTool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFolder(customTool.id, "skills_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
@@ -2761,7 +2842,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_mcp_config")}</span>
                   {#if settingsEditingId === customTool.id}
-                    <input class="settings-input" value={customTool.mcp_config || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "mcp_config", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <input class="text-field mono" value={customTool.mcp_config || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "mcp_config", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFile(customTool.id, "mcp_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2774,7 +2855,7 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_tool_config_files")}</span>
                   {#if settingsEditingId === customTool.id}
-                    <input class="settings-input" value={customTool.tool_config || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "tool_config", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <input class="text-field mono" value={customTool.tool_config || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "tool_config", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFile(customTool.id, "tool_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2827,12 +2908,12 @@
             <span>{$t("settings.tools.add_name")}</span>
             <span class="required-mark" aria-hidden="true">*</span>
           </label>
-          <input id="add-tool-name" class="settings-input" bind:value={newTool.name} required aria-required="true" aria-label={$t("settings.tools.add_name")} />
+          <input id="add-tool-name" class="text-field" bind:value={newTool.name} required aria-required="true" aria-label={$t("settings.tools.add_name")} />
         </div>
         <div class="add-tool-field">
           <label for="add-tool-rule-directory">{$t("settings.tools.label_rule_directory")}</label>
           <div class="add-tool-path-row">
-            <input id="add-tool-rule-directory" class="settings-input" bind:value={newTool.rule_directory} />
+            <input id="add-tool-rule-directory" class="text-field mono" bind:value={newTool.rule_directory} />
             <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
               <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFolder("rule_directory")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
             </Tooltip>
@@ -2841,7 +2922,7 @@
         <div class="add-tool-field">
           <label for="add-tool-global-rule-file">{$t("settings.tools.label_global_rule_file")}</label>
           <div class="add-tool-path-row">
-            <input id="add-tool-global-rule-file" class="settings-input" bind:value={newTool.global_rule_file} />
+            <input id="add-tool-global-rule-file" class="text-field mono" bind:value={newTool.global_rule_file} />
             <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
               <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFile("global_rule_file")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
             </Tooltip>
@@ -2850,7 +2931,7 @@
         <div class="add-tool-field">
           <label for="add-tool-skills">{$t("settings.tools.label_skills")}</label>
           <div class="add-tool-path-row">
-            <input id="add-tool-skills" class="settings-input" bind:value={newTool.skills_dir} />
+            <input id="add-tool-skills" class="text-field mono" bind:value={newTool.skills_dir} />
             <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
               <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFolder("skills_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
             </Tooltip>
@@ -2866,7 +2947,7 @@
         <div class="add-tool-field">
           <label for="add-tool-mcp-config">{$t("settings.tools.label_mcp_config")}</label>
           <div class="add-tool-path-row">
-            <input id="add-tool-mcp-config" class="settings-input" bind:value={newTool.mcp_config} />
+            <input id="add-tool-mcp-config" class="text-field mono" bind:value={newTool.mcp_config} />
             <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
               <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFile("mcp_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
             </Tooltip>
@@ -2875,7 +2956,7 @@
         <div class="add-tool-field">
           <label for="add-tool-tool-config">{$t("settings.tools.label_tool_config_files")}</label>
           <div class="add-tool-path-row">
-            <input id="add-tool-tool-config" class="settings-input" bind:value={newTool.tool_config} />
+            <input id="add-tool-tool-config" class="text-field mono" bind:value={newTool.tool_config} />
             <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
               <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFile("tool_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
             </Tooltip>
@@ -2946,6 +3027,23 @@
   </div>
 {/if}
 
+{#snippet translationTestButton()}
+  <button type="button" class="settings-action-btn"
+    disabled={translationConfigSaving || translationConfigTesting
+      || (translationProviderConfig.mode === "ai" && !translationAiComplete)}
+    onclick={() => testTranslationProviderSettings()}>
+    {#if translationConfigTesting}<LoaderCircle class="spin" size={13} />{/if}{translationTestLabel}
+  </button>
+{/snippet}
+
+{#snippet translationMessage()}
+  {#if translationConfigMessageText && !translationJustSaved}
+    <div class="settings-translation-message" class:failed={translationMessageFailed} role="status">{translationConfigMessageText}</div>
+  {/if}
+{/snippet}
+
+<ConfirmDialog bind:this={confirmDialog} />
+
 <style>
   .settings-group-card { background: var(--bg-group); border-radius: var(--radius-panel); overflow: hidden; display: flex; flex-direction: column; }
   .settings-list-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; }
@@ -2970,6 +3068,13 @@
   .settings-translation-header-toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 28px; cursor: pointer; }
   .settings-translation-field span { font-size: 11px; color: var(--color-text-muted); line-height: 1.4; }
   .settings-translation-hint { padding-left: 108px; color: var(--color-text-muted); font-size: 12px; line-height: 1.6; }
+  .settings-translation-hint--warning { margin-top: -4px; color: var(--color-warning); }
+  .settings-key-toggle { width: 24px; height: 24px; margin-right: -4px; border-radius: 6px; }
+  .settings-translation-actions { display: flex; align-items: center; gap: 8px; padding-left: 108px; }
+  .settings-translation-message.failed { color: var(--color-danger); }
+  .settings-translation-grid > .settings-translation-message { margin-top: 0; padding-left: 108px; font-size: 12px; }
+  .settings-language-packs button { margin-left: auto; flex-shrink: 0; }
+  .settings-desc--saved { color: var(--accent); }
   .settings-language-packs { display: flex; align-items: center; gap: 5px; }
   .settings-translation-provider-control { height: var(--control-height); min-height: var(--control-height); justify-content: stretch; }
   .settings-translation-provider-control .segmented-btn { flex: 1 1 0; min-width: 0; min-height: 0; height: 100%; padding: 0 8px; }
@@ -3037,9 +3142,6 @@
   .st-presence-badge { flex-shrink: 0; margin-left: 8px; padding: 1px 6px; border-radius: 4px; color: var(--color-text-muted); background: var(--bg-subtle); font-size: 10px; line-height: 1.4; font-weight: 500; }
   .st-badge-custom { font-size: 10px; padding: 1px 6px; background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); border-radius: 4px; margin-left: 6px; font-weight: 400; }
 
-  .settings-input { width: 100%; min-width: 0; background: var(--bg-input); color: var(--color-text-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 6px 10px; font-size: 11px; font-family: var(--font-mono); outline: none; transition: border-color 0.15s, background 0.15s; }
-  .settings-input:focus { border-color: var(--border-active); }
-  .settings-input::placeholder { color: var(--color-text-muted); opacity: 0.4; }
   .btn-delete { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 500; min-height: var(--control-height); padding: 0 12px; background: var(--bg-danger); color: var(--color-danger); border: none; border-radius: 8px; cursor: pointer; transition: background 0.15s, color 0.15s; box-sizing: border-box; }
   .btn-delete:hover { background: color-mix(in srgb, var(--color-danger) 16%, transparent); color: var(--color-danger); }
   .st-picker-btn { width: 28px; height: 28px; border-radius: 8px; align-self: center; }
@@ -3057,7 +3159,6 @@
   .add-tool-required-label { display: inline-flex; align-items: center; gap: 3px; width: fit-content; }
   .required-mark { color: var(--color-danger); font-weight: 600; }
   .add-tool-path-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-  .add-tool-path-row .settings-input { min-width: 0; box-sizing: border-box; }
   .add-tool-segmented { width: min(100%, 260px); }
   .add-tool-source-hint { display: flex; width: 100%; box-sizing: border-box; align-items: flex-start; gap: 8px; border-radius: 8px; background: color-mix(in srgb, var(--color-warning) 10%, transparent); color: var(--color-warning); font-size: 12px; line-height: 1.45; padding: 9px 10px; }
   .add-tool-source-hint :global(svg) { flex: 0 0 auto; margin-top: 1px; }
