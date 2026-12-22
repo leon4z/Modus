@@ -380,6 +380,21 @@ describe("SkillsModule local-source behavior", () => {
     });
   });
 
+  it("names the active filter and marks only the current choice", async () => {
+    render(SkillsModule);
+    await screen.findByText("Demo Skill");
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(screen.getByRole("button", { name: "All", pressed: true })).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Tool only", pressed: false }));
+
+    const active = screen.getByRole("button", { name: "Filter: Tool only" });
+    expect(active).toHaveTextContent("");
+    await fireEvent.click(active);
+    expect(screen.getAllByRole("button", { pressed: true }).map((item) => item.textContent.trim())).toEqual(["Tool only"]);
+    await fireEvent.click(screen.getByRole("button", { name: "All", pressed: false }));
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
+  });
+
   it("keeps the current list visible when a manual refresh fails", async () => {
     const rendered = render(SkillsModule);
 

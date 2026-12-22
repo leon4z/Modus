@@ -2,9 +2,10 @@
 <script>
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { onDestroy, onMount, tick } from "svelte";
-  import { RefreshCw, Search, X, Plus, ListFilter } from "lucide-svelte";
+  import { RefreshCw, Search, X, Plus, ListFilter, Check } from "lucide-svelte";
   import "./skillStatusColors.css";
   import SkillIndicators from "./SkillIndicators.svelte";
+  import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
@@ -776,6 +777,8 @@
     : skillsTab === "tool" ? ["direct","link","local","multiple","issue","package"]
     : ["multiple","different","sharedOnly","toolOnly","issue","package"]);
 
+  let filterLabel = $derived(filter ? $t("skills.ui.filter_active", { name: $t("skills.ui." + filter) }) : $t("skills.ui.filter"));
+
   /** @param {any[]} items */
   function filterSkillCards(items) {
     return items.filter(item => {
@@ -889,9 +892,11 @@
           </button>
         {/if}
         <div class="skill-actions">
-          <button class="refresh-btn" class:filtering={!!filter} aria-label={$t("skills.ui.filter")} aria-expanded={popover === "filter"} onclick={() => popover = popover === "filter" ? "" : "filter"}>
-            <ListFilter size={15}/>{#if filter}<span>1</span>{/if}
-          </button>
+          <Tooltip label={filterLabel} placement="bottom" disabled={!filter || !!popover}>
+            <button class="refresh-btn" class:filtering={!!filter} aria-label={filterLabel} aria-expanded={popover === "filter"} onclick={() => popover = popover === "filter" ? "" : "filter"}>
+              <ListFilter size={15}/>
+            </button>
+          </Tooltip>
           <button class="refresh-btn" aria-label={$t(skillsTab === "tool" ? "skills.ui.add" : "skills.ui.new")} onclick={() => {
             if (skillsTab === "tool") popover = popover === "new" ? "" : "new";
             else { popover = ""; creating = true; }
@@ -901,7 +906,9 @@
             <div class="skill-menu">
               {#if popover === "filter"}
                 {#each ["", ...filters] as key}
-                  <button class:selected={filter === key} onclick={() => {filter = key; popover = "";}}>{$t(key ? "skills.ui." + key : "skills.view.all")}</button>
+                  <button class="skill-menu-option" aria-pressed={filter === key} onclick={() => {filter = key; popover = "";}}>
+                    <span class="skill-menu-check" aria-hidden="true">{#if filter === key}<Check size={14} strokeWidth={2.2}/>{/if}</span>{$t(key ? "skills.ui." + key : "skills.view.all")}
+                  </button>
                 {/each}
               {:else}
                 <button onclick={() => {popover = ""; creating = true;}}>{$t("skills.ui.new")}</button>
@@ -1102,13 +1109,16 @@
   .add-overlay small { display:block; color:var(--color-text-muted); margin-top:4px; overflow-wrap:anywhere }
   .skill-count { font-size: 11px; opacity: .65; font-variant-numeric: tabular-nums; }
   .skill-actions { display: flex; position: relative; align-items: center; gap: 4px; }
-  .skill-actions .filtering { color: var(--color-text-main); opacity: 1; }
+  .skill-actions .refresh-btn.filtering,
+  .skill-actions .refresh-btn.filtering:hover:not(:disabled) { border: 2px solid transparent; background: var(--accent) padding-box; color: var(--accent-contrast); opacity: 1; }
   /* The window toolbar ignores the pointer outside its known controls so it can drag the window. */
   .skill-dismiss, .skill-menu { pointer-events: auto; -webkit-app-region: no-drag; }
   .skill-dismiss { position: fixed; inset: 0; z-index: 20; border: none; background: transparent; }
   .skill-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; display: grid; padding: 4px; min-width: 155px; background: var(--bg-menu); border-radius: 12px; box-shadow: var(--shadow-popover); }
   .skill-menu button { text-align: left; border: none; background: transparent; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; color: var(--color-text-main); }
-  .skill-menu button:hover, .skill-menu .selected { background: var(--bg-active); }
+  .skill-menu button:hover { background: var(--bg-active); }
+  .skill-menu .skill-menu-option { display: flex; align-items: center; gap: 6px; padding-left: 8px; }
+  .skill-menu-check { display: inline-flex; width: 14px; flex-shrink: 0; }
 
   .error-msg { padding: 12px 14px; font-size: 12px; color: var(--color-danger); background: var(--bg-danger); border-radius: 8px; margin: 12px 0 4px; white-space: pre-wrap; }
   .error-detail-list { margin: 8px 0 0; padding-left: 18px; }

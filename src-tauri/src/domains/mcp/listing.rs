@@ -1005,6 +1005,46 @@ mod tests {
     }
 
     #[test]
+    fn openclaw_edits_one_mcp_entry_and_preserves_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".openclaw/openclaw.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let raw = r#"{
+  // keep
+  "mcp": {"servers": {
+    "demo": {"command":"/usr/bin/false","args":["before"]},
+    "other": {"command":"/usr/bin/false"}, // sibling
+  }},
+}"#;
+        fs::write(&path, raw).unwrap();
+        let registry = ToolRegistry::for_config_test(
+            Box::new(crate::adapters::openclaw::OpenClawAdapter::new(tmp.path().into())),
+            true,
+        );
+        let config = app_config::AppConfig::default();
+        let entry = read_mcp_server_config_fragment_for_config_domain(
+            &registry,
+            "openclaw".into(),
+            "mcp-config".into(),
+            "demo".into(),
+            &config,
+        )
+        .unwrap();
+        let saved = save_mcp_server_config_fragment_domain(
+            &registry,
+            "openclaw".into(),
+            "mcp-config".into(),
+            "demo".into(),
+            entry.content.replace("before", "after"),
+            entry.revision,
+            &config,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw.replace("before", "after"));
+        assert_eq!(saved.servers.len(), 2);
+    }
+
+    #[test]
     fn opencode_same_name_edits_only_selected_source_and_preserves_comments() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(".config/opencode");

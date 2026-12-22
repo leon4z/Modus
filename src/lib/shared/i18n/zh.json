@@ -318,6 +318,7 @@
   "skills.ui.usage": "{count} 个工具使用 · 直读 {direct} · 链接 {links}",
   "skills.ui.summary": "{sources} 个来源 · {count} 个工具可用",
   "skills.ui.filter": "筛选",
+  "skills.ui.filter_active": "筛选：{name}",
   "skills.ui.add": "添加",
   "skills.ui.new": "新建技能",
   "skills.ui.existing": "添加已有技能",

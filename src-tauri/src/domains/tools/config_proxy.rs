@@ -360,6 +360,8 @@ pub(crate) fn save_config_file_domain(
         crate::platform::tool_capabilities::mcp_sources::cordis::validate_patch(&content)?;
     } else if capability.id == "trae-cli-config" {
         crate::platform::tool_capabilities::mcp_sources::validate_trae_config(&content)?;
+    } else if tool_id == "openclaw" {
+        crate::adapters::openclaw::parse_config(&content)?;
     } else if tool_id == "pi-agent" {
         if !serde_json::from_str::<serde_json::Value>(&content).is_ok_and(|v| v.is_object()) {
             return Err("Pi settings must be a JSON object".into());
@@ -666,6 +668,41 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), original);
             assert_eq!(fs::read_to_string(cli).unwrap(), "{}");
         }
+    }
+
+    #[test]
+    fn openclaw_saves_json5_settings_and_rejects_broken_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".openclaw/openclaw.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = "{\n  // keep me\n  agents: { defaults: { workspace: '~/.openclaw/workspace' } },\n}\n";
+        fs::write(&path, original).unwrap();
+        let registry = ToolRegistry::for_config_test(
+            Box::new(crate::adapters::openclaw::OpenClawAdapter::new(tmp.path().into())),
+            true,
+        );
+        let config = app_config::AppConfig::default();
+        let opened =
+            read_config_file_domain(&registry, "openclaw".into(), "ordinary-config".into()).unwrap();
+        assert!(opened.editable);
+        let save = |content: &str| {
+            save_config_file_domain(
+                &registry,
+                "openclaw".into(),
+                "ordinary-config".into(),
+                content.into(),
+                opened.revision.clone(),
+                &config,
+            )
+        };
+        for invalid in ["", "{", "[]", "null", "{ a: 1 b: 2 }"] {
+            assert!(save(invalid).is_err(), "{invalid}");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let next = original.replace("keep me", "edited");
+        let saved = save(&next).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), next);
+        assert_eq!(fs::read_to_string(saved.backup_path).unwrap(), original);
     }
 
     #[test]

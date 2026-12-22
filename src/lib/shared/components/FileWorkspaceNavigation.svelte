@@ -198,6 +198,9 @@
     text-align: left;
     cursor: pointer;
     box-sizing: border-box;
+    /* macOS WebKit 右键会选中光标下的单词；WebKit 只认带前缀的写法。 */
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   .file-workspace-nav__row:hover:not(:disabled) {

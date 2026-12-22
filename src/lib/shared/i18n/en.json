@@ -318,6 +318,7 @@
   "skills.ui.usage": "{count} tools · {direct} direct · {links} linked",
   "skills.ui.summary": "{sources} sources · {count} tools",
   "skills.ui.filter": "Filter",
+  "skills.ui.filter_active": "Filter: {name}",
   "skills.ui.add": "Add",
   "skills.ui.new": "New skill",
   "skills.ui.existing": "Add existing skill",

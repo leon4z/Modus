@@ -91,16 +91,10 @@ impl OpenClawAdapter {
         let Ok(content) = fs::read_to_string(path) else {
             return vec![];
         };
-        let Ok(config): Result<Value, _> = jsonc_parser::parse_to_serde_value(
-            &content,
-            &jsonc_parser::ParseOptions {
-                allow_missing_commas: false,
-                ..Default::default()
-            },
-        ) else {
+        let Ok(config) = parse_config(&content) else {
             return vec![];
         };
-        if !config.is_object() || config.get("$include").is_some() {
+        if config.get("$include").is_some() {
             return vec![];
         }
         let Some(agents) = config.get("agents") else {
@@ -260,6 +254,22 @@ impl OpenClawAdapter {
         dirs.sort_by(|a, b| a.0.cmp(&b.0));
         dirs
     }
+}
+
+/// OpenClaw accepts JSON5, so comments, trailing commas, bare keys and single quotes are valid.
+pub(crate) fn parse_config(content: &str) -> Result<Value, String> {
+    let value: Value = jsonc_parser::parse_to_serde_value(
+        content,
+        &jsonc_parser::ParseOptions {
+            allow_missing_commas: false,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| format!("Invalid JSON5: {error}"))?;
+    if !value.is_object() {
+        return Err("Settings must be a JSON object".into());
+    }
+    Ok(value)
 }
 
 fn openclaw_presence(app_detected: bool, cli_detected: bool) -> ToolPresence {
@@ -886,7 +896,7 @@ impl ToolAdapter for OpenClawAdapter {
             ToolCapabilityKind::OrdinaryConfig,
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::Json,
+            ToolCapabilityFormat::Jsonc,
             config.to_string_lossy().to_string(),
             "OpenClaw config",
             file_diagnostics(),
@@ -908,7 +918,7 @@ impl ToolAdapter for OpenClawAdapter {
             ToolCapabilityKind::Mcp,
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::Json,
+            ToolCapabilityFormat::Jsonc,
             format!("{}#mcp.servers", config.to_string_lossy()),
             "MCP configuration",
             file_diagnostics(),
