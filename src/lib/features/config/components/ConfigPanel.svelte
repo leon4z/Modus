@@ -190,6 +190,10 @@
     }
   }
 
+  export function refreshModule() {
+    if (!isRefreshing && !saving && !isDirty) void handleRefresh();
+  }
+
   async function handleRefresh() {
     if (!currentToolId) return;
     const openedId = selectedFile?.id;
@@ -450,6 +454,7 @@
         variant={files.length > 1 ? "collection-detail" : "single-file"}
         title={displayFileName(selectedFile)}
         subtitle={selectedFile.path}
+        filePath={editing || !selectedFile.exists ? "" : selectedFile.path}
         badge={clientLabels.get(selectedFile.path) || ""}
         modeLabel={editing ? $t("config.panel.editing") : ""}
         backLabel={$t("config.panel.back_to_list")}

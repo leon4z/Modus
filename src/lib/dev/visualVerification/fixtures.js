@@ -1165,6 +1165,9 @@ const commandFixtures = {
   },
   is_initialized: () => !isFirstRunOnboardingState(),
   get_language: () => "en",
+  get_ui_scale: () => "standard",
+  set_ui_scale: () => null,
+  open_in_text_editor: () => null,
   get_theme: () => isFirstRunOnboardingState() ? "dark" : "light",
   get_managed_tools: () => isFirstRunOnboardingState()
     ? []

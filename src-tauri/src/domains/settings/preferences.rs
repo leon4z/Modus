@@ -61,6 +61,19 @@ pub(crate) fn set_theme_domain(theme: String) -> Result<(), String> {
     .map(|_| ())
 }
 
+pub(crate) fn get_ui_scale_domain() -> String {
+    let config = app_config::load_config();
+    config.ui_scale
+}
+
+pub(crate) fn set_ui_scale_domain(scale: String) -> Result<(), String> {
+    app_config::update_config(|config| {
+        config.ui_scale = scale;
+        Ok(())
+    })
+    .map(|_| ())
+}
+
 pub(crate) fn get_skill_performance_diagnostics_enabled_domain() -> bool {
     get_module_performance_diagnostics_enabled_domain()
 }

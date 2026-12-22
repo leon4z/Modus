@@ -2,6 +2,7 @@
   // Purpose: Shared shell for file-like viewing/editing surfaces with a fixed title area.
   import { onDestroy } from "svelte";
   import { ArrowLeft, PanelLeft } from "lucide-svelte";
+  import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
   import { formatPath } from "$lib/shared/utils/utils.js";
 
   let {
@@ -31,6 +32,7 @@
     context = undefined,
     contextVisible = undefined,
     actions = undefined,
+    filePath = "",
     children = undefined,
   } = $props();
 
@@ -194,9 +196,10 @@
         </div>
       </div>
 
-      {#if actions}
+      {#if actions || filePath}
         <div class="file-viewer-actions">
-          {@render actions()}
+          {@render actions?.()}
+          {#if filePath}<FileLocationMenu path={filePath} />{/if}
         </div>
       {/if}
     </div>

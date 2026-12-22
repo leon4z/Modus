@@ -14,8 +14,9 @@
   /* Primary title band: top-level modules share one measured header height. */
   --view-header-padding-y-top: 10px;
   --view-header-padding-y-bottom: 10px;
+  /* 系统窗口按钮不随界面缩放，除以缩放比例后标题带始终占 52px，按钮才能与工具栏对齐 */
   --view-header-band-min-height: calc(
-    var(--view-header-padding-y-top) + var(--header-ghost-control-size) + var(--view-header-padding-y-bottom)
+    (var(--view-header-padding-y-top) + var(--header-ghost-control-size) + var(--view-header-padding-y-bottom)) / var(--ui-scale, 1)
   );
   /* L1 标题区分段：跨规则 / Skills / 设置胶囊统一单格最小宽度（图标 + 最长主标签如 zh「自定义」/ en「General」） */
   --l1-tab-segment-min-width: calc(14px + 6px + 7.5ch + 28px);

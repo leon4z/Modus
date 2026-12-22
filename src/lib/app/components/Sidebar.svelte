@@ -110,8 +110,8 @@
   .sidebar {
     position: relative;
     box-sizing: border-box;
-    /* Native rows start directly below the 52px toolbar band. */
-    padding: 52px 10px 10px;
+    /* Native rows start directly below the toolbar band. */
+    padding: var(--view-header-band-min-height) 10px 10px;
     display: flex;
     flex-direction: column;
     flex-shrink: 0;

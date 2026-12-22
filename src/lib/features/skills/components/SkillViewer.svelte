@@ -27,7 +27,8 @@
     markModulePerformance,
     trackModulePerformanceRequest,
   } from "$lib/shared/diagnostics/modulePerformance.js";
-  import { readSkillContent, listSkillFiles, readSkillFile, writeSkillFile, translateMarkdown, scanSkillInventoryEntry, previewInstall, executeInstall, previewCopySkillToTool, executeCopySkillToTool, previewRenameSkillSource, executeRenameSkillSource, previewUninstall, executeUninstall, previewDeleteFromTool, executeDeleteFromTool, previewCleanupDuplicateSkillSources, executeCleanupDuplicateSkillSources, createSkillEntry, changeSkillEntry, changeSharedSource, revealSkill } from "$lib/features/skills/api/skills.js";
+  import { readSkillContent, listSkillFiles, readSkillFile, writeSkillFile, translateMarkdown, scanSkillInventoryEntry, previewInstall, executeInstall, previewCopySkillToTool, executeCopySkillToTool, previewRenameSkillSource, executeRenameSkillSource, previewUninstall, executeUninstall, previewDeleteFromTool, executeDeleteFromTool, previewCleanupDuplicateSkillSources, executeCleanupDuplicateSkillSources, createSkillEntry, changeSkillEntry, changeSharedSource } from "$lib/features/skills/api/skills.js";
+  import { revealInFinder } from "$lib/shared/api/openFile.js";
   import { getSkillInventory, invalidateSkillInventory } from "$lib/features/skills/queries/skillInventoryQuery.js";
   import { entryMode, hasDuplicateSources, normalizeSkillStatus, parseOperationPreview, statusToInstallMode } from "$lib/features/skills/domain/skillDomain.js";
   import { detectedTools, managedTools, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
@@ -1199,6 +1200,10 @@
     }
   }
 
+  export function rereadFile() {
+    if (selectedFile && !editingFile && !savingFile) void selectFile(selectedFile, selectedFolder);
+  }
+
   function startEditFile() {
     if (!canEditCurrentSkillFile) return;
     entryKind = "";
@@ -2151,7 +2156,7 @@
     const {source, path, folder} = target;
     const absolute = joinSkillFilePath(source, path);
     if (action === "reveal") {
-      try { await revealSkill(absolute); } catch (e) { treeError = String(e); }
+      try { await revealInFinder(absolute); } catch (e) { treeError = String(e); }
       return;
     }
     if (!canChangeTree) return;
@@ -2438,7 +2443,7 @@
                     <button class="skill-icon" aria-label={$t("skills.ui.view")} onclick={async () => {await switchVariant(src.key); activeTab = "content";}}><Eye size={16}/></button>
                   </Tooltip>
                   <Tooltip class="skill-tip" label={$t("skills.ui.reveal") + "\n" + src.path} placement="left">
-                    <button class="skill-icon" aria-label={$t("skills.ui.reveal")} onclick={() => revealSkill(src.path).catch(e => {installMsg = String(e); installMsgType = "err";})}><FolderOpen size={16}/></button>
+                    <button class="skill-icon" aria-label={$t("skills.ui.reveal")} onclick={() => revealInFinder(src.path).catch(e => {installMsg = String(e); installMsgType = "err";})}><FolderOpen size={16}/></button>
                   </Tooltip>
                   {#if link || (canEditSkillSource(src.key) && (shared || canShare || canRenameSkillSourceForTool(src.toolId) || canDeleteSkillForTool(src.toolId)))}
                     <div class="source-actions">
@@ -2624,6 +2629,7 @@
             variant={showFileTree && (fileTree.length > 1 || !skillFileNavigationCollapsed) ? "navigation-backed" : "single-file"}
             title={selectedFile || $t("skills.viewer.no_files_title")}
             subtitle={selectedFilePath || activeSkillPath || skill.path || ""}
+            filePath={editingFile ? "" : selectedFilePath}
             badge={selectedClient || ""}
             modeLabel={editingFile ? $t("skills.viewer.editing") : ""}
             navigationVisible={Boolean(activeSkillPath && showFileTree)}

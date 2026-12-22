@@ -11,6 +11,7 @@
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import {
+    ALargeSmall,
     AlertTriangle,
     ChevronDown,
     ChevronRight,
@@ -31,6 +32,7 @@
     X,
   } from "lucide-svelte";
   import { detectedTools, managedToolIds, managedTools, theme } from "$lib/features/tools/index.js";
+  import { UI_SCALES, changeUiScale, uiScale } from "$lib/features/settings/stores/uiScale.js";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/stores/settingsPage.js";
   import {
     appUpdateState,
@@ -353,7 +355,7 @@
         channel: appUpdateChannelLabel(update.channel || state.channel),
       });
     }
-    return $t("settings.update.status_idle");
+    return "";
   }
 
   function appUpdateStatusTone() {
@@ -781,6 +783,13 @@
   async function confirmSettingsEdit() {
     if (settingsSaving || !settingsEditingId || !settingsDirty) return;
     await saveSettings();
+  }
+
+  /** @param {string} scale */
+  function selectUiScale(scale) {
+    void changeUiScale(scale)
+      .then(() => logSettingsEvent({ action: "settings_ui_scale_update", result: "ok", targetRole: "ui_scale" }))
+      .catch((error) => logSettingsEvent({ action: "settings_ui_scale_update", result: "failed", targetRole: "ui_scale", error }));
   }
 
   /** @param {string} nextTheme */
@@ -2126,16 +2135,20 @@
               </div>
               <div class="settings-info">
                 <div class="settings-title">{$t("settings.title.about")}</div>
-                <div class="settings-desc">{$t("settings.desc.version", { version: appUpdateVersionLabel() })}</div>
-                {#if showRuntimeMarker || showRuntimeDiagnostic}
-                  <div class="settings-runtime-marker" data-testid="settings-runtime-marker">
+                <div class="settings-desc settings-version-line">
+                  <span>{$t("settings.desc.version", { version: appUpdateVersionLabel() })}</span>
+                  {#if showRuntimeMarker || showRuntimeDiagnostic}
                     <span class="settings-runtime-badge">{runtimeMarkerLabel()}</span>
-                    <span class="settings-runtime-desc">{runtimeMarkerDescription()}</span>
+                  {/if}
+                </div>
+                {#if showRuntimeMarker || showRuntimeDiagnostic}
+                  <div class="settings-runtime-desc" data-testid="settings-runtime-marker">{runtimeMarkerDescription()}</div>
+                {/if}
+                {#if appUpdateStatusText()}
+                  <div class={`settings-update-status settings-update-status--${appUpdateStatusTone()}`} data-testid="settings-update-status">
+                    {appUpdateStatusText()}
                   </div>
                 {/if}
-                <div class={`settings-update-status settings-update-status--${appUpdateStatusTone()}`} data-testid="settings-update-status">
-                  {appUpdateStatusText()}
-                </div>
               </div>
             </div>
             <div class="settings-row-right">
@@ -2237,6 +2250,24 @@
                 <button class="segmented-btn" class:active={$theme === "system"} onclick={() => changeTheme("system")}>{$t("settings.appearance.system")}</button>
                 <button class="segmented-btn" class:active={$theme === "light"} onclick={() => changeTheme("light")}>{$t("settings.appearance.light")}</button>
                 <button class="segmented-btn" class:active={$theme === "dark"} onclick={() => changeTheme("dark")}>{$t("settings.appearance.dark")}</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-divider"></div>
+
+          <div class="settings-list-row">
+            <div class="settings-row-left">
+              <div class="settings-icon"><ALargeSmall size={18} /></div>
+              <div class="settings-info">
+                <div class="settings-title">{$t("settings.title.ui_scale")}</div>
+                <div class="settings-desc">{$t("settings.desc.ui_scale")}</div>
+              </div>
+            </div>
+            <div class="settings-row-right">
+              <div use:slidingPill class="segmented-control">
+                {#each UI_SCALES as scale}
+                  <button class="segmented-btn" class:active={$uiScale === scale} onclick={() => selectUiScale(scale)}>{$t("settings.ui_scale." + scale)}</button>
+                {/each}
               </div>
             </div>
           </div>
@@ -3056,7 +3087,7 @@
   .settings-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .settings-title { font-size: 13px; font-weight: 500; color: var(--color-text-main); }
   .settings-desc { font-size: 11px; color: var(--color-text-muted); }
-  .settings-runtime-marker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; margin-top: 2px; }
+  .settings-version-line { display: flex; align-items: center; gap: 8px; }
   .settings-runtime-badge { max-width: 140px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .settings-runtime-desc { color: var(--color-text-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
   .settings-update-status { max-width: 560px; color: var(--color-text-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }

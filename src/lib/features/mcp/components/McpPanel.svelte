@@ -251,6 +251,10 @@
     }
   }
 
+  export function refreshModule() {
+    if (!isRefreshing && !saving && !(editing && isDirty)) void handleRefresh();
+  }
+
   async function handleRefresh() {
     const run = startMcpRun("manual-refresh");
     isRefreshing = true;
@@ -699,6 +703,7 @@
           <FileViewerShell
             title={selectedEntry.label}
             subtitle={traeSections && selectedEntry.sourceId !== "trae-cli-mcp" ? `${selectedEntry.path}#${selectedEntry.sourceLabel}` : selectedEntry.path}
+            filePath={editing || !selectedEntry.exists ? "" : selectedEntry.path}
             badge={[clientLabels.get(selectedEntry.path), formatLabel(selectedEntry.format)].filter(Boolean).join(" · ")}
             modeLabel={editing ? $t("mcp.panel.editing") : ""}
           >

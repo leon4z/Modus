@@ -28,6 +28,11 @@ pub fn set_theme(theme: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_ui_scale() -> String {
+    get_ui_scale_domain()
+}
+
+#[tauri::command]
 pub fn get_runtime_info() -> crate::platform::env::RuntimeInfo {
     crate::platform::env::runtime_info()
 }

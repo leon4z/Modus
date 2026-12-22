@@ -15,6 +15,8 @@
   import DesignPreview from "$lib/dev/components/DesignPreview.svelte";
   import { confirmDiscard, hasUnsavedChanges, setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
   import { listenForHeldQuit, quitDiscardingChanges, setUnsavedChanges } from "$lib/app/quitGuard.js";
+  import { shortcutAction } from "$lib/app/shortcuts.js";
+  import { takeOpenedElsewhere } from "$lib/shared/api/openFile.js";
   import { normalizePrimaryView } from "$lib/app/views.js";
   import { loadTools, activeView, activeToolId, detectedTools, managedTools, managedToolIds, appInitialized, pendingSubTab, theme } from "$lib/features/tools/index.js";
   import {
@@ -23,7 +25,7 @@
   } from "$lib/features/skills/queries/skillInventoryQuery.js";
   import { appUpdateState, loadAppUpdateState, runAppUpdateCheck } from "$lib/features/appUpdates/index.js";
   import { applyLanguagePreference, t } from "$lib/shared/i18n/index.js";
-  import { isInitialized, getLanguage, getTheme, getModulePerformanceDiagnosticsEnabled } from "$lib/features/settings/index.js";
+  import { changeUiScale, isInitialized, getLanguage, getTheme, getModulePerformanceDiagnosticsEnabled, loadUiScale, stepUiScale } from "$lib/features/settings/index.js";
   import { setModulePerformanceDiagnosticsEnabledState } from "$lib/shared/diagnostics/modulePerformance.js";
   import { getHandledNewToolIds, getManagedTools, setHandledNewToolIds, setManagedTools } from "$lib/features/tools/index.js";
   import {
@@ -32,6 +34,8 @@
     isVisualVerificationMode,
   } from "$lib/dev/visualVerification/fixtures.js";
 
+  /** @type {any} */
+  let dashboardRef = $state(null);
   /** @type {any} */
   let rulesModuleRef = $state(null);
   /** @type {any} */
@@ -218,6 +222,7 @@
         activeToolId.set(getVisualVerificationToolId());
       }
 
+      await loadUiScale();
       const savedLang = await getLanguage();
       if (cancelled) return;
       applyLanguagePreference(savedLang);
@@ -273,6 +278,7 @@
 
     async function handleWindowFocus() {
       windowActive = true;
+      if (takeOpenedElsewhere()) refreshCurrentModule();
       if (!$appInitialized || showOnboarding || showNewToolsPrompt) return;
       void requestAppUpdateStartupCheck({ requireReadyUi: true });
       const now = Date.now();
@@ -446,8 +452,10 @@
     return platformModifier && !event.altKey && key === "f";
   }
 
-  function currentModuleSearchRef() {
+  function currentModuleRef() {
     switch (currentView) {
+      case "dashboard":
+        return dashboardRef;
       case "rules":
         return rulesModuleRef;
       case "skills":
@@ -461,10 +469,38 @@
     }
   }
 
+  function refreshCurrentModule() {
+    if (!$hasUnsavedChanges) currentModuleRef()?.refreshModule?.();
+  }
+
+  /** @param {string} view */
+  async function openView(view) {
+    if (view !== currentView && (await confirmDiscard())) activeView.set(view);
+  }
+
+  /** @param {NonNullable<ReturnType<typeof shortcutAction>>} action */
+  function runShortcut(action) {
+    if (action.type === "scale") {
+      const change = action.value === "reset" ? changeUiScale("standard") : stepUiScale(action.value === "larger" ? 1 : -1);
+      void change.catch(() => {});
+      return;
+    }
+    // An open dialog owns the page behind it.
+    if (document.querySelector('[aria-modal="true"], .overlay')) return;
+    if (action.type === "refresh") refreshCurrentModule();
+    else void openView(action.value);
+  }
+
   /** @param {KeyboardEvent} event */
   function handleAppKeydown(event) {
+    const action = shortcutAction(event);
+    if (action) {
+      event.preventDefault();
+      if (!event.repeat || action.type === "scale") runShortcut(action);
+      return;
+    }
     if (!isPlatformFindShortcut(event)) return;
-    const searchTarget = currentModuleSearchRef();
+    const searchTarget = currentModuleRef();
     if (!searchTarget || typeof searchTarget.focusModuleSearch !== "function") return;
     event.preventDefault();
     event.stopPropagation();
@@ -632,7 +668,7 @@
 
     <div class="content">
       {#if currentView === "dashboard"}
-        <Dashboard />
+        <Dashboard bind:this={dashboardRef} />
 
 
       <!-- Rules View -->
@@ -693,7 +729,7 @@
 <style>
   .app {
     display: flex; height: 100vh; overflow: hidden; background: var(--bg-app);
-    --window-toolbar-height: 52px;
+    --window-toolbar-height: var(--view-header-band-min-height);
     --window-top-row-baseline: calc(var(--window-toolbar-height) / 2);
     --window-sidebar-toggle-left: clamp(92px, calc(var(--current-sidebar-width, 200px) - 44px), 316px);
     --window-sidebar-toggle-size: var(--toolbar-pill-size);

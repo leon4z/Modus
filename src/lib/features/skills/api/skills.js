@@ -221,12 +221,6 @@ export function changeSharedSource(name, path, remove, expected = null) {
   return invoke("change_shared_source", { name, path, remove, expected });
 }
 
-/** @param {string} path */
-export async function revealSkill(path) {
-  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-  return revealItemInDir(path);
-}
-
 /** @param {string} left @param {string} right @returns {Promise<string>} */
 export function diffSkillText(left, right) {
   return invoke("diff_skill_text", {left, right});

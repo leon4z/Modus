@@ -77,6 +77,10 @@
     }
   }
 
+  export function refreshModule() {
+    if (!isRefreshing) void handleRefresh();
+  }
+
   async function handleRefresh() {
     isRefreshing = true;
     try {

@@ -106,7 +106,10 @@ fn parse_mcp_server(name: &str, value: &JsonValue) -> McpServerInfo {
     let server_type = value
         .get("type")
         .and_then(|value| value.as_str())
-        .unwrap_or("stdio")
+        .unwrap_or_else(|| {
+            // Most tools leave the type out and tell the two apart by `url`.
+            if value.get("url").is_some() { "http" } else { "stdio" }
+        })
         .to_string();
     let command = value
         .get("command")
@@ -307,9 +310,6 @@ pub(crate) fn parse_mcp_source_content(capability: &ToolCapability, content: &st
                 } else {
                     McpServerActivationState::Disabled
                 };
-                if value.get("type").is_none() && value.get("url").is_some() {
-                    summary.server_type = "http".into();
-                }
             }
             if let Some(env) = value.get("environment").and_then(JsonValue::as_object) {
                 summary.env_keys = env.keys().cloned().collect();
@@ -415,9 +415,6 @@ fn parse_client_toml(content: &str, trae: bool) -> Result<ParsedMcpSource, Strin
         let value =
             serde_json::to_value(server).map_err(|_| "malformed: invalid TOML MCP entry")?;
         let mut summary = safe_literal_summary(name, &value);
-        if value.get("type").is_none() && value.get("url").is_some() {
-            summary.server_type = "http".into();
-        }
         summary.enabled = value.get("enabled").and_then(JsonValue::as_bool) != Some(false)
             && !disabled
                 .is_some_and(|list| list.iter().any(|id| id.as_str() == Some(name.as_str())));
@@ -987,6 +984,14 @@ command = "deno"
         assert!(saved.contains("command = \"deno\""));
         assert!(saved.contains("command = \"python\""));
         assert!(!saved.contains("command = \"node\""));
+    }
+
+    #[test]
+    fn untyped_entry_with_a_url_is_reported_as_http() {
+        let kind = |text| parse_mcp_server("x", &serde_json::from_str(text).unwrap()).server_type;
+        assert_eq!(kind(r#"{"url":"https://example.com/mcp"}"#), "http");
+        assert_eq!(kind(r#"{"command":"node"}"#), "stdio");
+        assert_eq!(kind(r#"{"type":"sse","url":"https://example.com"}"#), "sse");
     }
 
     #[test]

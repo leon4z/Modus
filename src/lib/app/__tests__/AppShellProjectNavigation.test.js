@@ -10,6 +10,9 @@ const settingsMocks = vi.hoisted(() => ({
   getModulePerformanceDiagnosticsEnabled: vi.fn(),
   getTheme: vi.fn(),
   isInitialized: vi.fn(),
+  loadUiScale: vi.fn(),
+  changeUiScale: vi.fn(),
+  stepUiScale: vi.fn(),
 }));
 
 const toolApiMocks = vi.hoisted(() => ({
@@ -128,6 +131,7 @@ import { appUpdateState } from "$lib/features/appUpdates/index.js";
 import { activeView, tools } from "$lib/features/tools/index.js";
 import { setModulePerformanceDiagnosticsEnabledState } from "$lib/shared/diagnostics/modulePerformance.js";
 import { locale } from "$lib/shared/i18n/index.js";
+import { holdUnsavedChanges, setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
 
 function installLocalStorageStub(seed = {}) {
   const storage = new Map(Object.entries(seed));
@@ -174,6 +178,9 @@ describe("AppShell primary navigation", () => {
     settingsMocks.getModulePerformanceDiagnosticsEnabled.mockResolvedValue(false);
     settingsMocks.getTheme.mockResolvedValue("system");
     settingsMocks.isInitialized.mockResolvedValue(true);
+    settingsMocks.loadUiScale.mockResolvedValue(undefined);
+    settingsMocks.changeUiScale.mockResolvedValue(undefined);
+    settingsMocks.stepUiScale.mockResolvedValue(undefined);
     toolApiMocks.getManagedTools.mockResolvedValue([]);
     toolApiMocks.getHandledNewToolIds.mockResolvedValue([]);
     toolApiMocks.loadTools.mockResolvedValue(undefined);
@@ -435,6 +442,43 @@ describe("AppShell primary navigation", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Stub module search")).toHaveFocus();
     });
+  });
+
+  it("switches pages and scales the interface from the keyboard", async () => {
+    render(AppShell);
+    await screen.findByRole("button", { name: "Dashboard" });
+
+    await fireEvent.keyDown(window, { key: "3", metaKey: true });
+    await waitFor(() => expect(get(activeView)).toBe("skills"));
+    await fireEvent.keyDown(window, { key: ",", metaKey: true });
+    await waitFor(() => expect(get(activeView)).toBe("settings"));
+
+    await fireEvent.keyDown(window, { key: "=", metaKey: true });
+    await fireEvent.keyDown(window, { key: "-", metaKey: true });
+    await fireEvent.keyDown(window, { key: "0", metaKey: true });
+    expect(settingsMocks.stepUiScale.mock.calls).toEqual([[1], [-1]]);
+    expect(settingsMocks.changeUiScale).toHaveBeenCalledWith("standard");
+  });
+
+  it("leaves the page alone while a dialog is open or a draft is unsaved", async () => {
+    render(AppShell);
+    await screen.findByRole("button", { name: "Dashboard" });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.append(dialog);
+    await fireEvent.keyDown(window, { key: "2", metaKey: true });
+    await flushMicrotasks();
+    expect(get(activeView)).toBe("dashboard");
+    dialog.remove();
+
+    const release = holdUnsavedChanges();
+    setDiscardPrompt(async () => false);
+    await fireEvent.keyDown(window, { key: "2", metaKey: true });
+    await flushMicrotasks();
+    expect(get(activeView)).toBe("dashboard");
+    release();
+    await fireEvent.keyDown(window, { key: "2", metaKey: true });
+    await waitFor(() => expect(get(activeView)).toBe("rules"));
   });
 
   it("localizes the Skills sidebar item in Chinese", async () => {

@@ -138,6 +138,11 @@
     await reloadSkillsPageData({ reason: "window-focus" });
   }
 
+  export function refreshModule() {
+    if (viewingSkill) skillViewerRef?.rereadFile();
+    else if (!refreshing) void onRefresh();
+  }
+
   export async function reload() {
     await reloadSkillsPageData({ forceInventory: true, reason: "manual-refresh" });
   }

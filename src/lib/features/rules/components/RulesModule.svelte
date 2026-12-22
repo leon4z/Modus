@@ -17,7 +17,8 @@
   import { confirmImpact, impactLines } from "../domain/rulePreview.js";
   import { ruleFileTree, ruleTreeEntry } from "../domain/ruleFileTree.js";
   import CopyModal from "$lib/features/rules/components/CopyModal.svelte";
-  import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderPlus, Trash2, FileCheck2 } from "lucide-svelte";
+  import { revealInFinder } from "$lib/shared/api/openFile.js";
+  import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderOpen, FolderPlus, Trash2, FileCheck2 } from "lucide-svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { get } from "svelte/store";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
@@ -1121,6 +1122,21 @@
     };
   }
 
+  /** @param {any} item */
+  function toolRuleItemPath(item) {
+    return (item?.kind === "file" ? item.rule?.path : item?.raw?.path) || "";
+  }
+
+  /** @param {any} item */
+  async function revealToolRuleItem(item) {
+    closeToolRuleContextMenu();
+    try {
+      await revealInFinder(toolRuleItemPath(item));
+    } catch {
+      showToolRuleCreateMsg($t("file_location.reveal_failed"));
+    }
+  }
+
   /** @param {any} item @param {MouseEvent} event */
   function openToolRuleContextMenu(item, event) {
     if (item?.rule?.isNewlyCreated) return false;
@@ -1138,6 +1154,7 @@
       if (canRenameToolRuleItem(item)) actions.push("rename");
       if (canDeleteToolRuleItem(item)) actions.push("delete");
     }
+    if (toolRuleItemPath(item)) actions.push("reveal");
     if (actions.length === 0) return false;
     window.dispatchEvent(new CustomEvent(APP_CONTEXT_MENU_OPEN_EVENT, { detail: { source: "rules" } }));
     ruleTreeContextMenu = {
@@ -1877,9 +1894,16 @@
     inspectManagedDiff = null;
   }
 
+  export function refreshModule() {
+    if (!refreshing) void refreshRulesPage();
+  }
+
   async function refreshRulesPage() {
     const run = startRulesRun("manual-refresh");
     await onRefresh();
+    if (activeToolRule && !activeToolRule.isNewlyCreated && !isSingleToolRuleEditing) {
+      await openToolRuleDetail(activeToolRule).catch(() => {});
+    }
     try {
       await refreshDefaultRules({ syncGlobalEditor: rulesTab === "global", run });
       markModulePerformance(run, "rules-refresh-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -3174,6 +3198,7 @@
                       variant="navigation-backed"
                       title={baseName(activeToolRule.path) || activeToolRule.label}
                       subtitle={activeToolRule.path}
+                      filePath={isSingleToolRuleEditing || activeToolRule.isNewlyCreated ? "" : activeToolRule.path}
                       badge={ruleClientLabels.get(activeToolRule.path) || ""}
                       modeLabel={isSingleToolRuleEditing ? $t("rules.editor.editing") : ""}
                       navigationVisible={toolRuleNavigationItems.length > 0}
@@ -3352,6 +3377,12 @@
       <button type="button" class="rule-tree-context-menu__item app-context-menu__item" onclick={() => openRuleTreeNameDialog(ruleTreeContextMenu.item, "rename")}>
         <Pencil size={14} strokeWidth={1.8} />
         <span>{$t("rules.tool.context_rename")}</span>
+      </button>
+    {/if}
+    {#if ruleTreeContextMenu.actions.includes("reveal")}
+      <button type="button" class="rule-tree-context-menu__item app-context-menu__item" onclick={() => revealToolRuleItem(ruleTreeContextMenu.item)}>
+        <FolderOpen size={14} strokeWidth={1.8} />
+        <span>{$t("skills.ui.reveal")}</span>
       </button>
     {/if}
     {#if ruleTreeContextMenu.actions.includes("delete")}

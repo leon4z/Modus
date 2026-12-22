@@ -9,7 +9,6 @@ const apiMocks = vi.hoisted(() => ({
   listSkillFiles: vi.fn(),
   createSkillEntry: vi.fn(),
   changeSkillEntry: vi.fn(),
-  revealSkill: vi.fn(),
   readSkillFile: vi.fn(),
   writeSkillFile: vi.fn(),
   translateMarkdown: vi.fn(),
@@ -36,6 +35,9 @@ const loggingApiMocks = vi.hoisted(() => ({
   writeModulePerformanceLog: vi.fn(),
 }));
 
+const openFileMocks = vi.hoisted(() => ({ revealInFinder: vi.fn(), openInTextEditor: vi.fn() }));
+
+vi.mock("$lib/shared/api/openFile.js", () => openFileMocks);
 vi.mock("$lib/features/skills/api/skills.js", () => apiMocks);
 vi.mock("$lib/features/rules/index.js", () => ({ diffRules: vi.fn() }));
 vi.mock("$lib/shared/logging/api.js", () => loggingApiMocks);
@@ -478,7 +480,7 @@ describe("SkillViewer local-source behavior", () => {
     const skill = createSkill({path:"/Users/leon/.agents/skills/demo-skill"});
     apiMocks.listSkillFiles.mockResolvedValue([{relative_path:"SKILL.md",is_dir:false},
       {relative_path:"docs",is_dir:true},{relative_path:"docs/guide.md",is_dir:false}]);
-    apiMocks.revealSkill.mockResolvedValue(undefined);
+    openFileMocks.revealInFinder.mockResolvedValue(undefined);
     render(SkillViewer, {skill});
     const folder = await screen.findByRole("button", {name:"docs"});
     const tree = within(document.querySelector(".file-workspace-nav"));
@@ -486,7 +488,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(screen.queryByText("移到废纸篓")).toBeNull();
     expect(screen.queryByText("重命名")).toBeNull();
     await user.click(screen.getByText("在 Finder 中显示"));
-    expect(apiMocks.revealSkill).toHaveBeenCalledWith(skill.path + "/SKILL.md");
+    expect(openFileMocks.revealInFinder).toHaveBeenCalledWith(skill.path + "/SKILL.md");
     await fireEvent.contextMenu(folder);
     await user.click(screen.getByText("移到废纸篓"));
     expect(await screen.findByText(/文件夹及其全部内容/)).toHaveTextContent("共享来源");

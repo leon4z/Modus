@@ -32,6 +32,17 @@ export async function setTheme(theme) {
   return invoke("set_theme", { theme });
 }
 
+export async function getUiScale() {
+  return invoke("get_ui_scale");
+}
+
+/**
+ * @param {string} scale - "small", "standard", "large", or "xlarge"
+ */
+export async function setUiScale(scale) {
+  return invoke("set_ui_scale", { scale });
+}
+
 export async function getSkillPerformanceDiagnosticsEnabled() {
   return getModulePerformanceDiagnosticsEnabled();
 }

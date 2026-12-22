@@ -42,6 +42,8 @@ pub struct AppConfig {
     pub language: String, // "system", "zh", or "en"
     #[serde(default = "default_theme")]
     pub theme: String, // "light", "dark", or "system"
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: String, // "small", "standard", "large", or "xlarge"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module_performance_diagnostics_enabled: Option<bool>,
     #[serde(default)]
@@ -316,6 +318,10 @@ fn default_theme() -> String {
     "system".to_string()
 }
 
+fn default_ui_scale() -> String {
+    "standard".to_string()
+}
+
 fn default_translation_provider() -> String {
     "openai-compatible".to_string()
 }
@@ -394,6 +400,7 @@ pub fn default_config() -> AppConfig {
         tool_capability_overrides: HashMap::new(),
         language: "zh".to_string(),
         theme: "system".to_string(),
+        ui_scale: default_ui_scale(),
         module_performance_diagnostics_enabled: Some(false),
         skill_performance_diagnostics_enabled: false,
         app_update_state: AppUpdateState::default(),

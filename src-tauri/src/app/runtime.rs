@@ -36,7 +36,7 @@ fn apply_sidebar_material(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(target_os = "macos")]
-fn native_window(window: &tauri::WebviewWindow) -> Option<&NSWindow> {
+pub(super) fn native_window(window: &tauri::WebviewWindow) -> Option<&NSWindow> {
     let ns_window = window.ns_window().ok()?;
     // SAFETY: Tauri owns this NSWindow while `window` is alive, and setup runs on the main thread.
     unsafe { ns_window.cast::<NSWindow>().as_ref() }
@@ -98,6 +98,7 @@ pub fn run() {
             apply_sidebar_material(&window);
             #[cfg(target_os = "macos")]
             super::quit_guard::install(app.handle());
+            super::window_layout::restore(&window);
 
             Ok(())
         })
@@ -106,6 +107,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             super::quit_guard::set_unsaved_changes,
             super::quit_guard::quit_discarding_changes,
+            super::window_layout::set_ui_scale,
+            super::open_file::open_in_text_editor,
             commands::app_updates::get_app_update_state,
             commands::app_updates::check_app_update,
             commands::app_updates::install_app_update,
@@ -194,6 +197,7 @@ pub fn run() {
             commands::settings::set_language,
             commands::settings::get_theme,
             commands::settings::set_theme,
+            commands::settings::get_ui_scale,
             commands::settings::get_runtime_info,
             commands::settings::get_skill_performance_diagnostics_enabled,
             commands::settings::set_skill_performance_diagnostics_enabled,
