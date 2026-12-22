@@ -351,6 +351,17 @@ const toolSelectorManyManagedToolIds = [
   ...toolSelectorManyTools.map((tool) => tool.id),
 ];
 
+const visualRuleBlock = "<!-- MODUS:DEFAULT:START -->\n## Visual baseline rule\n\nKeep workspace rules small and explicit.\n<!-- MODUS:DEFAULT:END -->";
+// Cover an appended block, a replaced block, a manual target, and new files.
+/** @type {Record<string, any>} */
+const injectPreviewFixtures = {
+  codex: { expected_block: visualRuleBlock, current_block: visualRuleBlock.replace("small and explicit", "short"), warnings: ["drift"], missing: false },
+  "claude-code": { expected_block: visualRuleBlock, missing: false },
+  dev_tool: { expected_block: visualRuleBlock, manual: true, missing: true },
+  cursor: { expected_block: visualRuleBlock, missing: true },
+  trae: { expected_block: visualRuleBlock, missing: true },
+};
+
 const defaultRules = [
   {
     id: "common_rule",
@@ -777,6 +788,7 @@ function usesExtendedToolSet() {
   return state === "tool-selector-many"
     || state === "settings-tools"
     || state === "rules-tool-selector-many"
+    || state === "inject-confirm"
     || isFirstRunOnboardingState();
 }
 
@@ -1166,7 +1178,10 @@ const commandFixtures = {
 	  list_default_rules: () => clone(defaultRules),
 	  save_default_rule: () => true,
 	  delete_default_rule: () => true,
-  preview_rule_change: ({ toolId, path } = {}) => ({ path, tools: [toolId], warnings: [], revision: "sample", identity: "sample-file" }),
+  preview_rule_change: ({ toolId, path } = {}) => ({
+    path, tools: [toolId], warnings: [], revision: "sample", identity: "sample-file",
+    ...(getVisualVerificationState() === "inject-confirm" ? injectPreviewFixtures[toolId] : {}),
+  }),
 	  inject_default_rules: () => true,
 	  copy_rule: () => true,
 	  read_rule_content: ({ path } = {}) => {
@@ -1199,10 +1214,10 @@ const commandFixtures = {
   diff_rules: ({ leftContent = "", leftLabel = "Left", rightContent = "", rightLabel = "Right" } = {}) => ({
     left_label: leftLabel,
     right_label: rightLabel,
-    changes: [
+    changes: !leftContent ? rightContent.split("\n").map((/** @type {string} */ content) => ({ tag: "insert", content })) : [
       { tag: "equal", content: "<!-- MODUS:DEFAULT:START -->" },
-      { tag: "delete", content: leftContent.split("\n").find((/** @type {string} */ line) => line.includes("Keep project")) || leftContent },
-      { tag: "insert", content: rightContent.split("\n").find((/** @type {string} */ line) => line.includes("Keep the older")) || rightContent },
+      { tag: "delete", content: leftContent.split("\n").find((/** @type {string} */ line) => line.startsWith("Keep ")) || leftContent },
+      { tag: "insert", content: rightContent.split("\n").find((/** @type {string} */ line) => line.startsWith("Keep ")) || rightContent },
       { tag: "equal", content: "<!-- MODUS:DEFAULT:END -->" },
     ],
   }),
@@ -1275,6 +1290,12 @@ const commandFixtures = {
   get_injection_targets: () => ({
     codex: "/Users/visual/.codex/AGENTS.md",
     "claude-code": "/Users/visual/.claude/CLAUDE.md",
+    ...(getVisualVerificationState() === "inject-confirm" ? {
+      "claude-code": "/Users/visual/.claude/workspaces/user-0123456789abcdef-personal/shared-team-rules/CLAUDE.md",
+      dev_tool: "/Users/visual/.dev-tool/AGENTS.md",
+      cursor: "/Users/visual/.cursor/rules/AGENTS.mdc",
+      trae: "/Users/visual/.trae/user_rules/AGENTS.md",
+    } : {}),
   }),
   get_tool_capability_overrides: () => getVisualVerificationState() === "settings-tools"
     ? {

@@ -307,6 +307,7 @@ describe("RulesModule managed state", () => {
     const button = within(modal).getByRole("button",{name:"Inject"});
     expect(button).toBeDisabled();
     await user.click(check);
+    expect(button).toHaveAccessibleName("Inject 2 tools");
     await user.click(button);
     await waitFor(() => expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledTimes(1));
     expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex","/codex/AGENTS.md","shared-rev");
@@ -322,13 +323,17 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
     await user.click(await screen.findByRole("button",{name:"Inject"}));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    expect(within(modal).getByText("Exceptions")).toBeInTheDocument();
+    expect(within(modal).getByText("Cannot inject 1 tool")).toBeInTheDocument();
     expect(within(modal).getByRole("button",{ name:"Inject" })).toBeDisabled();
     await user.click(within(modal).getByRole("checkbox"));
-    await user.click(within(modal).getByRole("button",{ name:"Review managed block" }));
-    await user.keyboard("{Escape}");
+    await user.click(within(modal).getByRole("button",{ name:"View changes" }));
+    await waitFor(() => expect(rulesApiMocks.diffRules).toHaveBeenLastCalledWith("", "Rules in codex file", "new", "Rules in app"));
+    const collapse = await within(modal).findByRole("button",{ name:"Collapse" });
+    expect(collapse).toHaveAttribute("aria-expanded","true");
+    await user.click(collapse);
+    expect(within(modal).getByRole("button",{ name:"View changes" })).toHaveAttribute("aria-expanded","false");
     expect(within(modal).getByRole("checkbox")).toBeChecked();
-    expect(within(modal).getByRole("button",{ name:"Inject" })).toBeEnabled();
+    expect(within(modal).getByRole("button",{ name:"Inject 1 tool" })).toBeEnabled();
     expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
   });
 
@@ -691,12 +696,12 @@ describe("RulesModule managed state", () => {
     const modalTitle = await screen.findByText("Inject Rules");
     const modal = modalTitle.closest(".modal");
     await waitFor(() => {
-      expect(within(modal).getByText("Changes")).toBeInTheDocument();
+      expect(within(modal).getByText("Update 1 file")).toBeInTheDocument();
       expect(within(modal).getByText("/codex/AGENTS.md")).toBeInTheDocument();
     });
     expect(within(modal).getByText("/codex/AGENTS.md")).not.toHaveAttribute("title");
 
-    await user.click(within(modal).getByRole("button", { name: "Inject" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
@@ -980,8 +985,8 @@ describe("RulesModule managed state", () => {
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
 
     expect(within(modal).getByText("/codex/AGENTS.md")).toBeInTheDocument();
-    expect(within(modal).getByText("Will create file")).toBeInTheDocument();
-    expect(within(modal).queryByText("Exceptions")).not.toBeInTheDocument();
+    expect(within(modal).getByText("Create 1 file")).toBeInTheDocument();
+    expect(within(modal).queryByText(/^Cannot inject/)).not.toBeInTheDocument();
   });
 
   it("uses the effective certified target when persisted injection targets are empty", async () => {
@@ -1055,10 +1060,10 @@ describe("RulesModule managed state", () => {
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
 
     expect(within(modal).getByText("/hermes/SOUL.md")).toBeInTheDocument();
-    expect(within(modal).getByText("Will create file")).toBeInTheDocument();
-    expect(within(modal).queryByText("Exceptions")).not.toBeInTheDocument();
+    expect(within(modal).getByText("Create 1 file")).toBeInTheDocument();
+    expect(within(modal).queryByText(/^Cannot inject/)).not.toBeInTheDocument();
 
-    await user.click(within(modal).getByRole("button", { name: "Inject" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("hermes-agent", "/hermes/SOUL.md", "rev");
@@ -1264,7 +1269,7 @@ describe("RulesModule managed state", () => {
 
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    await user.click(within(modal).getByRole("button", { name: "Inject" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
@@ -1368,8 +1373,8 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
     expect(within(modal).getByText("/codex/AGENTS.md")).toBeInTheDocument();
-    expect(within(modal).getByText("Target file pending")).toBeInTheDocument();
-    await user.click(within(modal).getByRole("button", { name: "Inject" }));
+    expect(within(modal).getByText("No target file configured")).toBeInTheDocument();
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
@@ -1482,7 +1487,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
     expect(within(modal).getByText("No injectable targets")).toBeInTheDocument();
-    expect(within(modal).getByText("Target file pending")).toBeInTheDocument();
+    expect(within(modal).getByText("No target file configured")).toBeInTheDocument();
     await user.click(within(modal).getByRole("button", { name: "Inject" }));
 
     await waitFor(() => {
@@ -3986,7 +3991,7 @@ describe("RulesModule managed state", () => {
 
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    await user.click(within(modal).getByRole("button", { name: "Inject" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
@@ -4073,7 +4078,7 @@ describe("RulesModule managed state", () => {
 
     await user.click(await screen.findByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    expect(screen.getByText("Exceptions")).toBeInTheDocument();
+    expect(screen.getByText("Cannot inject 1 tool")).toBeInTheDocument();
     expect(screen.getByText("Cannot write")).toBeInTheDocument();
     expect(within(modal).getByText("/codex/AGENTS.md")).not.toHaveAttribute("title");
     const injectButton = within(modal).getByRole("button", { name: "Inject" });

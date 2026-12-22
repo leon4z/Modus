@@ -1542,6 +1542,8 @@
   let rulesInjectStatusMsg = $state("");
   let showRulesInjectPreview = $state(false);
   let rulesInjectPreviewBusy = $state(false);
+  /** @type {{ path: string, text: string, changes: any[] | null } | null} */
+  let injectDetail = $state(null);
   let rulesInjectPreview = $state({
     changes: /** @type {Array<{ toolId: string, toolName: string, path: string, willCreate?: boolean, preview: any, selected: boolean }>} */ ([]),
     exceptions: /** @type {Array<{ toolId: string, toolName: string, path: string, reason: string, dismissKey?: string }>} */ ([]),
@@ -1819,26 +1821,31 @@
     return text === key ? (target?.reason || "") : text;
   }
 
-  /** @param {any} target */
-  async function openManagedInspect(target) {
-    inspectManagedTarget = target;
-    inspectManagedDiff = null;
-    const expected = target?.expected_block || "";
-    const current = target?.current_block || "";
+  /** @param {(typeof rulesInjectPreview.changes)[number]} item */
+  async function toggleInjectDetail(item) {
+    const { path, preview } = item;
+    if (injectDetail?.path === path) { injectDetail = null; return; }
+    const text = preview.expected_block || "";
+    injectDetail = { path, text: item.willCreate ? text : "", changes: null };
+    if (item.willCreate) return;
+    /** @type {any[]} */
+    let changes = [];
     try {
-      inspectManagedDiff = await diffRules(
-        expected,
+      // Compare from disk to the pending block so additions match what will be written.
+      const diff = await diffRules(
+        preview.current_block || "",
+        $t("rules.managed.inspect_target", { tool: item.toolName }),
+        text,
         $t("rules.managed.inspect_source"),
-        current,
-        $t("rules.managed.inspect_target", { tool: target?.tool_name || target?.tool_id || "" }),
       );
-    } catch {
-      inspectManagedDiff = {
-        left_label: $t("rules.managed.inspect_source"),
-        right_label: $t("rules.managed.inspect_target", { tool: target?.tool_name || target?.tool_id || "" }),
-        changes: [],
-      };
-    }
+      changes = diff?.changes || [];
+    } catch { /* An empty result shows the load failure in place. */ }
+    if (injectDetail?.path === path) injectDetail = { path, text: "", changes };
+  }
+
+  /** @param {HTMLElement} node */
+  function revealDetail(node) {
+    node.scrollIntoView?.({ block: "nearest" });
   }
 
   async function compareRuleDraft() {
@@ -1848,7 +1855,7 @@
       const { content: disk, identity } = await readRuleContent(path);
       const diff = await diffRules(disk, path, singleToolRuleContent, $t("rules.editor.unsaved"));
       if (path !== activeToolRule?.path) return;
-      inspectManagedTarget = { draft: true, tool_name: path, identity, disk };
+      inspectManagedTarget = { tool_name: path, identity, disk };
       inspectManagedDiff = diff;
     } catch { singleToolRuleMsg = $t("rules.preview.stale"); }
   }
@@ -2096,7 +2103,7 @@
         exceptions.push({
           toolId,
           toolName,
-          path: $t("rules.inject.preview_unknown_path"),
+          path: "",
           reason: $t("rules.inject.preview_error_unconfigured"),
           dismissKey,
         });
@@ -2125,11 +2132,28 @@
         exceptions.push({ toolId, toolName, path, reason: $t("rules.preview.blocked"), dismissKey });
       }
     }
+    injectDetail = null;
     rulesInjectPreview = {
       changes,
       exceptions,
     };
     showRulesInjectPreview = true;
+  }
+
+  let selectedInjectToolCount = $derived(
+    rulesInjectPreview.changes.filter((item) => item.selected).flatMap((item) => item.preview.tools).length,
+  );
+
+  /** @param {string} key @param {"file" | "tool"} unit @param {number} count */
+  function injectCountText(key, unit, count) {
+    return $t(`${key}_${count === 1 ? `one_${unit}` : `${unit}s`}`, { count });
+  }
+
+  /** Keep the file name visible when a long directory is shortened. @param {string} path */
+  function splitFilePath(path) {
+    const text = formatPath(path);
+    const at = text.lastIndexOf("/");
+    return { dir: text.slice(0, Math.max(at, 0)), name: text.slice(Math.max(at, 0)) };
   }
 
   function closeRulesInjectPreview() {
@@ -3483,10 +3507,20 @@
   </div>
 {/if}
 <ConfirmDialog bind:this={ruleFileConfirmDialog} layer="nested" />
+{#snippet diffLines(/** @type {any[]} */ changes)}
+  <div class="diff-lines">
+    {#each changes as line}
+      <div class="diff-line {line.tag}">
+        <span class="diff-sign">{line.tag === "delete" ? "-" : line.tag === "insert" ? "+" : " "}</span>
+        <span class="diff-text">{line.content}</span>
+      </div>
+    {/each}
+  </div>
+{/snippet}
 {#if showRulesInjectPreview}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="overlay" onmousedown={(e) => { if (e.target === e.currentTarget) closeRulesInjectPreview(); }}>
-    <div class="modal inject-preview-modal" onmousedown={(e) => e.stopPropagation()}>
+  <div class="overlay inject-files-overlay" onmousedown={(e) => { if (e.target === e.currentTarget) closeRulesInjectPreview(); }}>
+    <div class="modal inject-preview-modal inject-files-modal" onmousedown={(e) => e.stopPropagation()}>
       <div class="modal-header inject-preview-header">
         <div class="modal-title">{$t("rules.inject.preview_title")}</div>
         <button type="button" class="icon-btn" aria-label={$t("rules.editor.close")} onclick={closeRulesInjectPreview} disabled={rulesInjectPreviewBusy}>
@@ -3494,46 +3528,64 @@
         </button>
       </div>
       <div class="modal-body inject-preview-body">
-        <section class="inject-preview-section">
-          <div class="inject-preview-section-head">
-            <span class="inject-preview-section-title">{$t("rules.inject.preview_changes")}</span>
-            <span class="inject-preview-section-note">{$t("rules.inject.preview_change_note")}</span>
-          </div>
-          {#if rulesInjectPreview.changes.length === 0}
-            <div class="inject-preview-empty">{$t("rules.inject.preview_no_changes")}</div>
-          {:else}
-            <div class="inject-preview-list">
-              {#each rulesInjectPreview.changes as item}
-                <div class="inject-preview-row">
-                  <label class="inject-preview-tool">
-                    <input type="checkbox" bind:checked={item.selected} disabled={rulesInjectPreviewBusy} />
-                    {item.toolName}
-                  </label>
-                  <span class="inject-preview-path">{item.path}</span>
-                  <div class="review-lines">
-                    <span>{$t(item.preview.manual ? "rules.preview.manual_source" : "rules.preview.automatic")}</span>
-                    {#if item.willCreate}<span class="inject-preview-reason">{$t("rules.inject.preview_will_create")}</span>{/if}
-                    {#each impactLines($t, item.preview) as line}<div class="inject-preview-reason">{line}</div>{/each}
-                    {#if item.preview.expected_block}
-                      <button type="button" class="btn btn-secondary btn-sm" onclick={() => openManagedInspect({ ...item.preview, tool_name: item.toolName, reason: "pending_source" })}>{$t("rules.preview.diff")}</button>
+        <div class="inject-preview-section-note">{$t("rules.inject.preview_change_note")}</div>
+        {#if rulesInjectPreview.changes.length === 0}
+          <div class="inject-preview-empty">{$t("rules.inject.preview_no_changes")}</div>
+        {/if}
+        {#each [false, true] as creates}
+          {@const items = rulesInjectPreview.changes.filter((item) => Boolean(item.willCreate) === creates)}
+          {#if items.length > 0}
+            <section class="inject-preview-section">
+              <div class="inject-preview-section-title">{injectCountText(creates ? "rules.inject.preview_create" : "rules.inject.preview_update", "file", items.length)}</div>
+              <div class="inject-preview-list inject-file-list">
+                {#each items as item (item.path)}
+                  <div class="inject-preview-row inject-file-row">
+                    <label class="inject-preview-tool inject-file-tool">
+                      <input type="checkbox" bind:checked={item.selected} disabled={rulesInjectPreviewBusy} />
+                      <span>{item.toolName}</span>
+                    </label>
+                    <Tooltip label={formatPath(item.path)} placement="bottom" maxWidth="420px" class="inject-file-tip">
+                      <span class="inject-file-path">
+                        <span class="inject-file-dir">{splitFilePath(item.path).dir}</span><span class="inject-file-name">{splitFilePath(item.path).name}</span>
+                      </span>
+                    </Tooltip>
+                    <span class="inject-file-side">
+                      {#if item.preview.manual}<span class="inject-preview-section-note">{$t("rules.preview.manual_source")}</span>{/if}
+                      {#if item.preview.expected_block}
+                        <button type="button" class="inject-file-action" aria-expanded={injectDetail?.path === item.path} onclick={() => toggleInjectDetail(item)}>{$t(injectDetail?.path === item.path ? "rules.inject.preview_collapse" : creates ? "rules.inject.preview_content" : "rules.preview.diff")}</button>
+                      {/if}
+                    </span>
+                    {#each item.preview.warnings || [] as warning}
+                      <div class="inject-preview-reason inject-file-warning">{$t("rules.preview." + warning)}</div>
+                    {/each}
+                    {#if injectDetail?.path === item.path && (creates || injectDetail.changes)}
+                      <div class="inject-file-detail" use:revealDetail>
+                        {#if creates}
+                          <pre class="diff-lines inject-file-content">{injectDetail.text}</pre>
+                        {:else if injectDetail.changes?.length}
+                          {@render diffLines(injectDetail.changes)}
+                        {:else}
+                          <div class="inject-file-content">{$t("confirm.preview.diff_load_failed")}</div>
+                        {/if}
+                      </div>
                     {/if}
                   </div>
-                </div>
-              {/each}
-            </div>
+                {/each}
+              </div>
+            </section>
           {/if}
-        </section>
+        {/each}
         {#if rulesInjectPreview.exceptions.length > 0}
           <section class="inject-preview-section">
-            <div class="inject-preview-section-head">
-              <span class="inject-preview-section-title">{$t("rules.inject.preview_exceptions")}</span>
-            </div>
-            <div class="inject-preview-list inject-preview-list--exception">
+            <div class="inject-preview-section-title">{injectCountText("rules.inject.preview_blocked", "tool", rulesInjectPreview.exceptions.length)}</div>
+            <div class="inject-preview-list">
               {#each rulesInjectPreview.exceptions as item}
-                <div class="inject-preview-row inject-preview-row--exception">
+                <div class="inject-preview-row inject-blocked-row">
                   <span class="inject-preview-tool">{item.toolName}</span>
-                  <span class="inject-preview-path">{item.path}</span>
-                  <span class="inject-preview-reason">{item.reason}</span>
+                  <span class="inject-blocked-reason">
+                    {item.reason}
+                    {#if item.path}<span class="inject-preview-path">{formatPath(item.path)}</span>{/if}
+                  </span>
                 </div>
               {/each}
             </div>
@@ -3550,7 +3602,7 @@
           onclick={confirmRulesInjectPreview}
           disabled={rulesInjectPreviewBusy || (!rulesInjectPreview.changes.some(item => item.selected) && (rulesInjectPreview.changes.length > 0 || !rulesInjectPreview.exceptions.length))}
         >
-          <Check size={14}/> {$t(rulesInjectPreviewBusy ? "global.msg.injecting" : "rules.issue.inject")}
+          <Check size={14}/> {rulesInjectPreviewBusy ? $t("global.msg.injecting") : selectedInjectToolCount ? injectCountText("rules.inject.preview_confirm", "tool", selectedInjectToolCount) : $t("rules.issue.inject")}
         </button>
       </div>
     </div>
@@ -3565,10 +3617,10 @@
           <div class="crm-icon-box"><Eye size={18} strokeWidth={1.8} /></div>
           <div class="crm-meta">
             <div class="crm-title-row">
-              <span class="crm-title">{$t(inspectManagedTarget.draft ? "rules.preview.compare" : "rules.managed.inspect_title")}</span>
+              <span class="crm-title">{$t("rules.preview.compare")}</span>
             </div>
             <div class="managed-inspect-subtitle">
-              {inspectManagedTarget.tool_name || inspectManagedTarget.tool_id} {#if !inspectManagedTarget.draft} · {targetReasonLabel(inspectManagedTarget)}{/if}
+              {inspectManagedTarget.tool_name}
             </div>
           </div>
         </div>
@@ -3578,7 +3630,7 @@
       </div>
       <div class="managed-inspect-body">
         {#if inspectManagedDiff}
-          {#if inspectManagedTarget.draft && inspectManagedTarget.identity}
+          {#if inspectManagedTarget.identity}
             <button type="button" class="btn btn-secondary btn-sm" onclick={() => {
               if (activeToolRule?.path !== inspectManagedTarget.tool_name) return;
               singleToolRuleOriginal = inspectManagedTarget.disk;
@@ -3594,14 +3646,7 @@
               <span class="diff-label">{inspectManagedDiff.left_label}</span>
               <span class="diff-label">{inspectManagedDiff.right_label}</span>
             </div>
-            <div class="diff-lines">
-              {#each inspectManagedDiff.changes as line}
-                <div class="diff-line {line.tag}">
-                  <span class="diff-sign">{line.tag === "delete" ? "-" : line.tag === "insert" ? "+" : " "}</span>
-                  <span class="diff-text">{line.content}</span>
-                </div>
-              {/each}
-            </div>
+            {@render diffLines(inspectManagedDiff.changes)}
           </div>
         {:else}
           <div class="empty">{$t("common.loading")}</div>
@@ -4184,12 +4229,6 @@
     flex-direction: column;
     gap: 8px;
   }
-  .inject-preview-section-head {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    min-width: 0;
-  }
   .inject-preview-section-title {
     flex-shrink: 0;
     font-size: 12px;
@@ -4211,9 +4250,6 @@
     background: var(--bg-group);
     overflow: hidden;
   }
-  .inject-preview-list--exception {
-    background: color-mix(in srgb, var(--color-warning) 8%, transparent);
-  }
   .inject-preview-row {
     display: grid;
     grid-template-columns: minmax(88px, 128px) minmax(0, 1fr);
@@ -4222,17 +4258,36 @@
     min-height: 30px;
     padding: 5px 0;
   }
-  .review-lines { grid-column:1 / -1; font-size:11px; line-height:1.55; color:var(--color-text-muted); overflow-wrap:anywhere; white-space:pre-line; }
-  .review-lines span + span { margin-left:8px; }
-  .review-lines button { margin-top:4px; }
+  .inject-file-list { overflow: visible; }
+  .inject-file-row :global(.inject-file-tip) { justify-content: flex-start; }
+  .inject-file-row { grid-template-columns: 124px minmax(0, 1fr) auto; row-gap: 2px; }
+  /* Keep the top edge fixed so expanding a row does not move it away from the pointer. */
+  .inject-files-overlay { align-items: flex-start; padding-top: 10vh; box-sizing: border-box; }
+  .inject-files-modal { max-height: 80vh; }
+  /* The reserved 8px gutter keeps rows still when expanding makes the list scroll. */
+  .inject-files-modal .inject-preview-body { padding: 0 12px 8px 20px; scrollbar-gutter: stable; }
+  .inject-files-modal .inject-preview-list { padding-block: 4px; }
+  .inject-files-modal .inject-confirm-actions { padding-top: 12px; }
+  .inject-file-detail { grid-column: 1 / -1; margin: 6px 0 6px 21px; border-radius: 8px; background: var(--bg-modal); overflow: hidden; scroll-margin: 12px; }
+  .inject-file-detail .diff-lines { max-height: 220px; font-size: 11px; padding: 6px 0; }
+  .inject-file-detail .diff-line { padding: 1px 12px; }
+  .inject-file-detail .inject-file-content { margin: 0; padding: 8px 12px; color: var(--color-text-main); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .inject-blocked-row { grid-template-columns: 124px minmax(0, 1fr); }
+  .inject-blocked-row .inject-preview-tool { padding-left: 21px; }
+  .inject-blocked-reason { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; color: var(--color-text-muted); overflow-wrap: anywhere; }
+  .inject-file-tool { display: flex; align-items: center; gap: 8px; white-space: normal; }
+  .inject-file-tool input { flex-shrink: 0; margin: 0; }
+  .inject-file-path { display: flex; min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
+  .inject-file-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .inject-file-name { flex-shrink: 0; }
+  .inject-file-side { display: flex; align-items: center; gap: 10px; }
+  .inject-file-action { padding: 4px 0; border: none; background: none; font: inherit; font-size: 12px; color: var(--color-text-muted); cursor: pointer; }
+  .inject-file-action:hover, .inject-file-action:focus-visible { color: var(--color-text-main); text-decoration: underline; text-underline-offset: 3px; }
+  .inject-file-warning { grid-column: 1 / -1; padding-left: 21px; line-height: 1.5; overflow-wrap: anywhere; }
   .target-list { overflow-y:auto; max-height:60vh; }
   .target-row { grid-template-columns:minmax(88px, 128px) minmax(0, 1fr) auto; min-height:fit-content; }
   .inject-preview-row + .inject-preview-row {
     border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
-  }
-  .inject-preview-row--exception .inject-preview-reason {
-    grid-column:1 / -1;
-    overflow-wrap:anywhere;
   }
   .inject-preview-tool {
     min-width: 0;
