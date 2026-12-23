@@ -35,12 +35,13 @@
   import { UI_SCALES, changeUiScale, uiScale } from "$lib/features/settings/stores/uiScale.js";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/stores/settingsPage.js";
   import {
+    appUpdateFailureKey,
     appUpdateState,
-    installAvailableAppUpdate,
     loadAppUpdateState,
     restartIntoAppUpdate,
     runAppUpdateCheck,
     skipAvailableAppUpdate,
+    updateAndRestart,
   } from "$lib/features/appUpdates/index.js";
   import { applicationName, applyLanguagePreference, languagePreference, t } from "$lib/shared/i18n/index.js";
   import {
@@ -342,13 +343,7 @@
     if (state.status === "changed" && update?.version) {
       return $t("settings.update.status_changed", { version: update.version, channel: appUpdateChannelLabel(state.channel) });
     }
-    if (state.status === "failed") {
-      const failure = state.lastFailureSummary;
-      if (["source", "candidate", "destination", "download", "package", "install"].includes(failure)) {
-        return $t("settings.update.failure_" + failure);
-      }
-      return $t("settings.update.status_failed");
-    }
+    if (state.status === "failed") return $t(appUpdateFailureKey(state));
     if (update?.version) {
       return $t("settings.update.status_available", {
         version: update.version,
@@ -388,7 +383,7 @@
 
   async function installAppUpdateFromSettings() {
     if (!showInstallUpdateAction) return;
-    await installAvailableAppUpdate();
+    await updateAndRestart();
   }
 
   async function restartForAppUpdate() {

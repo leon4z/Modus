@@ -1,5 +1,6 @@
 // Purpose: Share Modus app update state between the app shell, sidebar, and Settings.
 import { derived, get, writable } from "svelte/store";
+import { confirmDiscard, hasUnsavedChanges } from "$lib/shared/unsavedChanges.js";
 import {
   checkAppUpdate,
   getAppUpdateState,
@@ -138,6 +139,20 @@ export async function installAvailableAppUpdate() {
   }
 }
 
+/** One confirmation covers the restart too, unless a draft was started in the meantime. */
+export async function updateAndRestart() {
+  const next = await installAvailableAppUpdate();
+  if (next.status === "restart_needed" && !get(hasUnsavedChanges)) await restartIntoAppUpdate();
+}
+
+/** @param {any} state */
+export function appUpdateFailureKey(state) {
+  const failure = state?.lastFailureSummary;
+  return ["source", "candidate", "destination", "download", "package", "install"].includes(failure)
+    ? "settings.update.failure_" + failure
+    : "settings.update.status_failed";
+}
+
 export async function skipAvailableAppUpdate() {
   const current = get(appUpdateState);
   if (!current.canCheck || !current.availableUpdate || current.status === "checking"
@@ -160,6 +175,8 @@ export async function skipAvailableAppUpdate() {
 export async function restartIntoAppUpdate() {
   const state = get(appUpdateState);
   if (!state.canCheck || state.status !== "restart_needed") return;
+  // Restarting bypasses the quit guard.
+  if (!(await confirmDiscard())) return;
   try {
     await restartAppForUpdate();
   } catch {

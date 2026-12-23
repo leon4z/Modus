@@ -83,6 +83,7 @@ vi.mock("$lib/features/appUpdates/index.js", async () => {
   appUpdateMocks.loadAppUpdateState.mockImplementation(async () => get(appUpdateState));
   appUpdateMocks.runAppUpdateCheck.mockImplementation(async () => get(appUpdateState));
   return {
+    UpdatePrompt: () => {},
     appUpdateAvailable,
     appUpdateState,
     loadAppUpdateState: appUpdateMocks.loadAppUpdateState,
@@ -310,7 +311,7 @@ describe("AppShell primary navigation", () => {
   it("skips automatic app update checks until the persisted startup interval is due", async () => {
     vi.useFakeTimers();
     const lastStartupCheckAt = "2026-06-08T00:00:00.000Z";
-    vi.setSystemTime(new Date("2026-06-08T01:00:00.000Z"));
+    vi.setSystemTime(new Date("2026-06-08T00:10:00.000Z"));
     appUpdateState.set(defaultAppUpdateState({ lastStartupCheckAt }));
 
     render(AppShell);
@@ -325,9 +326,13 @@ describe("AppShell primary navigation", () => {
     await flushMicrotasks();
     expect(appUpdateMocks.runAppUpdateCheck).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(45 * 60 * 1000);
     await flushMicrotasks();
     expect(appUpdateMocks.runAppUpdateCheck).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
+    await flushMicrotasks();
+    expect(appUpdateMocks.runAppUpdateCheck).toHaveBeenCalledTimes(1);
   });
 
   it("does not run automatic app update checks before onboarding completes", async () => {

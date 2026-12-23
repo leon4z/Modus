@@ -21,7 +21,7 @@ const skillInventoryMocks = vi.hoisted(() => ({
 }));
 
 const appUpdateMocks = vi.hoisted(() => ({
-  installAvailableAppUpdate: vi.fn(),
+  updateAndRestart: vi.fn(),
   loadAppUpdateState: vi.fn(),
   restartIntoAppUpdate: vi.fn(),
   runAppUpdateCheck: vi.fn(),
@@ -94,7 +94,7 @@ vi.mock("$lib/features/appUpdates/index.js", async () => {
     appUpdateState.set(next);
     return next;
   });
-  appUpdateMocks.installAvailableAppUpdate.mockImplementation(async () => {
+  appUpdateMocks.updateAndRestart.mockImplementation(async () => {
     const next = { ...get(appUpdateState), status: "restart_needed" };
     appUpdateState.set(next);
     return next;
@@ -108,8 +108,9 @@ vi.mock("$lib/features/appUpdates/index.js", async () => {
 
   return {
     appUpdateAvailable,
+    appUpdateFailureKey: (state) => "settings.update.failure_" + state.lastFailureSummary,
     appUpdateState,
-    installAvailableAppUpdate: appUpdateMocks.installAvailableAppUpdate,
+    updateAndRestart: appUpdateMocks.updateAndRestart,
     loadAppUpdateState: appUpdateMocks.loadAppUpdateState,
     restartIntoAppUpdate: appUpdateMocks.restartIntoAppUpdate,
     runAppUpdateCheck: appUpdateMocks.runAppUpdateCheck,
@@ -1115,7 +1116,7 @@ describe("SettingsModule", () => {
     }));
     render(SettingsModule);
     await waitFor(() => expect(screen.getByTestId("settings-update-status")).toHaveTextContent("Check your connection"));
-    expect(screen.queryByRole("button", { name: "Install Update" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update and restart" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
   });
 
@@ -1123,7 +1124,7 @@ describe("SettingsModule", () => {
     appUpdateState.set(defaultAppUpdateState({ status: "failed", lastFailureSummary: "package" }));
     render(SettingsModule);
     await waitFor(() => expect(screen.getByTestId("settings-update-status")).toHaveTextContent("does not match Modus"));
-    expect(screen.queryByRole("button", { name: "Install Update" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update and restart" })).toBeNull();
     expect(screen.getByRole("button", { name: "Check for Updates" })).toBeEnabled();
   });
 
@@ -1150,10 +1151,10 @@ describe("SettingsModule", () => {
       "GitHub",
       "Check for Updates",
       "Skip",
-      "Install Update",
+      "Update and restart",
     ]);
     expect(within(aboutRow).getByRole("button", { name: "Check for Updates" }).querySelector("svg")).toBeNull();
-    expect(within(aboutRow).getByRole("button", { name: "Install Update" }).querySelector("svg")).toBeNull();
+    expect(within(aboutRow).getByRole("button", { name: "Update and restart" }).querySelector("svg")).toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     expect(appUpdateMocks.skipAvailableAppUpdate).toHaveBeenCalled();
@@ -1170,10 +1171,10 @@ describe("SettingsModule", () => {
       },
     }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Install Update" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Update and restart" })).toBeInTheDocument();
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Install Update" }));
-    expect(appUpdateMocks.installAvailableAppUpdate).toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Update and restart" }));
+    expect(appUpdateMocks.updateAndRestart).toHaveBeenCalled();
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Restart" })).toBeInTheDocument();
@@ -1262,7 +1263,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
     expect(await screen.findByText("Runtime Unavailable")).toBeInTheDocument();
     expect(screen.getByText("About Modus Preview")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Install Update" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update and restart" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check for Updates" })).toBeDisabled();
   });
 

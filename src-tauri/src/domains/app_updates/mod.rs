@@ -18,7 +18,7 @@ const STABLE_UPDATE_ENDPOINT: &str =
     "https://github.com/leon4z/Modus/releases/latest/download/latest.json";
 const TEST_UPDATE_ENDPOINT: &str =
     "https://github.com/leon4z/Modus/releases/download/modus-test/latest.json";
-const STARTUP_CHECK_INTERVAL_HOURS: i64 = 24;
+const STARTUP_CHECK_INTERVAL_HOURS: i64 = 1;
 
 #[derive(Default)]
 pub struct PendingAppUpdate {
@@ -600,7 +600,7 @@ mod tests {
         state.last_startup_check_at = Some("2026-06-01T09:30:00Z".to_string());
         assert!(!startup_check_due(&state, now));
 
-        state.last_startup_check_at = Some("2026-05-31T09:00:00Z".to_string());
+        state.last_startup_check_at = Some("2026-06-01T09:00:00Z".to_string());
         assert!(startup_check_due(&state, now));
 
         state.last_startup_check_at = Some("not-a-date".to_string());

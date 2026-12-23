@@ -23,7 +23,7 @@
     invalidateSkillInventory,
     prewarmSkillInventory,
   } from "$lib/features/skills/queries/skillInventoryQuery.js";
-  import { appUpdateState, loadAppUpdateState, runAppUpdateCheck } from "$lib/features/appUpdates/index.js";
+  import { UpdatePrompt, appUpdateState, loadAppUpdateState, runAppUpdateCheck } from "$lib/features/appUpdates/index.js";
   import { applyLanguagePreference, t } from "$lib/shared/i18n/index.js";
   import { changeUiScale, isInitialized, getLanguage, getTheme, getModulePerformanceDiagnosticsEnabled, loadUiScale, stepUiScale } from "$lib/features/settings/index.js";
   import { setModulePerformanceDiagnosticsEnabledState } from "$lib/shared/diagnostics/modulePerformance.js";
@@ -103,8 +103,8 @@
   const SKILL_INVENTORY_PREWARM_DELAY_MS = 250;
   const APP_UPDATE_STARTUP_DELAY_MS = 800;
   const APP_UPDATE_BACKGROUND_CHECK_COOLDOWN_MS = 30 * 60 * 1000;
-  const APP_UPDATE_STARTUP_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-  const APP_UPDATE_KEEPWARM_INTERVAL_MS = 60 * 60 * 1000;
+  const APP_UPDATE_STARTUP_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+  const APP_UPDATE_KEEPWARM_INTERVAL_MS = 15 * 60 * 1000;
   const APP_UPDATE_AUTOMATIC_BLOCKED_STATUSES = new Set([
     "checking",
     "downloading",
@@ -723,6 +723,8 @@
   <div class="app-transient-toast" role="status" aria-live="polite">{globalRefreshMsg}</div>
 {/if}
 
+<!-- Settings shows the same progress in place. -->
+<UpdatePrompt visible={!showOnboarding && !showNewToolsPrompt && currentView !== "settings"} />
 <ConfirmDialog bind:this={confirmDialog} />
 <AppContextMenu />
 
