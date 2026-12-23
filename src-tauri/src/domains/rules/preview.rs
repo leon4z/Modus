@@ -415,7 +415,7 @@ pub(super) fn inspect_with_config(
                 {
                     if op == Remove {
                         blocked = Some("changed_block");
-                    } else {
+                    } else if !injection::is_replaced_rule(&config, &old) {
                         warnings.push("drift");
                     }
                 }

@@ -1008,3 +1008,54 @@ fn parent_directory_actions_include_inactive_owners_of_nested_files() {
     }
     assert_eq!(fs::read_to_string(file).unwrap(), "kept");
 }
+
+#[test]
+fn updating_the_global_rule_only_flags_blocks_edited_outside_modus() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let registry =
+        ToolRegistry::for_config_test(Box::new(claude_code::ClaudeCodeAdapter::new(home.into())), true);
+    let file = put(home, ".claude/CLAUDE.md", "personal\n");
+    let mut config = injection_config("claude-code");
+    let inspect = |config: &super::app_config::AppConfig| {
+        let path = file.to_str().unwrap();
+        preview::inspect_with_config(&registry, "claude-code", path, Operation::Inject, "", config.clone())
+            .unwrap()
+    };
+    let save = |config: &mut super::app_config::AppConfig, content: &str| {
+        let mut rule = config.default_rules[0].clone();
+        rule.content = content.into();
+        super::store_rule(config, rule);
+    };
+    preview::apply_injection(inspect(&config), "claude-code").unwrap();
+
+    // Skipping a version must not make the older synced block look foreign.
+    save(&mut config, "second version");
+    assert!(inspect(&config).warnings.is_empty());
+    save(&mut config, "third version");
+    let update = inspect(&config);
+    assert!(update.warnings.is_empty() && update.current_block.is_some());
+
+    let synced = fs::read_to_string(&file).unwrap();
+    let edited = synced.replace(super::MARKER_END, "added by hand\n<!-- MODUS:DEFAULT:END -->");
+    fs::write(&file, edited).unwrap();
+    assert!(preview::apply_injection(update, "claude-code").is_err());
+    assert_eq!(inspect(&config).warnings, ["drift"]);
+
+    // Edits outside the managed section are kept and need no extra confirmation.
+    fs::write(&file, format!("{synced}\nmore personal text\n")).unwrap();
+    let update = inspect(&config);
+    assert!(update.warnings.is_empty());
+    preview::apply_injection(update, "claude-code").unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("personal\n") && text.contains("third version"));
+    assert!(text.ends_with("more personal text\n"));
+
+    // Neither identical content nor a rule that breaks the markers is remembered.
+    let known = config.replaced_rule_hashes.len();
+    save(&mut config, "third version");
+    assert_eq!(config.replaced_rule_hashes.len(), known);
+    save(&mut config, &format!("prefix\n{}\nsuffix", super::MARKER_END));
+    save(&mut config, "fourth version");
+    assert_eq!(config.replaced_rule_hashes.len(), known + 1);
+}

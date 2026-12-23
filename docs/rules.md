@@ -27,7 +27,7 @@ This lets the user keep one shared instruction baseline while still inspecting a
 2. Edit the global rule content when the shared instruction should change.
 3. Save the rule. Modus compares it with the managed section in each target file. Matching files stay in sync even if you copied the rule into Modus from another app or installation.
 4. Select **View details** to see the first difference. Red lines show removals and green lines show additions. Expand other tools to review their changes. Missing and unreadable files are listed separately.
-5. Select **Inject** to check the targets again. Review the changes and exceptions before confirming.
+5. Select **Inject** to check the targets again. Files that still hold an earlier version saved in Modus are selected for you. A file whose managed section was edited elsewhere stays unselected until you review it. Check the changes and exceptions before confirming.
 6. Open a tool's own rule files when tool-specific content needs to be inspected or edited.
 
 ## Choose a file for global rules

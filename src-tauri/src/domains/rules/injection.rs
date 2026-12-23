@@ -101,19 +101,27 @@ pub(crate) fn build_managed_rules_block_for_tools(
                 .any(|tool_id| rule_applies_to_tool(r, tool_id, all_tool_ids))
         })
         .filter(|r| !r.content.trim().is_empty())
-        .map(|r| format!("## {}\n\n{}", r.name, r.content))
+        .map(rule_section)
         .collect();
 
     if rules_content.is_empty() {
         return None;
     }
 
-    Some(format!(
+    Some(render_managed_block(&rules_content))
+}
+
+fn rule_section(rule: &app_config::DefaultRule) -> String {
+    format!("## {}\n\n{}", rule.name, rule.content)
+}
+
+fn render_managed_block(sections: &[String]) -> String {
+    format!(
         "{}\n{}\n{}",
         MARKER_START,
-        rules_content.join("\n\n---\n\n"),
+        sections.join("\n\n---\n\n"),
         MARKER_END
-    ))
+    )
 }
 
 /// Insert or replace a marker-delimited block in existing content.
@@ -173,23 +181,53 @@ pub(super) fn prepare_injection(
     (block, content)
 }
 
-/// Return true when two managed blocks have identical body content, ignoring marker generations.
-pub(crate) fn managed_blocks_equivalent(left: &str, right: &str) -> bool {
-    fn body(block: &str) -> Option<&str> {
-        for (_, marker_start, marker_end) in managed_marker_pairs() {
-            if let (Some(start_idx), Some(end_idx)) =
-                (block.find(marker_start), block.find(marker_end))
-            {
-                let body_start = start_idx + marker_start.len();
-                if end_idx >= body_start {
-                    return Some(&block[body_start..end_idx]);
-                }
+fn managed_block_body(block: &str) -> Option<&str> {
+    for (_, marker_start, marker_end) in managed_marker_pairs() {
+        if let (Some(start_idx), Some(end_idx)) = (block.find(marker_start), block.find(marker_end))
+        {
+            let body_start = start_idx + marker_start.len();
+            if end_idx >= body_start {
+                return Some(&block[body_start..end_idx]);
             }
         }
-        None
     }
+    None
+}
 
-    body(left) == body(right)
+/// Return true when two managed blocks have identical body content, ignoring marker generations.
+pub(crate) fn managed_blocks_equivalent(left: &str, right: &str) -> bool {
+    managed_block_body(left) == managed_block_body(right)
+}
+
+fn managed_block_hash(block: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    managed_block_body(block).map(|body| format!("{:x}", Sha256::digest(body)))
+}
+
+const REPLACED_RULE_LIMIT: usize = 200;
+
+/// Remember the global rule about to be replaced, so files still holding it are not mistaken for
+/// files someone edited outside Modus.
+pub(super) fn remember_replaced_rule(config: &mut app_config::AppConfig) {
+    let rules = community_default_rules(&config.default_rules);
+    // A rule that contains a marker itself cannot be read back as one block.
+    let hash = rules
+        .first()
+        .filter(|rule| !rule.content.trim().is_empty())
+        .map(|rule| render_managed_block(&[rule_section(rule)]))
+        .filter(|block| matches!(extract_managed_block(block), ManagedBlockParse::Present(_)))
+        .and_then(|block| managed_block_hash(&block));
+    if let Some(hash) = hash {
+        let known = &mut config.replaced_rule_hashes;
+        known.retain(|item| *item != hash);
+        known.push(hash);
+        known.drain(..known.len().saturating_sub(REPLACED_RULE_LIMIT));
+    }
+}
+
+/// True when the block is an earlier global rule from Modus with no outside edits.
+pub(super) fn is_replaced_rule(config: &app_config::AppConfig, block: &str) -> bool {
+    managed_block_hash(block).is_some_and(|hash| config.replaced_rule_hashes.contains(&hash))
 }
 
 pub(crate) fn normalize_managed_marker_generation(content: &str) -> String {

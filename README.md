@@ -1,10 +1,15 @@
 <div align="center">
 
+<img src="docs/assets/icon.png" width="96" alt="">
+
 # Modus
 
 **One place to manage how you work with AI**
 
 Rules, Skills, MCP and configs for Claude Code, Codex, Cursor and 15 more tools, all here.
+
+[![version](https://img.shields.io/github/v/release/leon4z/Modus?label=version&color=blue)](https://github.com/leon4z/Modus/releases/latest)
+![macOS 13.1+](https://img.shields.io/badge/macOS-13.1%2B-lightgrey)
 
 [**Download for macOS**](https://github.com/leon4z/Modus/releases/latest) · [Docs](docs/README.md) · [Changelog](docs/changelog.md) · [简体中文](README.zh-CN.md)
 
@@ -12,7 +17,7 @@ Rules, Skills, MCP and configs for Claude Code, Codex, Cursor and 15 more tools,
 
 </div>
 
-![Modus dashboard](docs/assets/dashboard_en.png)
+![Add a rule in Modus and sync it to 15 tools](docs/assets/demo_en.gif)
 
 ## Write a rule once, use it everywhere
 
@@ -30,9 +35,16 @@ Every Skill shows which tools can use it. Link a shared Skill to other tools and
 
 See which tools have each MCP server configured, or browse tool by tool. When something needs to change, open the entry or config file in Modus instead of hunting through hidden folders.
 
-| MCP | Configs |
-| --- | --- |
-| ![MCP overview](docs/assets/mcp_en.png) | ![Editing a config file](docs/assets/config_en.png) |
+<table>
+  <tr>
+    <th width="50%">MCP</th>
+    <th width="50%">Configs</th>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/mcp_en.png" alt="MCP overview"></td>
+    <td><img src="docs/assets/config_en.png" alt="Editing a config file"></td>
+  </tr>
+</table>
 
 ## You approve every change
 
@@ -42,6 +54,8 @@ See which tools have each MCP server configured, or browse tool by tool. When so
 - **Stays on your Mac**: There is no account, and your config files are never uploaded. Skill translation uses macOS by default. Text is sent out only if you switch to an online service or an AI provider.
 
 ## Supported tools
+
+![Modus dashboard](docs/assets/dashboard_en.png)
 
 | Tool | Rules | Skills | MCP | Configs |
 | --- | :---: | :---: | :---: | :---: |
@@ -87,45 +101,22 @@ If you used an old pre-release copy, quit it and install `Modus Preview.app` sep
 
 </details>
 
-## What Modus does not do
+## FAQ
 
-Modus does not proxy model requests or manage model accounts and subscriptions.
+**Can Modus break my files?**<br>
+When you sync rules, Modus only updates the section it manages. It backs up existing rule, MCP and config files before changing them.
 
-## Development
+**How do I undo a change?**<br>
+Backups are in `~/.modus/backups/`. Find the file and copy it back. Deleted Skills stay in the Trash until you empty it.
 
-Requirements:
+**When does Modus go online?**<br>
+Modus goes online to check for updates and download them. It also does so when a document you preview contains web images, or when you choose online or AI translation.
 
-- Node.js 18 or newer
-- Rust toolchain
-- Tauri 2 CLI, used through the project scripts
+**How do I uninstall it?**<br>
+Quit Modus and move it to the Trash. Rules and Skills you already synced stay in place and keep working. To remove the rules too, open **Rules → Injection targets** before uninstalling, stop syncing and choose to remove the injected rules. Settings and backups are in `~/.modus/`, which you can delete when you no longer need them.
 
-Run the development sandbox:
-
-```bash
-npm install
-npm run tauri:dev
-```
-
-The development sandbox writes Modus app data to `~/.modus-dev/` and uses sandbox tool directories. To test against real local tool state before release, use the pre-release entry:
-
-```bash
-npm run tauri:pre-release
-```
-
-Common checks:
-
-```bash
-npm test
-npm run build
-npm run verify
-```
-
-Build commands:
-
-```bash
-npm run tauri build
-npm run tauri:build:pre-release -- --config '{"version":"1.0.1-test.1"}'
-```
+**Can I switch models or accounts with Modus?**<br>
+No. Modus does not proxy model requests or manage model accounts and subscriptions.
 
 ## Documentation
 
@@ -138,6 +129,8 @@ npm run tauri:build:pre-release -- --config '{"version":"1.0.1-test.1"}'
 - [Settings](docs/settings.md)
 - [Changelog](docs/changelog.md)
 
+Want to work on Modus? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
-MIT
+[MIT](https://github.com/leon4z/Modus/blob/main/LICENSE)

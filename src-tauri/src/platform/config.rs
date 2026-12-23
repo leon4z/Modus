@@ -19,6 +19,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub default_rule_injection_baselines: DefaultRuleInjectionBaselines,
     #[serde(default)]
+    pub replaced_rule_hashes: Vec<String>, // earlier global rules saved here, oldest first
+    #[serde(default)]
     pub injection_targets: HashMap<String, String>,
     #[serde(default)]
     pub tool_paths: HashMap<String, ToolPaths>,
@@ -388,6 +390,7 @@ pub fn default_config() -> AppConfig {
         skill_notes: HashMap::new(),
         default_rules: vec![],
         default_rule_injection_baselines: DefaultRuleInjectionBaselines::default(),
+        replaced_rule_hashes: vec![],
         injection_targets: HashMap::new(),
         tool_paths: HashMap::new(),
         custom_tools: vec![],

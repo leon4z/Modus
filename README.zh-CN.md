@@ -1,10 +1,15 @@
 <div align="center">
 
+<img src="docs/assets/icon.png" width="96" alt="">
+
 # Modus
 
 **一个地方，管理你的 AI 工作方式**
 
 Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置，都在这里。
+
+[![版本](https://img.shields.io/github/v/release/leon4z/Modus?label=%E7%89%88%E6%9C%AC&color=blue)](https://github.com/leon4z/Modus/releases/latest)
+![macOS 13.1+](https://img.shields.io/badge/macOS-13.1%2B-lightgrey)
 
 [**下载 macOS 版**](https://github.com/leon4z/Modus/releases/latest) · [使用文档](docs/README.md) · [更新日志](docs/changelog.md) · [English](README.md)
 
@@ -12,7 +17,7 @@ Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置�
 
 </div>
 
-![Modus 仪表盘](docs/assets/dashboard_cn.png)
+![在 Modus 里加一条规则，同步到 15 个工具](docs/assets/demo_cn.gif)
 
 ## 规则写一次，多处生效
 
@@ -30,9 +35,16 @@ Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置�
 
 按服务查看哪些工具配置了它，也可以按工具逐个查看。需要修改时，直接在 Modus 里打开对应的条目或配置文件，不用去找隐藏目录。
 
-| MCP | 配置 |
-| --- | --- |
-| ![MCP 总览](docs/assets/mcp_cn.png) | ![编辑配置文件](docs/assets/config_cn.png) |
+<table>
+  <tr>
+    <th width="50%">MCP</th>
+    <th width="50%">配置</th>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/mcp_cn.png" alt="MCP 总览"></td>
+    <td><img src="docs/assets/config_cn.png" alt="编辑配置文件"></td>
+  </tr>
+</table>
 
 ## 改动前，你说了算
 
@@ -42,6 +54,8 @@ Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置�
 - **留在本机**：没有账号，也不会上传你的配置文件。技能翻译默认使用系统翻译，只有你改用在线服务或 AI 时，文档内容才会发送出去。
 
 ## 支持的工具
+
+![Modus 仪表盘](docs/assets/dashboard_cn.png)
 
 | 工具 | 规则 | 技能 | MCP | 配置 |
 | --- | :---: | :---: | :---: | :---: |
@@ -87,45 +101,22 @@ Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置�
 
 </details>
 
-## Modus 不做什么
+## 常见问题
 
-Modus 不代理模型请求，也不管理模型账号和订阅。
+**Modus 会改坏我的文件吗？**<br>
+同步规则时，Modus 只更新自己管理的那一段。修改已有的规则、MCP 和配置文件前，都会先备份。
 
-## 开发
+**改错了怎么恢复？**<br>
+备份在 `~/.modus/backups/`，找到对应文件复制回原处即可。删除的技能在废纸篓里，清空前都能恢复。
 
-前提条件：
+**Modus 什么时候会联网？**<br>
+检查和下载更新时会联网。预览的文档里有网络图片，或者你选用在线翻译、AI 翻译时，也会联网。
 
-- Node.js 18 或更新版本
-- Rust toolchain
-- Tauri 2 CLI，通过项目脚本调用
+**怎么卸载？**<br>
+退出后把 Modus 移到废纸篓即可。已经同步到各工具的规则和技能会留在原处，继续有效。想一并移除规则，请在卸载前打开“规则 → 注入目标”，停止同步并选择移除已注入的规则。设置和备份在 `~/.modus/`，不再需要时可以自行删除。
 
-运行开发沙盒：
-
-```bash
-npm install
-npm run tauri:dev
-```
-
-开发沙盒会把 Modus 应用数据写入 `~/.modus-dev/`，并使用沙盒工具目录。发布前如果需要验证真实本机工具状态，使用预发布入口：
-
-```bash
-npm run tauri:pre-release
-```
-
-常用检查：
-
-```bash
-npm test
-npm run build
-npm run verify
-```
-
-构建命令：
-
-```bash
-npm run tauri build
-npm run tauri:build:pre-release -- --config '{"version":"1.0.1-test.1"}'
-```
+**能用 Modus 切换模型或账号吗？**<br>
+不能。Modus 不代理模型请求，也不管理模型账号和订阅。
 
 ## 文档
 
@@ -138,6 +129,8 @@ npm run tauri:build:pre-release -- --config '{"version":"1.0.1-test.1"}'
 - [设置](docs/settings.md)
 - [更新日志](docs/changelog.md)
 
-## License
+想参与开发，请看[开发说明](CONTRIBUTING.md)（英文）。
 
-MIT
+## 许可证
+
+[MIT](https://github.com/leon4z/Modus/blob/main/LICENSE)

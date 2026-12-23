@@ -37,6 +37,17 @@ test('catches stale files, anchors, images and isolated cycles even if mentioned
   }
 });
 
+test('HTML images are checked like Markdown images', t => {
+  const dir = fixture(t, {
+    'docs/README.md': '# Start',
+    'README.md': '<div>\n\n<img src="docs/assets/icon.png" width="96" alt="">\n\n<img src="docs/assets/gone.png">\n\n</div>',
+    'docs/assets/icon.png': '',
+  });
+  const { errors } = checkDocs(dir);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /gone\.png/);
+});
+
 test('an image cannot make a Markdown page reachable', t => {
   const dir = fixture(t, { 'docs/README.md': '# Guide\n![page](page.md)', 'docs/page.md': '# Page' });
   assert.match(checkDocs(dir).errors.join('\n'), /page\.md: unreachable/);

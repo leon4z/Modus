@@ -40,25 +40,36 @@ pub(crate) fn save_default_rule_domain(rule: app_config::DefaultRule) -> Result<
         return Err("Custom Rules are not available".to_string());
     }
     app_config::update_config(|config| {
-        if let Some(existing) = config.default_rules.iter_mut().find(|r| r.id == rule.id) {
-            let mut next = rule;
-            if next.inject_to.is_empty()
-                && existing.inject_to.iter().any(|id| !availability::is_available(id))
-            {
-                next.inject_to = existing.inject_to.clone();
-            } else {
-                next.inject_to = availability::retain_selections(&existing.inject_to, next.inject_to);
-            }
-            next.managed_targets = next.managed_targets.map(|targets| availability::retain_selections(
-                existing.managed_targets.as_deref().unwrap_or_default(), targets
-            )).or_else(|| existing.managed_targets.clone());
-            *existing = next;
-        } else {
-            config.default_rules.push(rule);
-        }
+        store_rule(config, rule);
         Ok(())
     })
     .map(|_| ())
+}
+
+pub(super) fn store_rule(config: &mut app_config::AppConfig, rule: app_config::DefaultRule) {
+    if config
+        .default_rules
+        .iter()
+        .any(|old| old.id == rule.id && (old.name != rule.name || old.content != rule.content))
+    {
+        injection::remember_replaced_rule(config);
+    }
+    if let Some(existing) = config.default_rules.iter_mut().find(|r| r.id == rule.id) {
+        let mut next = rule;
+        if next.inject_to.is_empty()
+            && existing.inject_to.iter().any(|id| !availability::is_available(id))
+        {
+            next.inject_to = existing.inject_to.clone();
+        } else {
+            next.inject_to = availability::retain_selections(&existing.inject_to, next.inject_to);
+        }
+        next.managed_targets = next.managed_targets.map(|targets| availability::retain_selections(
+            existing.managed_targets.as_deref().unwrap_or_default(), targets
+        )).or_else(|| existing.managed_targets.clone());
+        *existing = next;
+    } else {
+        config.default_rules.push(rule);
+    }
 }
 
 pub(crate) fn delete_default_rule_domain(rule_id: String) -> Result<(), String> {
@@ -66,6 +77,7 @@ pub(crate) fn delete_default_rule_domain(rule_id: String) -> Result<(), String> 
         return Err("Custom Rules are not available".to_string());
     }
     app_config::update_config(|config| {
+        injection::remember_replaced_rule(config);
         config.default_rules.retain(|r| r.id != rule_id);
         Ok(())
     })

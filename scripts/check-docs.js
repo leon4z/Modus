@@ -21,6 +21,9 @@ function parseDocument(file) {
   const links = [];
   marked.walkTokens(tokens, token => {
     if (token.type === 'link' || token.type === 'image') links.push(token);
+    if (token.type === 'html') {
+      for (const [, href] of token.text.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)) links.push({ type: 'image', href });
+    }
     if (token.type !== 'heading') return;
     const title = token.text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
     const base = title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replaceAll(' ', '-');
@@ -141,7 +144,7 @@ export function checkDocs(project) {
   }
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    const isPublic = entry.name.startsWith('README');
+    const isPublic = entry.name.startsWith('README') || entry.name === 'CONTRIBUTING.md';
     if (isPublic || internal) inspect(path.join(root, entry.name), isPublic);
   }
   for (const image of images) {

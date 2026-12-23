@@ -1,5 +1,9 @@
 # Modus Changelog
 
+## 1.0.16 - 2026-12-23
+
+- When you update your global rules, Modus now selects every tool whose copy has not been changed elsewhere. Tools with rules edited outside Modus stay unselected so you can review the difference first. Tools that were already behind before you installed this version also need to be selected once.
+
 ## 1.0.15 - 2026-12-23
 
 - Modus now requires macOS 13.1 or later. Earlier installers listed macOS 10.13 by mistake, although the interface relies on features added in macOS 13.1. If your Mac runs an older system, update macOS before installing this version.
