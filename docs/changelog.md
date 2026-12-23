@@ -1,6 +1,6 @@
 # Modus Changelog
 
-## 1.0.14 - Unreleased
+## 1.0.14 - 2026-12-23
 
 - Releases are now signed with an Apple Developer ID and notarized by Apple, so macOS opens a fresh download without a manual approval.
 - Modus tells you about a new version in the bottom right corner. One click downloads, installs and restarts, and Modus never restarts on its own while you have unsaved edits. It checks every hour instead of once a day.
