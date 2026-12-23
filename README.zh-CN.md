@@ -131,6 +131,10 @@ Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置�
 
 想参与开发，请看[开发说明](CONTRIBUTING.md)（英文）。
 
+## 致谢
+
+感谢 [LINUX DO](https://linux.do) 社区的交流与支持。
+
 ## 许可证
 
 [MIT](https://github.com/leon4z/Modus/blob/main/LICENSE)

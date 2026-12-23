@@ -131,6 +131,10 @@ No. Modus does not proxy model requests or manage model accounts and subscriptio
 
 Want to work on Modus? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Acknowledgements
+
+Thanks to the [LINUX DO](https://linux.do) community for the discussions and support.
+
 ## License
 
 [MIT](https://github.com/leon4z/Modus/blob/main/LICENSE)
