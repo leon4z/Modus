@@ -387,7 +387,8 @@ export function skillSummary(item, toolId = "") {
       if (mode === "link" && targets.has(entryTarget(s))) links.add(id);
     }
   }
+  const used = new Set([...readers, ...links]);
   return { count: sources.size, available: available.size, availableIds: [...available], readers: readers.size,
-    links: links.size, used: new Set([...readers, ...links]).size, modes, issue,
+    links: links.size, used: used.size, usedIds: [...used], modes, issue,
     different: hashes.size > 1, shared: shared.length > 0 };
 }

@@ -130,6 +130,25 @@ describe("SkillsModule local-source behavior", () => {
     expect([...card.querySelectorAll("[data-mode]")].map(node => node.dataset.mode)).toEqual(["local", "direct"]);
   });
 
+  it("shows shared usage as tool icons and sorts rows by their displayed name", async () => {
+    const row = (name, display_name, tool_statuses) => ({
+      name, display_name, tool_statuses,
+      sharedSources: [{ path: "/shared/" + name, status: "installed", path_origin: "generic" }],
+    });
+    const direct = { tool_id: "codex", path: "/shared/a-dir", status: "direct_read", path_origin: "generic" };
+    inventoryMocks.getSkillInventory.mockResolvedValue({ skills: [
+      row("a-dir", "zebra", [{ ...direct, sources: [direct] }]),
+      row("b-dir", "apple", []),
+    ] });
+    render(SkillsModule);
+    await screen.findByRole("button", { name: /zebra/ });
+    await fireEvent.click(screen.getByRole("button", { name: /^Shared/ }));
+    const unused = await screen.findByRole("button", { name: /apple.*Unused/ });
+    const used = screen.getByRole("button", { name: /zebra/ });
+    expect(unused.compareDocumentPosition(used)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(used.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^1 tools · 1 direct · 0 linked\n/);
+  });
+
   it("keeps differences next to the title and the description below the tool icons", async () => {
     const sources = ["one", "two"].map(name => ({
       path: "/" + name, status: "variant_installed_copy", path_origin: "tool", content_hash: name,

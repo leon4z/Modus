@@ -294,11 +294,12 @@
   }
 
   /**
+   * Rows show the display name, which can differ from the directory name.
    * @param {any} a
    * @param {any} b
    */
   function compareByName(a, b) {
-    return String(a?.name || "").localeCompare(String(b?.name || ""));
+    return String(a?.display_name || a?.name || "").localeCompare(String(b?.display_name || b?.name || ""));
   }
 
   /** @param {unknown} err */
@@ -993,6 +994,7 @@
                 <ToolIconStack
                   tools={overviewTools(summary.availableIds)}
                   hint={$t("skills.ui.summary", { sources: summary.count, count: summary.available })}
+                  empty={summary.issue ? "" : $t("skills.ui.unused")}
                 />
               {/snippet}
             </BaseCard>
@@ -1008,6 +1010,7 @@
       {:else}
         <div class="item-list">
           {#each filteredGenericSkills as skill}
+            {@const summary = skillSummary(skill)}
             <BaseCard compact
               showIcon={false}
               title={skill.display_name || skill.name}
@@ -1016,7 +1019,11 @@
               onclick={() => openSkillViewer(skill)}
             >
               {#snippet indicators()}
-                <SkillIndicators view="common" info={skillSummary(skill)} />
+                <ToolIconStack
+                  tools={overviewTools(summary.usedIds)}
+                  hint={summary.used ? $t("skills.ui.usage", { count: summary.used, direct: summary.readers, links: summary.links }) : ""}
+                  empty={$t("skills.ui.unused")}
+                />
               {/snippet}
             </BaseCard>
           {/each}
