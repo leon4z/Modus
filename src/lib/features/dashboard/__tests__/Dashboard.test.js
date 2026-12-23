@@ -98,7 +98,7 @@ describe("Dashboard", () => {
 
     render(Dashboard);
 
-    expect(await screen.findByText("Managing 1 environments")).toBeInTheDocument();
+    expect(await screen.findByText("Managing 1 tools")).toBeInTheDocument();
     expect(screen.queryByText(/93/)).not.toBeInTheDocument();
     expect(screen.queryByText(/28/)).not.toBeInTheDocument();
   });

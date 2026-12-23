@@ -1,0 +1,15 @@
+name: 功能建议 / Feature request
+description: 希望 Modus 增加或改进什么 / Something you would like Modus to add or improve
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 你想解决什么问题 / What are you trying to do
+      description: 说说现在怎么做，哪里不方便 / Describe how you do it today and what gets in the way
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望怎么解决 / What would help

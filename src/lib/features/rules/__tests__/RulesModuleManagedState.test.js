@@ -1186,6 +1186,7 @@ describe("RulesModule managed state", () => {
           has_managed_block: false,
           current_block: null,
           message: "The target rule file does not exist.",
+          target_path: "/Users/someone/.codex/AGENTS.md",
         },
       ],
       summary: {
@@ -1200,6 +1201,8 @@ describe("RulesModule managed state", () => {
 
     await user.click(await screen.findByRole("button", { name: "查看详情" }));
     expect(screen.getByRole("button", { name: /Codex.*文件缺失/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("~/.codex/AGENTS.md")).toBeInTheDocument();
+    expect(screen.queryByText(/\/Users\/someone/)).not.toBeInTheDocument();
 
     expect(screen.getByText("目标规则文件不存在。")).toBeInTheDocument();
     expect(screen.queryByText("The target rule file does not exist.")).not.toBeInTheDocument();

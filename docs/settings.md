@@ -16,7 +16,7 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 - Opens local application log views.
 - Opens module performance diagnostic views when diagnostics are enabled.
 - Exports local logs for troubleshooting.
-- Opens the public project GitHub page from About.
+- Opens the public project GitHub page or a new feedback issue from About.
 - Checks for application updates.
 - Shows install or restart actions when an application update is available.
 
@@ -53,6 +53,8 @@ A custom directory replaces the displayed folders or fixed-file label. **Reset D
 ## Logs And Diagnostics
 
 Settings can open local logs from inside the app so the user does not need to browse hidden folders manually. Logs are for troubleshooting and should avoid exposing raw secrets or unnecessary local content.
+
+To report a problem, choose **Send Feedback** in **About Modus**. It opens a form on GitHub in your browser. Modus does not attach logs or files. If you add an exported log yourself, read it first and remove anything private.
 
 Module performance diagnostics are local and opt-in. They are meant to help diagnose slow module loads or expensive refreshes.
 

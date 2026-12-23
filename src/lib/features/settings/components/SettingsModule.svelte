@@ -108,6 +108,7 @@
   import { invalidateSkillInventory } from "$lib/features/skills/index.js";
 
   const PROJECT_GITHUB_URL = "https://github.com/leon4z/Modus";
+  const FEEDBACK_URL = `${PROJECT_GITHUB_URL}/issues/new/choose`;
 
   /** @type {Record<string, any>} */
   let settingsToolPaths = $state({});
@@ -367,13 +368,14 @@
     await runAppUpdateCheck("manual");
   }
 
-  async function openProjectGitHub() {
+  /** @param {string} url @param {string} action */
+  async function openProjectPage(url, action) {
     try {
       const { openUrl } = await import("@tauri-apps/plugin-opener");
-      await openUrl(PROJECT_GITHUB_URL);
-      logSettingsEvent({ action: "settings_project_github_open", result: "ok" });
+      await openUrl(url);
+      logSettingsEvent({ action, result: "ok" });
     } catch (/** @type {any} */ e) {
-      logSettingsEvent({ action: "settings_project_github_open", result: "failed", error: e });
+      logSettingsEvent({ action, result: "failed", error: e });
       settingsMsg = $t("settings.github.open_failed", { err: e });
       setTimeout(() => {
         settingsMsg = "";
@@ -2147,7 +2149,8 @@
               </div>
             </div>
             <div class="settings-row-right">
-              <button type="button" class="settings-action-btn" onclick={openProjectGitHub}>GitHub</button>
+              <button type="button" class="settings-action-btn" onclick={() => openProjectPage(PROJECT_GITHUB_URL, "settings_project_github_open")}>GitHub</button>
+              <button type="button" class="settings-action-btn" onclick={() => openProjectPage(FEEDBACK_URL, "settings_feedback_open")}>{$t("settings.action.feedback")}</button>
               <button
                 type="button"
                 class="settings-action-btn"

@@ -2870,7 +2870,7 @@
                                 <span class="rule-issue-target__name">{target.tool_name || target.tool_id}</span>
                                 <span class="rule-issue-target__reason">{targetReasonLabel(target)}</span>
                                 {#if target.target_path}
-                                  <span class="rule-issue-target__path">{target.target_path}</span>
+                                  <span class="rule-issue-target__path">{formatPath(target.target_path)}</span>
                                 {/if}
                               </button>
                               {#if targetExpandable && isRuleIssueTargetExpanded(target)}

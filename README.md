@@ -2,99 +2,94 @@
 
 # Modus
 
-**A local-first macOS desktop app for managing AI coding tool rules, Skills, MCP, and configs.**
+**One place to manage how you work with AI**
 
-<p>
-  <img alt="macOS" src="https://img.shields.io/badge/macOS-desktop-111111">
-  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB">
-  <img alt="Local first" src="https://img.shields.io/badge/local--first-yes-2E7D32">
-  <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-blue">
-</p>
+Rules, Skills, MCP and configs for Claude Code, Codex, Cursor and 15 more tools, all here.
 
-[简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [Changelog](docs/changelog.md)
+[**Download for macOS**](https://github.com/leon4z/Modus/releases/latest) · [Docs](docs/README.md) · [Changelog](docs/changelog.md) · [简体中文](README.zh-CN.md)
+
+<sub>For Macs with Apple silicon · Notarized by Apple · Free and open source</sub>
 
 </div>
 
 ![Modus dashboard](docs/assets/dashboard_en.png)
 
-## Why Modus?
+## Write a rule once, use it everywhere
 
-AI coding tools often keep their rules, Skills, MCP entries, and configuration files in different local paths. A rule that works well in one agent often has to be copied and edited again for another tool. Whether a Skill is actually available to a specific tool can also require checking folders and tool-specific behavior by hand.
+Keep one set of global rules and sync it to the tools you choose. Review the changes for each tool first. Nothing is written until you confirm. Modus only updates the section it manages and leaves the rest of your file alone.
 
-Modus gives those local assets one visible, reusable, and auditable workspace. You can manage rules, Skills, MCP, and config files in one interface, then review the exact file changes before anything is written.
+![Rule changes for each tool](docs/assets/rules_en.png)
 
-Tool support is based on each tool's official documentation plus local verification of real macOS behavior, especially when the docs do not fully specify where rules, Skills, MCP, or config sources live on disk. Modus treats support as a capability matrix, so a tool can be supported for discovery or read-only review even when a specific write action has not been verified.
+## Stop reinstalling the same Skill
 
-## Highlights
+Every Skill shows which tools can use it. Link a shared Skill to other tools and maintain a single copy, or copy a Skill you refined in one tool to another. You can also translate Skill documents between English and Simplified Chinese.
 
-- **Inject one global rule set across tools**: Maintain shared rules once and sync them into supported tools so different agents work under the same constraints without repeated manual edits.
-- **See whether a Skill is usable by each tool**: Skill cards show per-tool availability, making it clear which tools can currently use a given Skill.
-- **Read Skill Markdown in English or Simplified Chinese** with on-device translation on macOS 15 or later, free online translation, or your configured AI provider. You can choose which online services receive text in Settings. Avoid sending sensitive documents to online services.
-- **Support shared Skills and tool-local Skills**: Modus distinguishes tools that support user-level shared Skills from tools that only read tool-local Skill folders. It is compatible with common `skill.sh` community install patterns, including linking a shared Skill into a tool folder while keeping one maintainable source.
-- **Reuse polished Skills across tools**: A Skill refined inside one tool can be copied into another tool without rebuilding the same folder by hand.
-- **Unload Skills that waste context**: Too many Skills can consume context. Modus makes it easy to uninstall a Skill from one tool or delete a source after review.
-- **Edit dotfile configs from one place**: Agent configuration often lives in local dotfile directories and usually requires a terminal or IDE. Modus brings supported config entries into one editing surface.
-- **Audit file changes before writing**: Creates, edits, deletes, and symlinks are previewed before confirmation, reducing the risk of accidentally removing rules or Skills you have already refined.
+![Skills and the tools that can use them](docs/assets/skills_en.png)
 
-## Screenshots
+## Find every MCP server and config
 
-| Rules | Skills |
+See which tools have each MCP server configured, or browse tool by tool. When something needs to change, open the entry or config file in Modus instead of hunting through hidden folders.
+
+| MCP | Configs |
 | --- | --- |
-| ![Rules](docs/assets/rules_en.png) | ![Skills](docs/assets/skills_en.png) |
+| ![MCP overview](docs/assets/mcp_en.png) | ![Editing a config file](docs/assets/config_en.png) |
 
-| MCP | Config |
-| --- | --- |
-| ![MCP](docs/assets/mcp_en.png) | ![Config](docs/assets/config_en.png) |
+## You approve every change
 
-## What Modus Manages
+- **Review before writing**: Syncing rules and installing or deleting Skills list the affected files first and wait for you to confirm.
+- **No silent overwrites**: If a file changed elsewhere, Modus stops the save and keeps your draft.
+- **A way back**: Modus backs up MCP and config files before saving, and deleted Skills go to the Trash.
+- **Stays on your Mac**: There is no account, and your config files are never uploaded. Skill translation uses macOS by default. Text is sent out only if you switch to an online service or an AI provider.
 
-| Surface | What Modus does |
-| --- | --- |
-| Dashboard | Summarizes managed tools and visible local assets. |
-| Rules | Manages global rules and tool-owned rule files. |
-| Skills | Manages shared and tool-specific local Skill sources. |
-| MCP | Shows and edits supported MCP server configuration entries. |
-| Config | Shows tool configuration file state and paths. |
-| Settings | Controls Modus preferences, enabled tools, and custom paths. |
+## Supported tools
 
-## Supported Tools
+| Tool | Rules | Skills | MCP | Configs |
+| --- | :---: | :---: | :---: | :---: |
+| Antigravity | ✓ | ✓ | ✓ | ✓ |
+| Claude Code | ✓ | ✓ | ✓ | ✓ |
+| CodeBuddy | ✓ | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ | ✓ | ✓ |
+| DeepSeek Harness (dsh) | ✓ | ✓ | ✓ | ✓ |
+| GitHub Copilot | ✓ | ✓ | ✓ | ✓ |
+| Grok Build (formerly Cursor) | ✓ | ✓ | ✓ | ✓ |
+| Hermes Agent | ✓ | ✓ | ✓ | ✓ |
+| Kiro | ✓ | ✓ | ✓ | ✓ |
+| OpenClaw | ✓ | ✓ | ✓ | ✓ |
+| OpenCode | ✓ | ✓ | ✓ | ✓ |
+| Pi Agent | ✓ | ✓ | ✓ | ✓ |
+| Qoder | ✓ | ✓ | ✓ | ✓ |
+| Qoder CN | ✓ | ✓ | ✓ | ✓ |
+| TRAE | ✓ | ✓ | ✓ | ✓ |
+| TRAE CN | ✓ | ✓ | ✓ | ✓ |
+| WorkBuddy | ✓ | ✓ | ✓ | ✓ |
+| WorkBuddy AI | ✓ | ✓ | ✓ | ✓ |
 
-Current verified built-in tool support covers:
+- **Rules** means the tool can receive your global rules. **MCP** and **Configs** mean you can view and edit existing entries or files. For DeepSeek Harness, this covers the static MCP entries Modus can locate. WorkBuddy and WorkBuddy AI store rules per account, so choose a file in Settings if Modus cannot identify the current one.
+- You can add other tools by path in Settings. Windsurf and Devin Desktop are not supported at the moment.
 
-- Antigravity
-- Claude Code
-- Codex
-- CodeBuddy
-- Grok Build (Cursor)
-- DeepSeek Harness (dsh)
-- GitHub Copilot
-- Hermes Agent
-- Kiro
-- OpenClaw
-- OpenCode
-- Pi Agent
-- Qoder
-- Qoder CN
-- TRAE
-- TRAE CN
-- WorkBuddy
-- WorkBuddy AI
-
-Modus can edit existing Antigravity MCP entries. For DeepSeek Harness, Modus can edit existing static MCP entries it can locate in desktop and user configuration files. Version 1.0.11 pauses Windsurf detection and management while preserving preferences, files, Skill links, and backups. Devin Desktop is not supported.
-
-Settings can also register custom local tools by path. Custom tools are user-configured entries and are separate from the built-in support list above.
-
-## What Modus Does Not Do
-
-Modus is not a model proxy, API router, account manager, subscription manager, remote Skill store, or cloud sync service. It does not upload local configuration files, manage model credentials, or route requests for other tools.
+Support is based on each tool's official documentation and testing on macOS.
 
 ## Install
 
-Download the latest build from [GitHub Releases](https://github.com/leon4z/Modus/releases/latest). If no release asset is available yet, run Modus from source.
+1. Download the `.dmg` from [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) and drag Modus to Applications.
+2. Choose the tools to manage when you first open it. This step does not change any of their files.
 
-Install [Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) alongside Modus. Each app has its own settings, backups, and updates. Both access real tool files, so avoid editing the same file at once. On first migration, quit the old pre-release copy and install `Modus Preview.app` separately. Keep the stable `Modus.app` in place. If an older copy is also named `Modus.app`, confirm its identity before proceeding. Modus Dev uses sandbox tools with in-app updates disabled.
+Modus requires a Mac with Apple silicon and macOS 13.1 or later. System translation requires macOS 15 or later.
 
-Starting with 1.0.14, macOS releases are signed with an Apple Developer ID and notarized by Apple. For 1.0.13 and earlier, macOS may ask you to approve the app manually in Privacy & Security before the first launch.
+Found a problem or have an idea? [Send feedback](https://github.com/leon4z/Modus/issues/new/choose).
+
+<details>
+<summary>Try Modus Preview</summary>
+
+[Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) installs alongside the stable app, with its own settings, backups and updates. Both work with your real tool files, so avoid editing the same file in both at once.
+
+If you used an old pre-release copy, quit it and install `Modus Preview.app` separately. Keep the stable `Modus.app` in place. If the old copy is also named `Modus.app`, confirm which one it is before proceeding.
+
+</details>
+
+## What Modus does not do
+
+Modus does not proxy model requests or manage model accounts and subscriptions.
 
 ## Development
 

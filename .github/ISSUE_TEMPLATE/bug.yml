@@ -1,0 +1,39 @@
+name: 问题反馈 / Bug report
+description: Modus 出错或和预期不一致 / Something is broken or unexpected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里的内容所有人可见。请先删掉密钥、账号和其他私人信息。
+        Everything here is public. Remove keys, account details and other private information first.
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 你做了什么，看到了什么，原本以为会怎样？ / What did you do, what did you see, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Modus 版本 / Modus version
+      description: 在“设置 → 通用”中查看 / See Settings → General
+      placeholder: "1.0.15"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本 / macOS version
+      placeholder: "27.0"
+  - type: input
+    id: tool
+    attributes:
+      label: 相关的 AI 工具和版本 / AI tool and version
+      placeholder: Claude Code, Codex, Cursor…
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或日志 / Screenshots or logs
+      description: 可以在“设置”中导出日志，上传前请先检查内容 / You can export logs from Settings. Check them before uploading.

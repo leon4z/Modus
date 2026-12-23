@@ -1,6 +1,6 @@
 [package]
 name = "modus"
-version = "1.0.14"
+version = "1.0.15"
 default-run = "Modus"
 description = "A macOS desktop app for managing local AI coding tool rules, skills, configs, and MCP settings."
 authors = ["you"]
@@ -65,3 +65,11 @@ minisign-verify = "0.2"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2"
+
+# With the macOS 13.1 minimum set in tauri.conf.json, Apple's strip leaves the symbol string table misaligned.
+# dyld then refuses to load proc macros, which breaks the release build, so nothing is stripped.
+[profile.release]
+strip = "none"
+
+[profile.release.build-override]
+strip = "none"

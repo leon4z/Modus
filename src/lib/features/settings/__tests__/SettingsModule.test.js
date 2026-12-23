@@ -1085,6 +1085,16 @@ describe("SettingsModule", () => {
     });
   });
 
+  it("opens the new issue page from About", async () => {
+    render(SettingsModule);
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Send Feedback" }));
+
+    await waitFor(() => {
+      expect(openerMocks.openUrl).toHaveBeenCalledWith("https://github.com/leon4z/Modus/issues/new/choose");
+    });
+  });
+
   it("runs a manual app update check from About", async () => {
     render(SettingsModule);
 
@@ -1095,6 +1105,7 @@ describe("SettingsModule", () => {
     const aboutRow = screen.getByText("About Modus").closest(".settings-list-row");
     expect(within(aboutRow).getAllByRole("button").map((button) => button.textContent.trim())).toEqual([
       "GitHub",
+      "Send Feedback",
       "Check for Updates",
     ]);
     expect(within(aboutRow).getByRole("button", { name: "Check for Updates" }).querySelector("svg")).toBeNull();
@@ -1149,6 +1160,7 @@ describe("SettingsModule", () => {
     expect(screen.getByTestId("settings-update-status")).toHaveClass("settings-update-status--available");
     expect(within(aboutRow).getAllByRole("button").map((button) => button.textContent.trim())).toEqual([
       "GitHub",
+      "Send Feedback",
       "Check for Updates",
       "Skip",
       "Update and restart",

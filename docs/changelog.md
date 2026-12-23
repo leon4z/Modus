@@ -1,5 +1,12 @@
 # Modus Changelog
 
+## 1.0.15 - 2026-12-23
+
+- Modus now requires macOS 13.1 or later. Earlier installers listed macOS 10.13 by mistake, although the interface relies on features added in macOS 13.1. If your Mac runs an older system, update macOS before installing this version.
+- Settings has a Send Feedback button that opens a form on GitHub. Modus does not attach logs or files.
+- The window can be made as large as your screen. It was limited to 1440 × 1080.
+- The Rules difference list shortens your home folder to `~`.
+
 ## 1.0.14 - 2026-12-23
 
 - Releases are now signed with an Apple Developer ID and notarized by Apple, so macOS opens a fresh download without a manual approval.

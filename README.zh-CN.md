@@ -2,99 +2,94 @@
 
 # Modus
 
-**本地优先的 macOS 桌面应用，用来管理 AI 编程工具的规则、技能、MCP 和配置。**
+**一个地方，管理你的 AI 工作方式**
 
-<p>
-  <img alt="macOS" src="https://img.shields.io/badge/macOS-desktop-111111">
-  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB">
-  <img alt="本地优先" src="https://img.shields.io/badge/%E6%9C%AC%E5%9C%B0%E4%BC%98%E5%85%88-yes-2E7D32">
-  <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-blue">
-</p>
+Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置，都在这里。
 
-[English](README.md) · [文档](docs/README.md) · [更新日志](docs/changelog.md)
+[**下载 macOS 版**](https://github.com/leon4z/Modus/releases/latest) · [使用文档](docs/README.md) · [更新日志](docs/changelog.md) · [English](README.md)
+
+<sub>适用于 Apple 芯片的 Mac · 已通过 Apple 公证 · 开源免费</sub>
 
 </div>
 
 ![Modus 仪表盘](docs/assets/dashboard_cn.png)
 
-## 为什么需要 Modus？
+## 规则写一次，多处生效
 
-AI 编程工具通常会把规则、技能、MCP 条目和配置文件放在不同的本机路径里。一个规则在某个 Agent 里打磨成熟后，往往还要在其它工具里重复编辑；一个 Skill 能不能被某个工具识别，也经常要去翻目录结构或文档确认。
+维护一份全局规则，同步到你选中的工具。写入前可以逐个工具查看差异，确认后才会改动文件。Modus 只更新自己管理的那一段，你原来写在文件里的内容不受影响。
 
-Modus 提供一个本地工作台，让这些本机资产变得可见、可复用、可审计。你可以在统一界面里管理规则、Skill、MCP 和配置文件，并在写入前先确认实际文件变更。
+![查看每个工具的规则差异](docs/assets/rules_cn.png)
 
-每个工具的支持范围都基于对应工具的官方文档，并结合真实 macOS 本机环境中的实测结果整理而来；当官方文档没有完整说明规则、Skill、MCP 或配置在本机磁盘上的来源时，以本机验证记录补足。Modus 按能力矩阵判断支持范围，所以某个工具可能已经支持发现或只读查看，但某个写入动作仍会保持未验证或不可用。
+## 技能不用重复装
 
-## 核心亮点
+每个技能旁边都标出哪些工具能用。共享技能可以链接到其他工具，只需维护一份。某个工具里打磨好的技能，也可以复制给别的工具。英文技能文档可以直接翻译成中文阅读。
 
-- **统一注入全局规则**：维护一份共享规则，并同步到支持的工具，让不同 Agent 在一致的工作约束下运行，避免在多个工具里重复复制和修改同一套规则。
-- **看清 Skill 是否可用**：Skill 卡片会展示各工具的可用状态，方便判断某个 Skill 当前能不能被对应工具使用。
-- **阅读 Skill 文档时中英互译**。可用 macOS 15 及以上版本的系统翻译、免费在线翻译或自己配置的 AI。在设置里可以选择允许接收文字的在线服务。敏感文档建议使用系统翻译。
-- **兼容共享 Skill 和工具目录 Skill**：Modus 会区分支持用户级 Skill 的工具和只支持工具目录 Skill 的工具，并兼容 `skill.sh` 社区常见的安装方式。共享 Skill 可以通过软链接安装到工具目录，保留一个可维护的来源。
-- **跨工具复用打磨过的 Skill**：在某个工具里长期打磨出来的 Skill，可以直接复制到其它工具，减少重复整理。
-- **按需卸载或删除 Skill**：Skill 太多会浪费上下文。暂时不用的 Skill 可以从某个工具卸载，也可以在确认后删除对应来源。
-- **统一编辑 dotfile 配置**：许多 Agent 配置分散在本机 dotfile 目录里，通常要用命令行或 IDE 修改。Modus 把支持的配置入口集中展示，并提供统一编辑体验。
-- **文件变更先审计再写入**：会创建、修改、删除或链接哪些文件，都会先预览和确认，降低误删自己打磨过的规则或 Skill 的风险。
+![技能列表和可用工具](docs/assets/skills_cn.png)
 
-## 截图
+## MCP 和配置不用到处翻
 
-| 规则 | 技能 |
-| --- | --- |
-| ![规则](docs/assets/rules_cn.png) | ![技能](docs/assets/skills_cn.png) |
+按服务查看哪些工具配置了它，也可以按工具逐个查看。需要修改时，直接在 Modus 里打开对应的条目或配置文件，不用去找隐藏目录。
 
 | MCP | 配置 |
 | --- | --- |
-| ![MCP](docs/assets/mcp_cn.png) | ![配置](docs/assets/config_cn.png) |
+| ![MCP 总览](docs/assets/mcp_cn.png) | ![编辑配置文件](docs/assets/config_cn.png) |
 
-## Modus 管理什么？
+## 改动前，你说了算
 
-| 页面 | 说明 |
-| --- | --- |
-| 仪表盘 | 汇总已管理工具和可见的本地资产。 |
-| 规则 | 管理全局规则和工具自己的规则文件。 |
-| 技能 | 管理共享目录和工具目录里的本地技能来源。 |
-| MCP | 查看和编辑支持的 MCP Server 配置条目。 |
-| 配置 | 查看工具配置文件状态和路径。 |
-| 设置 | 控制 Modus 偏好、启用工具和自定义路径。 |
+- **先看再写**：规则同步、技能安装和删除，都会先列出受影响的文件，由你确认。
+- **不覆盖外部修改**：文件在别处被改过时，Modus 会停止保存并保留你的草稿。
+- **留有退路**：保存 MCP 和配置前先备份，删除的技能会移到废纸篓。
+- **留在本机**：没有账号，也不会上传你的配置文件。技能翻译默认使用系统翻译，只有你改用在线服务或 AI 时，文档内容才会发送出去。
 
 ## 支持的工具
 
-当前已完成验证并接入的内置工具包括：
+| 工具 | 规则 | 技能 | MCP | 配置 |
+| --- | :---: | :---: | :---: | :---: |
+| Antigravity | ✓ | ✓ | ✓ | ✓ |
+| Claude Code | ✓ | ✓ | ✓ | ✓ |
+| CodeBuddy | ✓ | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ | ✓ | ✓ |
+| DeepSeek Harness (dsh) | ✓ | ✓ | ✓ | ✓ |
+| GitHub Copilot | ✓ | ✓ | ✓ | ✓ |
+| Grok Build（原 Cursor） | ✓ | ✓ | ✓ | ✓ |
+| Hermes Agent | ✓ | ✓ | ✓ | ✓ |
+| Kiro | ✓ | ✓ | ✓ | ✓ |
+| OpenClaw | ✓ | ✓ | ✓ | ✓ |
+| OpenCode | ✓ | ✓ | ✓ | ✓ |
+| Pi Agent | ✓ | ✓ | ✓ | ✓ |
+| Qoder | ✓ | ✓ | ✓ | ✓ |
+| Qoder CN | ✓ | ✓ | ✓ | ✓ |
+| TRAE | ✓ | ✓ | ✓ | ✓ |
+| TRAE CN | ✓ | ✓ | ✓ | ✓ |
+| WorkBuddy | ✓ | ✓ | ✓ | ✓ |
+| WorkBuddy AI | ✓ | ✓ | ✓ | ✓ |
 
-- Antigravity
-- Claude Code
-- Codex
-- CodeBuddy
-- Grok Build (Cursor)
-- DeepSeek Harness (dsh)
-- GitHub Copilot
-- Hermes Agent
-- Kiro
-- OpenClaw
-- OpenCode
-- Pi Agent
-- Qoder
-- Qoder CN
-- TRAE
-- TRAE CN
-- WorkBuddy
-- WorkBuddy AI
+- **规则**指接收全局规则，**MCP** 和**配置**指查看并编辑已有的条目或文件。DeepSeek Harness 只支持 Modus 能定位到的静态 MCP 条目。WorkBuddy 和 WorkBuddy AI 的规则按账户保存，识别不出当前账户时，需要在设置里指定文件。
+- 列表以外的工具，可以在设置里按路径添加。Windsurf 和 Devin Desktop 暂不支持。
 
-Antigravity 可以编辑已有的 MCP 条目，DeepSeek Harness 的桌面和用户配置中，可定位的已有静态 MCP 条目也可以编辑。1.0.11 暂停 Windsurf 的检测与管理，保留用户选择、文件、Skill 链接和备份。暂未接入 Devin Desktop。
-
-设置页也可以按本机路径登记自定义工具。自定义工具属于用户配置项，不等同于上面的内置支持清单。
-
-## Modus 不做什么？
-
-Modus 不是模型代理、API 路由器、账号管理器、订阅管理器、远程技能商店或云同步服务。它不会上传本机配置文件，不管理模型凭据，也不替其它工具转发请求。
+支持范围依据各工具的官方文档和 macOS 实测整理。
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) 下载最新构建。如果暂时没有可用的 release 资产，请先从源码运行。
+1. 从 [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) 下载 `.dmg`，把 Modus 拖进“应用程序”。
+2. 首次打开时，选择要管理的工具。这一步不会修改这些工具的文件。
 
-[Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) 可与 Modus 同时安装。两者分别保存设置、备份并独立更新，但都会访问本机真实工具文件，请避免同时编辑同一文件。首次切换时先退出旧的预发布副本，单独安装 `Modus Preview.app`，保留正式版 `Modus.app`。如果旧包也叫 `Modus.app` 且无法确定其身份，请先核实再操作。Modus Dev 使用沙盒工具，关闭应用内更新。
+需要 Apple 芯片的 Mac 和 macOS 13.1 或更高版本。系统翻译需要 macOS 15 或更高版本。
 
-从 1.0.14 开始，macOS 安装包使用 Apple Developer ID 签名，并经过 Apple 公证。1.0.13 及更早的版本首次启动时，macOS 可能会要求你在“隐私与安全性”中手动允许打开。
+遇到问题或有建议，欢迎[提交反馈](https://github.com/leon4z/Modus/issues/new/choose)。
+
+<details>
+<summary>试用预览版 Modus Preview</summary>
+
+[Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) 可以与正式版同时安装，设置、备份和更新各自独立。两者都会访问本机真实的工具文件，请避免同时编辑同一个文件。
+
+如果你用过旧的预发布版，请先退出它，再单独安装 `Modus Preview.app`，并保留正式版 `Modus.app`。旧包也叫 `Modus.app` 且无法确定身份时，请先核实再操作。
+
+</details>
+
+## Modus 不做什么
+
+Modus 不代理模型请求，也不管理模型账号和订阅。
 
 ## 开发
 

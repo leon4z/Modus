@@ -14,7 +14,7 @@ fn scale_factor(scale: &str) -> Option<f64> {
     }
 }
 
-/// Zooming shrinks the page's own viewport, so the window limits grow with it to keep the layout at
+/// Zooming shrinks the page's own viewport, so the minimum size grows with it to keep the layout at
 /// its designed width. A small screen wins over that width.
 fn apply_scale(window: &WebviewWindow, factor: f64) -> tauri::Result<()> {
     window.set_zoom(factor)?;
@@ -32,10 +32,6 @@ fn apply_scale(window: &WebviewWindow, factor: f64) -> tauri::Result<()> {
         (base.min_height.unwrap_or(base.height) * factor).min(screen_height),
     );
     window.set_min_size(Some(min))?;
-    if let (Some(width), Some(height)) = (base.max_width, base.max_height) {
-        let growth = factor.max(1.0);
-        window.set_max_size(Some(LogicalSize::new(width * growth, height * growth)))?;
-    }
     if window.is_fullscreen()? {
         return Ok(());
     }
