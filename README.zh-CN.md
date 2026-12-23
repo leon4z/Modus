@@ -13,7 +13,7 @@ Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置�
 ![已通过 Apple 公证](https://img.shields.io/badge/Apple-%E5%B7%B2%E5%85%AC%E8%AF%81-brightgreen)
 ![Apple 芯片，macOS 13.1 或更高版本](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%2013.1%2B%20%7C%20Apple%20%E8%8A%AF%E7%89%87-lightgrey)
 
-[**下载 macOS 版**](https://github.com/leon4z/Modus/releases/latest) · [使用文档](docs/README.md) · [更新日志](docs/changelog.md) · [English](README.md)
+[**下载 macOS 版**](https://github.com/leon4z/Modus/releases/latest) · [官网](https://modus.byleon.app/zh/) · [使用文档](docs/README.md) · [更新日志](docs/changelog.md) · [English](README.md)
 
 </div>
 
