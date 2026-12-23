@@ -17,6 +17,14 @@ export function macosAssetNames(channel, version, platform) {
   return { app, arch, archive: prefix + ".app.tar.gz", installer: `${prefix}_${version}_${arch}.dmg` };
 }
 
+// The team that signs Modus. Releases must also carry Apple's notarization ticket.
+const DEVELOPER_ID = '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "BCY489QTSQ"';
+
+function verifyDistribution(path) {
+  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", DEVELOPER_ID, path]);
+  execFileSync("/usr/bin/xcrun", ["stapler", "validate", "-q", path]);
+}
+
 function verifyDiskImage(image, mount, names, channel, version, archive, signature) {
   mkdirSync(mount);
   execFileSync("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image], { stdio: "ignore" });
@@ -24,7 +32,8 @@ function verifyDiskImage(image, mount, names, channel, version, archive, signatu
     const apps = readdirSync(mount, { withFileTypes: true }).filter(entry => entry.name.endsWith(".app"));
     if (apps.length !== 1 || !apps[0].isDirectory() || apps[0].name !== names.app) throw new Error("Wrong installer application");
     const app = join(mount, names.app);
-    execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
+    verifyDistribution(image);
+    verifyDistribution(app);
     execFileSync("cargo", [
       "run", "--quiet", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
       "--example", "verify_macos_update", "--", channel, version, names.arch, archive, signature, app,

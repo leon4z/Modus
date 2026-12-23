@@ -94,7 +94,7 @@ Modus 不是模型代理、API 路由器、账号管理器、订阅管理器、�
 
 [Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) 可与 Modus 同时安装。两者分别保存设置、备份并独立更新，但都会访问本机真实工具文件，请避免同时编辑同一文件。首次切换时先退出旧的预发布副本，单独安装 `Modus Preview.app`，保留正式版 `Modus.app`。如果旧包也叫 `Modus.app` 且无法确定其身份，请先核实再操作。Modus Dev 使用沙盒工具，关闭应用内更新。
 
-当前 macOS release 资产暂未使用 Apple Developer ID 签名，也暂未经过 Apple 公证。首次启动时，macOS 可能会要求你在“隐私与安全性”中手动允许打开。
+从 1.0.14 开始，macOS 安装包使用 Apple Developer ID 签名，并经过 Apple 公证。1.0.13 及更早的版本首次启动时，macOS 可能会要求你在“隐私与安全性”中手动允许打开。
 
 ## 开发
 

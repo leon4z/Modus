@@ -94,7 +94,7 @@ Download the latest build from [GitHub Releases](https://github.com/leon4z/Modus
 
 Install [Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) alongside Modus. Each app has its own settings, backups, and updates. Both access real tool files, so avoid editing the same file at once. On first migration, quit the old pre-release copy and install `Modus Preview.app` separately. Keep the stable `Modus.app` in place. If an older copy is also named `Modus.app`, confirm its identity before proceeding. Modus Dev uses sandbox tools with in-app updates disabled.
 
-Current macOS release assets are not yet signed with an Apple Developer ID or notarized by Apple. macOS may ask you to approve the app manually in Privacy & Security before the first launch.
+Starting with 1.0.14, macOS releases are signed with an Apple Developer ID and notarized by Apple. For 1.0.13 and earlier, macOS may ask you to approve the app manually in Privacy & Security before the first launch.
 
 ## Development
 

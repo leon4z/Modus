@@ -1,5 +1,21 @@
 # Modus Changelog
 
+## 1.0.14 - Unreleased
+
+- Releases are now signed with an Apple Developer ID and notarized by Apple, so macOS opens a fresh download without a manual approval.
+- Modus tells you about a new version in the bottom right corner. One click downloads, installs and restarts, and Modus never restarts on its own while you have unsaved edits. It checks every hour instead of once a day.
+- New look that follows macOS 27, with consistent sidebars, lists, buttons, input fields and light and dark colors. Opening global rules no longer freezes the window.
+- Rules show the changes for each tool before you inject them. Files are grouped by tool, with the injection target labeled.
+- Skills with the same name share one row that shows which tools can use them, and you can compare their sources. You can create, rename and manage files inside a Skill. Deleted Skills go to the Trash.
+- The MCP page has an All view that lists each server with the tools that have it configured.
+- Editing an MCP entry leaves comments and formatting elsewhere untouched. Modus refuses to overwrite a file that changed on disk and keeps your draft.
+- Modus asks before you lose unsaved edits, whether you switch pages, tools or files, close the window or quit.
+- Added an Interface size setting and keyboard shortcuts, and the window reopens where you left it. A More menu shows a file in Finder, opens it in your text editor or copies its path.
+- Choosing a translation mode saves it at once. A failed translation explains the reason and offers a retry.
+- Added Qoder CN and WorkBuddy AI. Cursor is now listed as Grok Build. Trae Solo and Trae Solo CN are no longer listed separately. Their preferences are kept but inactive.
+- Fixed a case where deleting a Skill could remove the only copy when a whole skills folder was a link.
+- If you added a custom tool named "Grok", "QoderCN" or "WorkBuddy AI", the matching built-in tool may replace it, and its custom paths are not kept. Note them down before updating. The tool's own files are not affected.
+
 ## 1.0.13 - 2026-12-14
 
 - System translation now checks whether the English and Simplified Chinese language packs are ready. If either is missing, you can start the download from Settings. Modus explains why both packs are needed, shows the current step in Chinese or English, and tests translation once the packs are ready.
