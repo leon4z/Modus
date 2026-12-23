@@ -9,11 +9,11 @@
 Rules, Skills, MCP and configs for Claude Code, Codex, Cursor and 15 more tools, all here.
 
 [![version](https://img.shields.io/github/v/release/leon4z/Modus?label=version&color=blue)](https://github.com/leon4z/Modus/releases/latest)
-![macOS 13.1+](https://img.shields.io/badge/macOS-13.1%2B-lightgrey)
+[![MIT license](https://img.shields.io/badge/license-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
+![Notarized by Apple](https://img.shields.io/badge/Apple-notarized-brightgreen)
+![macOS 13.1+ on Apple silicon](https://img.shields.io/badge/platform-macOS%2013.1%2B%20%7C%20Apple%20silicon-lightgrey)
 
 [**Download for macOS**](https://github.com/leon4z/Modus/releases/latest) · [Docs](docs/README.md) · [Changelog](docs/changelog.md) · [简体中文](README.zh-CN.md)
-
-<sub>For Macs with Apple silicon · Notarized by Apple · Free and open source</sub>
 
 </div>
 

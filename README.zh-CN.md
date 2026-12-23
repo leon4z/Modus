@@ -9,11 +9,11 @@
 Claude Code、Codex、Cursor 等 18 个工具的规则、技能、MCP 和配置，都在这里。
 
 [![版本](https://img.shields.io/github/v/release/leon4z/Modus?label=%E7%89%88%E6%9C%AC&color=blue)](https://github.com/leon4z/Modus/releases/latest)
-![macOS 13.1+](https://img.shields.io/badge/macOS-13.1%2B-lightgrey)
+[![MIT 许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
+![已通过 Apple 公证](https://img.shields.io/badge/Apple-%E5%B7%B2%E5%85%AC%E8%AF%81-brightgreen)
+![Apple 芯片，macOS 13.1 或更高版本](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%2013.1%2B%20%7C%20Apple%20%E8%8A%AF%E7%89%87-lightgrey)
 
 [**下载 macOS 版**](https://github.com/leon4z/Modus/releases/latest) · [使用文档](docs/README.md) · [更新日志](docs/changelog.md) · [English](README.md)
-
-<sub>适用于 Apple 芯片的 Mac · 已通过 Apple 公证 · 开源免费</sub>
 
 </div>
 
