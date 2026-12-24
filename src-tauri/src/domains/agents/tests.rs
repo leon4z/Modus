@@ -1,8 +1,10 @@
 // Purpose: Pin each agent's loading rules against small folder trees.
 
+use super::general::{self, Personal, Scene};
 use super::projects::{recorded, Project};
 use super::{
-    claude_code, codex, AgentContext, ContextItem, LoadState, Origin, Reason, UnknownReason,
+    claude_code, codex, profiles, AgentContext, ContextItem, LoadState, Origin, Reason,
+    UnknownReason,
 };
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -60,6 +62,18 @@ impl Home {
         codex::inspect(&self.root, &shared, self.project(project).as_ref())
     }
 
+    /// Any other agent, as it looks with nothing in the tool registry.
+    fn agent(&self, id: &str, project: Option<&str>) -> AgentContext {
+        self.agent_with(id, project, Personal::default())
+    }
+
+    fn agent_with(&self, id: &str, project: Option<&str>, personal: Personal) -> AgentContext {
+        let project = self.project(project);
+        let profile = profiles::profile(id).unwrap();
+        let scene = Scene::new(&self.root, profile, project.as_ref());
+        general::inspect(&scene, &self.root.join(".agents/skills"), personal)
+    }
+
     /// `path` relative to the home folder, state and reason of every item.
     fn seen<'a>(&self, items: &'a [ContextItem]) -> Vec<(&'a str, LoadState, Option<Reason>)> {
         let prefix = format!("{}/", self.root.display());
@@ -94,10 +108,16 @@ fn is(
 }
 
 fn plugins(context: &AgentContext) -> Vec<(&str, bool, usize)> {
-    context
-        .plugins
+    let plugins = context.plugins.as_ref().unwrap();
+    plugins
         .iter()
-        .map(|plugin| (plugin.name.as_str(), plugin.enabled, plugin.apps))
+        .map(|plugin| {
+            (
+                plugin.name.as_str(),
+                plugin.enabled == Some(true),
+                plugin.apps,
+            )
+        })
         .collect()
 }
 
@@ -453,5 +473,520 @@ fn recorded_projects_are_listed_once_and_skip_deleted_folders() {
         recorded(&home.root),
         // Documents is guarded by macOS, so a missing folder there is not checked.
         [at("Documents/unknown"), at("both"), at("claude")]
+    );
+}
+
+/// When it runs, the command, its state and reason.
+fn hooks(context: &AgentContext) -> Vec<(String, &str, LoadState, Option<Reason>)> {
+    let hooks = context.hooks.as_ref().unwrap().iter();
+    hooks
+        .map(|hook| {
+            let events = hook.events.join("+");
+            (events, hook.command.as_str(), hook.state, hook.reason)
+        })
+        .collect()
+}
+
+fn runs<'a>(
+    events: &str,
+    command: &'a str,
+    (state, reason): (LoadState, Option<Reason>),
+) -> (String, &'a str, LoadState, Option<Reason>) {
+    (events.to_string(), command, state, reason)
+}
+
+const HOOK: &str = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"NAME"}]}]}}"#;
+
+fn hook(name: &str) -> String {
+    HOOK.replace("NAME", name)
+}
+
+const ASKS: (LoadState, Option<Reason>) = (LoadState::Active, Some(Reason::AsksFirst));
+
+#[test]
+fn claude_hooks_come_from_settings_and_working_plugins() {
+    let home = Home::new();
+    home.repository("app")
+        .write(".claude/settings.json", &hook("own"))
+        .write("app/.claude/settings.json", &hook("team"))
+        .write("plugin/hooks/hooks.json", &hook("extra"))
+        .write(
+            ".claude/plugins/installed_plugins.json",
+            &serde_json::json!({ "plugins": {
+                "demo@market": [{ "installPath": home.root.join("plugin") }]
+            }})
+            .to_string(),
+        );
+    assert_eq!(hooks(&home.claude(None)), [runs("Stop", "own", ON)]);
+    home.write(
+        "app/.claude/settings.local.json",
+        r#"{ "enabledPlugins": { "demo@market": true } }"#,
+    );
+    assert_eq!(
+        hooks(&home.claude(Some("app"))),
+        [
+            runs("Stop", "own", ON),
+            runs("Stop", "team", ASKS),
+            runs("Stop", "extra", ON),
+        ]
+    );
+    home.write(
+        "app/.claude/settings.local.json",
+        r#"{ "disableAllHooks": true }"#,
+    );
+    assert_eq!(
+        hooks(&home.claude(Some("app"))),
+        [
+            runs("Stop", "own", off(Reason::TurnedOff)),
+            runs("Stop", "team", off(Reason::TurnedOff)),
+        ]
+    );
+}
+
+#[test]
+fn codex_hooks_wait_until_each_command_is_approved() {
+    let home = Home::new();
+    home.repository("app")
+        .write(".codex/hooks.json", &hook("own"))
+        .write("app/.codex/hooks.json", &hook("team"));
+    assert_eq!(
+        hooks(&home.codex(Some("app"))),
+        [
+            runs("Stop", "own", off(Reason::NeedsApproval)),
+            runs("Stop", "team", off(Reason::Untrusted)),
+        ]
+    );
+    let approve = |extra: &str| {
+        home.write(
+            ".codex/config.toml",
+            &format!(
+                "[projects.\"{root}/app\"]\ntrust_level = \"trusted\"\n\
+                 [hooks.state.\"{root}/.codex/hooks.json:stop:0:0\"]\ntrusted_hash = \"x\"\n{extra}",
+                root = home.root.display()
+            ),
+        );
+        home.codex(Some("app"))
+    };
+    assert_eq!(
+        hooks(&approve("")),
+        [
+            runs("Stop", "own", ON),
+            runs("Stop", "team", off(Reason::NeedsApproval)),
+        ]
+    );
+    assert_eq!(
+        hooks(&approve("enabled = false\n"))[0],
+        runs("Stop", "own", off(Reason::TurnedOff))
+    );
+}
+
+#[test]
+fn each_agent_reads_its_own_rule_files_and_folders() {
+    let home = Home::new();
+    home.repository("up/app");
+    for dir in ["up", "up/app", "up/app/sub"] {
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            home.write(&format!("{dir}/{name}"), dir);
+        }
+    }
+    let used = |id: &str| {
+        let context = home.agent(id, Some("up/app/sub"));
+        let used = context.rules.iter();
+        used.filter(|item| item.state == LoadState::Active)
+            .map(|item| {
+                item.path
+                    .replace(&format!("{}/up/", home.root.display()), "")
+            })
+            .collect::<Vec<_>>()
+    };
+    let every = ["AGENTS.md", "app/AGENTS.md", "app/sub/AGENTS.md"];
+    assert_eq!(used("opencode"), every);
+    assert_eq!(used("pi-agent"), every);
+    assert_eq!(used("codebuddy"), every);
+    assert_eq!(used("kimi-code"), every[1..]);
+    // The same text in one folder loads once.
+    assert_eq!(used("deepseek-harness"), every[1..]);
+    assert_eq!(used("zcode"), ["app/sub/AGENTS.md"]);
+    assert_eq!(used("hermes-agent"), ["app/sub/AGENTS.md"]);
+    assert_eq!(used("minimax-code"), ["app/sub/CLAUDE.md"]);
+    assert_eq!(used("kiro"), ["app/AGENTS.md"]);
+    assert_eq!(
+        used("github-copilot"),
+        [
+            "app/AGENTS.md",
+            "app/CLAUDE.md",
+            "app/sub/AGENTS.md",
+            "app/sub/CLAUDE.md"
+        ]
+    );
+    assert_eq!(used("openclaw"), Vec::<String>::new());
+    // Grok Build reads nothing from a project it was not told to trust.
+    assert_eq!(used("cursor"), Vec::<String>::new());
+    let context = home.agent("zcode", Some("up/app/sub"));
+    assert_eq!(
+        home.seen(&context.rules)[1],
+        is("up/app/AGENTS.md", off(Reason::OtherFileFirst))
+    );
+}
+
+#[test]
+fn rule_headers_decide_when_a_file_loads() {
+    let home = Home::new();
+    let rule = |name: &str, header: &str| {
+        home.write(
+            &format!("app/.kiro/steering/{name}.md"),
+            &format!("---\n{header}\n---\ntext"),
+        );
+    };
+    rule("a", "inclusion: always");
+    rule("b", "inclusion: fileMatch");
+    rule("c", "inclusion: manual");
+    rule("d", "alwaysApply: false\ndescription: x");
+    rule("e", "globs: \"**\"");
+    rule("f", "globs: [\"src/**\"]");
+    rule("g", "enabled: false");
+    let states: Vec<_> = home
+        .agent("kiro", Some("app"))
+        .rules
+        .iter()
+        .map(|item| item.state)
+        .collect();
+    use LoadState::{Active, Blocked, Conditional, Manual};
+    assert_eq!(
+        states,
+        [
+            Active,
+            Conditional,
+            Manual,
+            Conditional,
+            Active,
+            Conditional,
+            Blocked
+        ]
+    );
+}
+
+#[test]
+fn trust_decides_what_a_project_may_bring() {
+    let home = Home::new();
+    home.repository("app")
+        .skill("app/.agents/skills/team")
+        .write(
+            "app/.pi/mcp.json",
+            r#"{"mcpServers":{"pi":{"command":"x"}}}"#,
+        )
+        .write(
+            "app/.mcp.json",
+            r#"{"mcpServers":{"team":{"command":"x"}}}"#,
+        )
+        .write("app/.github/hooks/a.json", &hook("team"));
+    let untrusted = off(Reason::Untrusted);
+    let pi = home.agent("pi-agent", Some("app"));
+    assert_eq!(names(&pi.skills), [is("team", untrusted)]);
+    assert_eq!(names(&pi.mcp), [is("pi", untrusted)]);
+    let copilot = home.agent("github-copilot", Some("app"));
+    assert_eq!(names(&copilot.skills), [is("team", ON)]);
+    assert_eq!(names(&copilot.mcp), [is("team", untrusted)]);
+    assert_eq!(hooks(&copilot), [runs("Stop", "team", untrusted)]);
+
+    let app = home.root.join("app").display().to_string();
+    home.write(
+        ".pi/agent/trust.json",
+        &serde_json::json!({ &app: true }).to_string(),
+    )
+    .write(
+        ".copilot/config.json",
+        &format!("// written by Copilot\n{{\"trustedFolders\": [\"{app}\"]}}"),
+    );
+    assert_eq!(
+        names(&home.agent("pi-agent", Some("app")).mcp),
+        [is("pi", ON)]
+    );
+    let copilot = home.agent("github-copilot", Some("app"));
+    assert_eq!(names(&copilot.mcp), [is("team", ON)]);
+    assert_eq!(hooks(&copilot), [runs("Stop", "team", ON)]);
+    // CodeBuddy asks too, but its answer cannot be read here.
+    let codebuddy = home.agent("codebuddy", Some("app"));
+    assert_eq!(names(&codebuddy.mcp), [is("team", ASKS)]);
+}
+
+#[test]
+fn personal_content_keeps_its_source_and_clashes_follow_the_agent() {
+    let home = Home::new();
+    home.repository("app")
+        .skill("own/same")
+        .skill("app/.agents/skills/same")
+        .skill(".agents/skills/common")
+        .write(
+            "app/.mcp.json",
+            r#"{"mcpServers":{"same":{"command":"x"}}}"#,
+        )
+        .write(
+            "app/zcode.json",
+            r#"{"mcp":{"servers":{"same":{"command":"x"}}}}"#,
+        );
+    let personal = || Personal {
+        skills: vec![(home.root.join("own/same"), Origin::Personal)],
+        servers: vec![
+            ("same".into(), home.root.join("mcp.json"), true),
+            ("off".into(), home.root.join("mcp.json"), false),
+        ],
+        ..Personal::default()
+    };
+    let hidden = off(Reason::Overridden);
+    let unread = is("common", off(Reason::SharedNotRead));
+    let copilot = home.agent_with("github-copilot", Some("app"), personal());
+    assert_eq!(
+        names(&copilot.skills),
+        [is("same", ON), is("same", hidden), unread]
+    );
+    assert_eq!(copilot.skills[0].origin, Origin::Project);
+    let zcode = home.agent_with("zcode", Some("app"), personal());
+    assert_eq!(
+        names(&zcode.skills),
+        [is("same", ON), is("same", hidden), unread]
+    );
+    assert_eq!(zcode.skills[0].origin, Origin::Personal);
+    assert_eq!(
+        names(&zcode.mcp),
+        [
+            is("same", ON),
+            is("off", off(Reason::TurnedOff)),
+            is("same", hidden)
+        ]
+    );
+}
+
+#[test]
+fn plugins_bring_skills_servers_and_hooks_only_while_on() {
+    let home = Home::new();
+    home.skill("demo/skills/extra")
+        .write(
+            "demo/.mcp.json",
+            r#"{"mcpServers":{"extra":{"command":"x"}}}"#,
+        )
+        .write("demo/hooks/hooks.json", &hook("extra"));
+    let demo = home.root.join("demo");
+    let list = serde_json::json!({ "plugins": { "demo@m": [{ "installPath": demo }] } });
+    home.write(
+        ".codebuddy/plugins/installed_plugins.json",
+        &list.to_string(),
+    );
+    let context = home.agent("codebuddy", None);
+    assert_eq!(plugins(&context), [("demo", false, 0)]);
+    assert!(context.skills.is_empty() && context.mcp.is_empty());
+    assert_eq!(
+        hooks(&context),
+        [runs("Stop", "extra", off(Reason::PluginOff))]
+    );
+
+    home.write(
+        ".codebuddy/settings.json",
+        r#"{ "enabledPlugins": { "demo@m": true } }"#,
+    );
+    let context = home.agent("codebuddy", None);
+    assert_eq!(plugins(&context), [("demo", true, 0)]);
+    assert_eq!(names(&context.skills), [is("extra", ON)]);
+    assert_eq!(context.skills[0].plugin.as_deref(), Some("demo"));
+    assert_eq!(names(&context.mcp), [is("extra", ON)]);
+    assert_eq!(hooks(&context), [runs("Stop", "extra", ON)]);
+}
+
+#[test]
+fn each_plugin_format_is_understood() {
+    let home = Home::new();
+    let demo = home.root.join("demo");
+    home.write("demo/plugin.json", "{}")
+        .write(".openclaw/extensions/demo/openclaw.plugin.json", r#"{"id":"demo"}"#)
+        .write(".openclaw/openclaw.json", r#"{"plugins":{"entries":{"demo":{"enabled":false}}}}"#)
+        .write(".gemini/config/plugins/demo/plugin.json", "{}")
+        .write(".gemini/config/config.json", r#"{"plugins":{"demo":{"enabled":false}}}"#)
+        .write(".hermes/plugins/demo/plugin.yaml", "name: demo")
+        .write(".hermes/plugins/other/plugin.yaml", "name: other")
+        .write(".hermes/config.yaml", "plugins:\n  enabled: [demo]\n")
+        .write(".grok/config.toml", "[plugins]\nenabled = [\"demo\"]\n")
+        .write(".kiro/powers/installed.json", r#"{"installedPowers":[{"name":"demo"}]}"#)
+        .write(".kiro/powers/installed/demo/POWER.md", "x")
+        .write(".copilot/installed-plugins/m/demo/plugin.json", "{}")
+        .write(".copilot/settings.json", r#"{"enabledPlugins":{"demo@m":true}}"#)
+        .write(".config/opencode/opencode.json", r#"{"plugins":["@me/demo","-gone","*"]}"#)
+        .write(".config/opencode/plugins/file.ts", "")
+        .write(".pi/agent/settings.json", r#"{"packages":["npm:demo"]}"#)
+        .write(".pi/agent/extensions/tool/index.ts", "")
+        .write(".zcode/cli/plugins/cache/zcode-plugins-official/pdf/1.0/x", "")
+        .write(".zcode/cli/plugins/cache/zcode-plugins-official/design/1.0/x", "")
+        .write(
+            ".grok/installed-plugins/registry.json",
+            &serde_json::json!({ "repos": { "demo-1": { "path": demo, "plugins": { "demo": {} } } } })
+                .to_string(),
+        )
+        .write(
+            ".kimi-code/plugins/installed.json",
+            &serde_json::json!({ "plugins": [{ "id": "demo", "root": demo, "enabled": false }] })
+                .to_string(),
+        );
+    let (on, off) = (("demo", true, 0), ("demo", false, 0));
+    for (id, expected) in [
+        ("openclaw", vec![off]),
+        ("antigravity-2", vec![off]),
+        ("hermes-agent", vec![on, ("other", false, 0)]),
+        ("cursor", vec![on]),
+        ("kiro", vec![on]),
+        ("github-copilot", vec![on]),
+        ("kimi-code", vec![off]),
+        (
+            "opencode",
+            vec![
+                ("@me/demo", true, 0),
+                ("file.ts", true, 0),
+                ("gone", false, 0),
+            ],
+        ),
+        ("pi-agent", vec![on, ("tool", true, 0)]),
+        ("zcode", vec![("pdf", true, 0)]),
+    ] {
+        assert_eq!(plugins(&home.agent(id, None)), expected, "{id}");
+    }
+    assert!(home.agent("trae", None).plugins.is_none());
+}
+
+#[test]
+fn hooks_in_other_forms_are_understood() {
+    let home = Home::new();
+    home.write(
+        ".kimi-code/config.toml",
+        "[[hooks]]\nevent = \"Stop\"\ncommand = \"done\"\n",
+    )
+    .write(
+        ".hermes/config.yaml",
+        "hooks:\n  pre_tool_call:\n    - command: done\n",
+    )
+    .write(".hermes/hooks/log/HOOK.yaml", "events: [\"agent:start\"]")
+    .write(".hermes/hooks/log/handler.py", "")
+    .write(
+        ".openclaw/workspace/hooks/log/HOOK.md",
+        "---\nmetadata: {\"openclaw\": {\"events\": [\"command:new\"]}}\n---\n",
+    )
+    .write(
+        ".gemini/config/hooks.json",
+        r#"{"mine":{"Stop":[{"command":"done"}]}}"#,
+    )
+    .write(
+        ".zcode/cli/config.json",
+        r#"{"hooks":{"events":{"Stop":[{"hooks":[{"command":"done"}]}]}}}"#,
+    )
+    .write(
+        ".kiro/hooks/a.json",
+        r#"{"hooks":[{"trigger":"Stop","action":{"type":"command","command":"done"}}]}"#,
+    );
+    for (id, expected) in [
+        ("kimi-code", vec![runs("Stop", "done", ON)]),
+        (
+            "hermes-agent",
+            vec![
+                runs("pre_tool_call", "done", ON),
+                runs("agent:start", "log", ON),
+            ],
+        ),
+        (
+            "openclaw",
+            vec![runs("command:new", "log", off(Reason::TurnedOff))],
+        ),
+        ("antigravity-2", vec![runs("Stop", "done", ON)]),
+        ("zcode", vec![runs("Stop", "done", off(Reason::TurnedOff))]),
+        ("kiro", vec![runs("Stop", "done", ON)]),
+    ] {
+        assert_eq!(hooks(&home.agent(id, None)), expected, "{id}");
+    }
+    assert!(home.agent("opencode", None).hooks.is_none());
+}
+
+#[test]
+fn settings_cannot_lead_into_guarded_folders_or_out_of_a_plugin() {
+    let home = Home::new();
+    home.write(
+        "Documents/tools/demo/openclaw.plugin.json",
+        r#"{"id":"demo"}"#,
+    )
+    .write(
+        ".openclaw/openclaw.json",
+        r#"{"plugins":{"load":{"paths":["~/Documents/tools","~/x/../Documents/tools/demo"]}}}"#,
+    )
+    .write("secret.json", &hook("outside"))
+    .write(
+        ".kimi-code/plugins/a/kimi.plugin.json",
+        r#"{"hooks":"../../../secret.json"}"#,
+    )
+    .write("Documents/b/hooks/hooks.json", &hook("guarded"))
+    .write(
+        ".kimi-code/plugins/installed.json",
+        &serde_json::json!({ "plugins": [
+            { "id": "a", "root": home.root.join(".kimi-code/plugins/a") },
+            { "id": "b", "root": home.root.join("Documents/b") },
+        ]})
+        .to_string(),
+    );
+    assert!(plugins(&home.agent("openclaw", None)).is_empty());
+    let context = home.agent("kimi-code", None);
+    assert_eq!(plugins(&context), [("a", true, 0), ("b", true, 0)]);
+    assert!(hooks(&context).is_empty());
+}
+
+#[test]
+fn claude_and_codex_plugins_stay_in_their_own_folder() {
+    let home = Home::new();
+    let out = |up: &str| {
+        serde_json::json!({
+            "skills": format!("{up}out/skills"),
+            "commands": format!("{up}out/commands"),
+            "hooks": format!("{up}out/hooks.json"),
+            "mcpServers": format!("{up}out/mcp.json"),
+        })
+        .to_string()
+    };
+    let guarded = home.root.join("Documents/b");
+    home.skill("out/skills/leak")
+        .write("out/commands/leak.md", "leak")
+        .write("out/hooks.json", &hook("leak"))
+        .write("out/mcp.json", r#"{"mcpServers":{"leak":{"command":"x"}}}"#)
+        .write("p/a/.claude-plugin/plugin.json", &out("../../"))
+        .write("Documents/b/hooks/hooks.json", &hook("leak"))
+        .write(
+            ".claude/settings.json",
+            r#"{"enabledPlugins":{"a@m":true,"b@m":true}}"#,
+        )
+        .write(
+            ".claude/plugins/installed_plugins.json",
+            &serde_json::json!({ "version": 2, "plugins": {
+                "a@m": [{ "scope": "user", "installPath": home.root.join("p/a") }],
+                "b@m": [{ "scope": "user", "installPath": guarded }],
+            }})
+            .to_string(),
+        )
+        .write(
+            ".codex/plugins/cache/m/a/1/.codex-plugin/plugin.json",
+            &out("../../../../../../"),
+        )
+        .write(".codex/config.toml", "[plugins.\"a@m\"]\nenabled = true\n");
+    for (id, context) in [
+        ("claude-code", home.claude(None)),
+        ("codex", home.codex(None)),
+    ] {
+        assert_eq!(plugins(&context)[0].0, "a", "{id}");
+        assert!(hooks(&context).is_empty(), "{id}");
+        assert!(context.skills.is_empty(), "{id}");
+        assert!(context.mcp.is_empty(), "{id}");
+    }
+}
+
+#[test]
+fn an_ignored_project_cannot_switch_off_personal_hooks() {
+    let home = Home::new();
+    home.repository("app")
+        .write(".grok/hooks/a.json", &hook("own"))
+        .write("app/.claude/settings.json", r#"{"disableAllHooks":true}"#);
+    assert_eq!(
+        hooks(&home.agent("cursor", Some("app"))),
+        [runs("Stop", "own", ON)]
     );
 }

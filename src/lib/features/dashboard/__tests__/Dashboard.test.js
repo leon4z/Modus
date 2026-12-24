@@ -47,7 +47,7 @@ function dashboardData(toolIds) {
   return {
     tools: toolIds.map((toolId) => ({
       tool_id: toolId,
-      tool_name: toolId === "openclaw" ? "OpenClaw" : toolId === "claude-code" ? "Claude Code" : "Codex",
+      tool_name: toolId === "openclaw" ? "OpenClaw" : toolId === "claude-code" ? "Claude Code" : toolId === "my-tool" ? "My Tool" : "Codex",
       detected: true,
       primary_config_health: "ok",
       rule_count: 1,
@@ -220,14 +220,14 @@ describe("Dashboard", () => {
 
   it("opens the agent page from a row only where that page exists", async () => {
     apiMocks.getDashboard.mockReset();
-    apiMocks.getDashboard.mockResolvedValue(dashboardData(["codex", "openclaw"]));
+    apiMocks.getDashboard.mockResolvedValue(dashboardData(["codex", "my-tool"]));
 
     render(Dashboard);
 
     await fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
     expect(get(activeView)).toBe("agents");
     expect(get(activeToolId)).toBe("codex");
-    expect(screen.queryByRole("button", { name: "OpenClaw" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "My Tool" })).not.toBeInTheDocument();
   });
 
   it("opens a different copy for comparison and remembers an ignored one", async () => {

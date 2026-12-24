@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
-import { formatTokens, groupBySource, groupProjects } from "$lib/features/agents/index.js";
+import { formatTokens, groupBySource, groupProjects, hasAgentPage } from "$lib/features/agents/index.js";
 import { agentProject, recentProjects } from "$lib/features/agents/stores/agentProject.js";
 import { requestedSkill } from "$lib/features/skills/index.js";
 import { activeToolId, activeView, managedToolIds, pendingSubTab, tools } from "$lib/features/tools/index.js";
@@ -31,6 +32,7 @@ function context(more = {}) {
     skills: [personal, plugin, shared],
     mcp: [{ name: "docs", description: "", path: "/plugins/cloud/.mcp.json", origin: "plugin", plugin: "cloud", state: "active" }],
     plugins: [{ name: "cloud", path: "/plugins/cloud", enabled: true, apps: 1 }, { name: "old", path: "/plugins/old", enabled: false, apps: 0 }],
+    hooks: [],
     unknown: [{ section: "skills", reason: "account_skills", count: 15 }],
     skillListFull: false,
     ...more,
@@ -41,8 +43,8 @@ describe("AgentsModule", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     locale.set("en");
-    tools.set(["claude-code", "codex", "kiro"].map((id) => ({ id, name: { "claude-code": "Claude Code", codex: "Codex" }[id] || "Kiro", detected: true })));
-    managedToolIds.set(["claude-code", "codex", "kiro"]);
+    tools.set(["claude-code", "codex", "my-tool"].map((id) => ({ id, name: { "claude-code": "Claude Code", codex: "Codex" }[id] || "My Tool", detected: true })));
+    managedToolIds.set(["claude-code", "codex", "my-tool"]);
     activeToolId.set("claude-code");
     activeView.set("agents");
     localStorage.clear();
@@ -59,7 +61,7 @@ describe("AgentsModule", () => {
 
     expect(await screen.findByText(/2 available · about 400 tokens · built-in not included/)).toBeInTheDocument();
     expect(api.getAgentContext).toHaveBeenCalledWith("claude-code", null);
-    expect(screen.queryByRole("button", { name: "Kiro" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "My Tool" })).not.toBeInTheDocument();
     expect(screen.getByText("Skills in your claude.ai account")).toBeInTheDocument();
   });
 
@@ -110,6 +112,34 @@ describe("AgentsModule", () => {
     expect(screen.getByText("CLAUDE.md")).toBeInTheDocument();
   });
 
+  it("puts broken hooks first and says when the rest run", async () => {
+    const hook = { path: "/home/.claude/settings.json", origin: "personal", state: "active" };
+    api.getAgentContext.mockResolvedValue(context({ hooks: [
+      { ...hook, events: ["SessionStart", "Stop"], command: "notify.sh" },
+      { ...hook, events: ["CustomEvent"], command: "waiting", state: "blocked", reason: "turned_off" },
+      { ...hook, events: ["preToolUse"], matcher: "Bash", command: "check.sh", state: "blocked", reason: "script_missing", missing: "/work/check.sh" },
+      { ...hook, events: ["Stop"], command: "extra", origin: "plugin", plugin: "cloud", reason: "asks_first" },
+    ] }));
+    render(AgentsModule);
+    expect(await screen.findByText("2 available · problems 1")).toBeInTheDocument();
+    const titles = ["Before a tool · Bash", "Session start, Reply finished", "Reply finished", "CustomEvent"].map((text) => screen.getByText(text));
+    for (let index = 1; index < titles.length; index += 1) {
+      expect(titles[index - 1].compareDocumentPosition(titles[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByText("Script not found: /work/check.sh")).toBeInTheDocument();
+    expect(screen.getByText("Turned off in Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("Asks first")).toBeInTheDocument();
+    expect(screen.getByText("Skills 1 · MCP 1 · Hooks 1 · Apps 1")).toBeInTheDocument();
+  });
+
+  it("leaves out what an agent does not have", async () => {
+    api.getAgentContext.mockResolvedValue(context({ hooks: null, plugins: null }));
+    render(AgentsModule);
+    expect(await screen.findByRole("heading", { name: /^Skills/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /^Hooks/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /^Plugins/ })).not.toBeInTheDocument();
+  });
+
   it("opens the matching page for the user's own rules", async () => {
     render(AgentsModule);
     await fireEvent.click(await screen.findByRole("button", { name: /^CLAUDE.md/ }));
@@ -147,6 +177,13 @@ describe("AgentsModule", () => {
 });
 
 describe("agent context display", () => {
+  it("offers a page for exactly the agents the backend knows", () => {
+    const known = [...readFileSync("src-tauri/src/domains/agents/profiles.rs", "utf8").matchAll(/^\s+"([a-z0-9-]+)" => &/gm)].map(([, id]) => id);
+    expect(known).toHaveLength(19);
+    expect([...known, "claude-code", "codex"].filter((id) => !hasAgentPage(id))).toEqual([]);
+    expect(hasAgentPage("my-tool")).toBe(false);
+  });
+
   it("groups projects by the folder they share and keeps the rest last", () => {
     const home = "/Users/me";
     const recorded = [

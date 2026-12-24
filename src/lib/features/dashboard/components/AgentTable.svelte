@@ -11,6 +11,8 @@
     { view: "rules", label: "dashboard.metrics.rules", field: "rule_count" },
     { view: "skills", label: "dashboard.metrics.skills", field: "skill_count" },
     { view: "mcp", label: "dashboard.metrics.mcp", field: "mcp_count" },
+    { view: "agents", label: "dashboard.metrics.hooks", field: "hook_count" },
+    { view: "agents", label: "dashboard.metrics.plugins", field: "plugin_count" },
     { view: "config", label: "dashboard.metrics.configs", field: "config_count" },
   ];
 </script>
@@ -20,7 +22,7 @@
     <thead>
       <tr>
         <th scope="col">{$t("home.agent_name")}</th>
-        {#each COLUMNS as column (column.view)}<th scope="col" class="number">{$t(column.label)}</th>{/each}
+        {#each COLUMNS as column (column.field)}<th scope="col" class="number">{$t(column.label)}</th>{/each}
         <td class="end"></td>
       </tr>
     </thead>
@@ -37,7 +39,7 @@
               <div class="name"><ToolIcon toolId={tool.tool_id} size={18} /><span>{tool.tool_name}</span></div>
             {/if}
           </th>
-          {#each COLUMNS as column (column.view)}
+          {#each COLUMNS as column (column.field)}
             {@const count = tool[column.field]}
             <td class="number">
               {#if count}
@@ -61,11 +63,17 @@
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   thead th { height: 32px; color: var(--color-text-muted); font-size: 11px; font-weight: 400; }
   th { padding: 0 0 0 14px; font-weight: 400; text-align: left; }
-  .number { width: 72px; padding: 0 4px 0 0; text-align: right; }
+  .number { width: 64px; padding: 0 4px 0 0; text-align: right; }
   thead .number { padding-right: 12px; }
   .end { width: 32px; padding: 0 12px 0 0; text-align: right; color: var(--color-text-muted); }
   .end > :global(svg) { display: block; margin-left: auto; opacity: 0.6; }
-  tbody tr { position: relative; border-top: 1px solid var(--border-color); }
+  tbody tr { position: relative; }
+  /* Same hairline as other lists. A collapsed table border renders thicker in the app window,
+     and a line on the row itself would count as a cell. */
+  tbody th::before {
+    content: ""; position: absolute; top: 0; left: 12px; right: 12px; height: 1px;
+    background: var(--border-color); pointer-events: none;
+  }
   tbody tr.opens:hover { background: var(--bg-hover); }
   .name {
     display: flex; align-items: center; gap: 10px; width: 100%; height: 38px; padding: 0; border: 0;

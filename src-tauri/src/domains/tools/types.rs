@@ -15,6 +15,8 @@ pub struct ToolStats {
     pub skill_count: usize,
     pub config_count: usize,
     pub mcp_count: usize,
+    pub hook_count: usize,
+    pub plugin_count: usize,
     pub unreadable_files: Vec<UnreadableFile>,
 }
 

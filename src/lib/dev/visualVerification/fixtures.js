@@ -840,6 +840,8 @@ function dashboardFixture() {
       rule_count: index === 2 ? 0 : 2,
       skill_count: index === 2 ? 0 : 1,
       mcp_count: index === 0 ? 2 : 0,
+      hook_count: index === 0 ? 3 : 0,
+      plugin_count: index === 1 ? 4 : 0,
       config_count: index === 2 ? 0 : 2,
       unreadable_files: getVisualVerificationState() === "home-problems" && index === 0
         ? [{ path: "/Users/visual/.codex/config.toml", view: "config" }] : [],
@@ -856,6 +858,8 @@ function agentContextFixture(toolId, project) {
   const skill = (name, dir, origin, more = {}) => entry(name, `${dir}/${name}/SKILL.md`, origin, {
     description: `Use when working on ${name.replaceAll("-", " ")} tasks.`, tokens: 120, ...more,
   });
+  /** @param {string[]} events @param {string} command @param {any} [more] */
+  const hook = (events, command, more = {}) => ({ events, command, path: `${home}/.claude/settings.json`, origin: "personal", state: "active", ...more });
   if (toolId === "codex") {
     return {
       rules: [entry("AGENTS.md", `${home}/.codex/AGENTS.md`, "personal", { tokens: 640 }),
@@ -865,6 +869,7 @@ function agentContextFixture(toolId, project) {
         skill("design-to-code", `${home}/.codex/plugins/cache/remote/figma/1/skills`, "plugin", { plugin: "Figma" }),
         skill("skill-creator", `${home}/.codex/skills/.system`, "builtin", { state: "manual", tokens: undefined })],
       mcp: [entry("browser-tools", `${home}/.codex/config.toml`, "personal")],
+      hooks: [hook(["Stop"], "~/.codex/hooks/notify.sh", { path: `${home}/.codex/hooks.json`, state: "blocked", reason: "needs_approval" })],
       plugins: [{ name: "Figma", path: `${home}/.codex/plugins/cache/remote/figma/1`, enabled: true, apps: 1 },
         { name: "GitHub", path: `${home}/.codex/plugins/cache/remote/github/1`, enabled: true, apps: 1 }],
       unknown: [{ section: "mcp", reason: "account_apps" },
@@ -886,6 +891,10 @@ function agentContextFixture(toolId, project) {
     mcp: [entry("browser-tools", `${home}/.claude.json`, "personal"),
       entry("cloud", `${home}/.claude/plugins/cloud/.mcp.json`, "plugin", { plugin: "cloud" }),
       ...(project ? [entry("database", `${project}/.mcp.json`, "project", { state: "blocked", reason: "needs_approval" })] : [])],
+    hooks: [hook(["PreToolUse"], "~/.claude/hooks/check-command.sh", { matcher: "Bash" }),
+      hook(["SessionStart", "SessionEnd", "Stop", "Notification"], "~/.claude/hooks/notify.sh --token •••"),
+      hook(["PostToolUse"], "node ~/.claude/hooks/format.js", { matcher: "Edit|Write", state: "blocked", reason: "script_missing", missing: `${home}/.claude/hooks/format.js` }),
+      ...(project ? [hook(["Stop"], "npm run lint", { path: `${project}/.claude/settings.json`, origin: "project", reason: "asks_first" })] : [])],
     plugins: [{ name: "cloud", path: `${home}/.claude/plugins/cloud`, enabled: true, apps: 0 },
       { name: "code-review", path: `${home}/.claude/plugins/code-review`, enabled: false, apps: 0 }],
     unknown: [{ section: "skills", reason: "account_skills", count: 15 }, { section: "mcp", reason: "account_mcp" }],

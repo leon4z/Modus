@@ -46,6 +46,14 @@ pub enum Reason {
     Rejected,
     Untrusted,
     SameServer,
+    /// A better placed rule file in the same folder is used instead.
+    OtherFileFirst,
+    /// Whether the user already agreed is not recorded where Modus can read it.
+    AsksFirst,
+    ScriptMissing,
+    ScriptNotExecutable,
+    SameHook,
+    PluginOff,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,12 +75,37 @@ pub struct ContextItem {
     pub tokens: Option<usize>,
 }
 
+/// A command the agent runs by itself. It never carries keys or full addresses.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hook {
+    pub events: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub matcher: String,
+    pub command: String,
+    /// The file that lists the hook.
+    pub path: String,
+    pub origin: Origin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+    pub state: LoadState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    /// The script behind `ScriptMissing` or `ScriptNotExecutable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+    /// Stands for the matcher and command before masking, to tell hooks apart.
+    #[serde(skip)]
+    pub(super) exact: u64,
+}
+
 /// An installed plugin. `name` matches `ContextItem::plugin` on everything it brings.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PluginSummary {
     pub name: String,
     pub path: String,
-    pub enabled: bool,
+    /// `None` when the agent keeps the switch where Modus cannot read it.
+    pub enabled: Option<bool>,
     /// App connections, which live in the user's account rather than in files.
     pub apps: usize,
 }
@@ -83,6 +116,7 @@ pub enum Section {
     Rules,
     Skills,
     Mcp,
+    Hooks,
     Plugins,
 }
 
@@ -117,7 +151,9 @@ pub struct AgentContext {
     pub rules: Vec<ContextItem>,
     pub skills: Vec<ContextItem>,
     pub mcp: Vec<ContextItem>,
-    pub plugins: Vec<PluginSummary>,
+    /// `None` when the agent has no such feature.
+    pub hooks: Option<Vec<Hook>>,
+    pub plugins: Option<Vec<PluginSummary>>,
     pub unknown: Vec<UnknownSource>,
     /// The skill list is long enough for the agent to start shortening it.
     pub skill_list_full: bool,

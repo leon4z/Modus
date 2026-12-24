@@ -7,8 +7,8 @@
 
   /**
    * @type {{
-   *   plugins: { name: string, path: string, enabled: boolean, apps: number }[], unknown: any[], agent: string,
-   *   contentOf: (name: string) => { skills: number, mcp: number }, onOpen: (name: string) => void,
+   *   plugins: { name: string, path: string, enabled: boolean | null, apps: number }[], unknown: any[], agent: string,
+   *   contentOf: (name: string) => { skills: number, mcp: number, hooks: number }, onOpen: (name: string) => void,
    * }}
    */
   let { plugins, unknown, agent, contentOf, onOpen } = $props();
@@ -19,7 +19,7 @@
       .filter(([, count]) => count)
       .map(([kind, count]) => $t(`agents.plugins.${kind}`, { count }))
       .join(" · ");
-    return { ...plugin, detail, opens: plugin.enabled && content.skills + content.mcp > 0 };
+    return { ...plugin, detail, opens: plugin.enabled !== false && content.skills + content.mcp + content.hooks > 0 };
   }));
 </script>
 
@@ -32,20 +32,20 @@
   <h3>{$t("agents.plugins.title")} {#if rows.length}<span>{rows.length}</span>{/if}</h3>
   {#if rows.length || unknown.length}
     <div class="item-list">
-      {#each rows as row (row.path)}
+      {#each rows as row, index (index)}
         <div class="row" class:openable={row.opens}>
           {#if row.opens}
             <button type="button" class="body" onclick={() => onOpen(row.name)}>{@render text(row)}</button>
           {:else}
             <div class="body">{@render text(row)}</div>
           {/if}
-          <span class="tag">{$t(row.enabled ? "agents.plugins.on" : "agents.plugins.off")}</span>
+          <span class="tag">{$t(row.enabled === null ? "agents.unknown.tag" : row.enabled ? "agents.plugins.on" : "agents.plugins.off")}</span>
           <span class="end">
             {#if row.opens}<ChevronRight size={14} strokeWidth={1.8} />{:else}<FileLocationMenu path={row.path} />{/if}
           </span>
         </div>
       {/each}
-      {#each unknown as source (source.reason)}<UnknownRow {source} {agent} />{/each}
+      {#each unknown as source (`${source.reason}:${source.path || ""}`)}<UnknownRow {source} {agent} />{/each}
     </div>
   {:else}
     <p class="none">{$t("agents.plugins.none")}</p>

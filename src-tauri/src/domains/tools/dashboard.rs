@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::adapters::{DetectedTool, RuleFormat, RuleSource, ToolRegistry};
+use crate::domains::agents::hook_and_plugin_counts;
 use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
@@ -54,6 +55,12 @@ pub(crate) fn get_dashboard_for_config(
             0
         };
 
+        let (hook_count, plugin_count) = if tool.detected {
+            hook_and_plugin_counts(&tool.id)
+        } else {
+            (0, 0)
+        };
+
         if tool.detected {
             detected_count += 1;
         }
@@ -72,6 +79,8 @@ pub(crate) fn get_dashboard_for_config(
             skill_count,
             config_count,
             mcp_count,
+            hook_count,
+            plugin_count,
             unreadable_files: unreadable_files(registry, tool, &config_files, config),
         });
     }

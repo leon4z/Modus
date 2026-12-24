@@ -8,6 +8,7 @@
   import { requestedSkill } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import ContextSection from "./ContextSection.svelte";
+  import HookSection from "./HookSection.svelte";
   import PluginSection from "./PluginSection.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
@@ -124,7 +125,7 @@
   function pluginContent(name) {
     /** @param {any[]} items */
     const count = (items) => items.filter((item) => item.plugin === name).length;
-    return { skills: count(context.skills), mcp: count(context.mcp) };
+    return { skills: count(context.skills), mcp: count(context.mcp), hooks: count(context.hooks || []) };
   }
 </script>
 
@@ -184,7 +185,10 @@
           kind="mcp" items={shown(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName}
           onOpen={openerFor} onPlugin={plugin ? null : showPlugin}
         />
-        {#if !plugin}
+        {#if context.hooks && (!plugin || shown(context.hooks).length)}
+          <HookSection hooks={shown(context.hooks)} unknown={unknownFor("hooks")} agent={agent.name} onPlugin={plugin ? null : showPlugin} />
+        {/if}
+        {#if !plugin && context.plugins}
           <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={showPlugin} />
         {/if}
       {/key}

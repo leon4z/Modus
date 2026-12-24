@@ -1,8 +1,12 @@
 // Purpose: Arrange what an agent loads for display, without deciding what loads.
 import { formatPath } from "$lib/shared/utils/utils.js";
 
-/** Agents whose loading rules have been checked. */
-export const SUPPORTED_AGENT_IDS = ["claude-code", "codex"];
+/** Agents whose loading rules the backend knows. */
+export const SUPPORTED_AGENT_IDS = [
+  "antigravity-2", "claude-code", "codebuddy", "codex", "cursor", "deepseek-harness", "github-copilot", "hermes-agent",
+  "kimi-code", "kiro", "minimax-code", "openclaw", "opencode", "pi-agent", "qoder", "qoder-cn", "trae", "trae-cn",
+  "workbuddy", "workbuddy-ai", "zcode",
+];
 
 /** @param {string | null | undefined} toolId */
 export function hasAgentPage(toolId) {
@@ -53,6 +57,39 @@ export function formatTokens(count) {
   if (count < 1000) return String(count < 10 ? count : Math.round(count / 10) * 10);
   if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
   return `${Math.round(count / 1000)}k`;
+}
+
+/** Every moment has one label, whatever each agent calls it. */
+const HOOK_EVENTS = /** @type {Record<string, string>} */ ({
+  sessionstart: "session_start", sessionend: "session_end",
+  userpromptsubmit: "prompt", userpromptsubmitted: "prompt",
+  pretooluse: "before_tool", pretoolcall: "before_tool", posttooluse: "after_tool", posttoolcall: "after_tool",
+  posttoolusefailure: "tool_failed", posttoolbatch: "after_tools",
+  stop: "stop", stopfailure: "failed", interrupt: "interrupted", notification: "notification",
+  subagentstart: "subagent_start", subagentstop: "subagent_stop", teammateidle: "teammate_idle",
+  precompact: "before_compact", postcompact: "after_compact",
+  permissionrequest: "permission", permissionresult: "permission_result",
+  elicitation: "question", elicitationresult: "answer",
+  preinvocation: "before_model", prellmcall: "before_model", postinvocation: "after_model", postllmcall: "after_model",
+});
+
+/** @param {string} event @returns {string} the label key, or nothing for an unknown event */
+export function hookEvent(event) {
+  return HOOK_EVENTS[event.toLowerCase().replace(/[^a-z]/g, "").replace(/^on(?=session)/, "")] || "";
+}
+
+const HOOK_PROBLEMS = ["script_missing", "script_not_executable", "same_hook"];
+
+/** Something the user can fix, unlike a hook that is only switched off. @param {any} hook */
+export function isHookProblem(hook) {
+  return HOOK_PROBLEMS.includes(hook.reason);
+}
+
+/** Problems first, then what runs, then what does not. @param {any[]} hooks */
+export function sortHooks(hooks) {
+  /** @param {any} hook */
+  const rank = (hook) => (isHookProblem(hook) ? 0 : hook.state === "blocked" ? 2 : 1);
+  return [...hooks].sort((a, b) => rank(a) - rank(b) || projectRank(a) - projectRank(b));
 }
 
 /** @param {string} path */

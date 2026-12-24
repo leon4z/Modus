@@ -57,29 +57,31 @@
 
 ![Modus 仪表盘](docs/assets/dashboard_cn.png)
 
-| 工具 | 规则 | 技能 | MCP | 配置 |
-| --- | :---: | :---: | :---: | :---: |
-| Antigravity | ✓ | ✓ | ✓ | ✓ |
-| Claude Code | ✓ | ✓ | ✓ | ✓ |
-| CodeBuddy | ✓ | ✓ | ✓ | ✓ |
-| Codex | ✓ | ✓ | ✓ | ✓ |
-| DeepSeek Harness (dsh) | ✓ | ✓ | ✓ | ✓ |
-| GitHub Copilot | ✓ | ✓ | ✓ | ✓ |
-| Grok Build（原 Cursor） | ✓ | ✓ | ✓ | ✓ |
-| Hermes Agent | ✓ | ✓ | ✓ | ✓ |
-| Kimi Code | ✓ | ✓ | ✓ | ✓ |
-| Kiro | ✓ | ✓ | ✓ | ✓ |
-| MiniMax Code | ✓ | ✓ | ✓ | ✓ |
-| OpenClaw | ✓ | ✓ | ✓ | ✓ |
-| OpenCode | ✓ | ✓ | ✓ | ✓ |
-| Pi Agent | ✓ | ✓ | ✓ | ✓ |
-| Qoder | ✓ | ✓ | ✓ | ✓ |
-| Qoder CN | ✓ | ✓ | ✓ | ✓ |
-| TRAE | ✓ | ✓ | ✓ | ✓ |
-| TRAE CN | ✓ | ✓ | ✓ | ✓ |
-| WorkBuddy | ✓ | ✓ | ✓ | ✓ |
-| WorkBuddy AI | ✓ | ✓ | ✓ | ✓ |
-| ZCode | ✓ | ✓ | ✓ | ✓ |
+| 工具 | 规则 | 技能 | MCP | 配置 | 智能体页（1.0.18） |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Antigravity | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| Claude Code | ✓ | ✓ | ✓ | ✓ | ✓ |
+| CodeBuddy | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ | ✓ | ✓ | ✓ |
+| DeepSeek Harness (dsh) | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| GitHub Copilot | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Grok Build（原 Cursor） | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Hermes Agent | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kimi Code | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kiro | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| MiniMax Code | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OpenClaw | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OpenCode | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Pi Agent | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Qoder | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| Qoder CN | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| TRAE | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| TRAE CN | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| WorkBuddy | ✓ | ✓ | ✓ | ✓ | ✓ |
+| WorkBuddy AI | ✓ | ✓ | ✓ | ✓ | ✓ |
+| ZCode | ✓ | ✓ | ✓ | ✓ | ✓\* |
+
+\* 依据官方文档或应用自带文件，尚未实际运行确认。
 
 - **规则**指接收全局规则，**MCP** 和**配置**指查看并编辑已有的条目或文件。DeepSeek Harness 只支持 Modus 能定位到的静态 MCP 条目。WorkBuddy 和 WorkBuddy AI 的规则按账户保存，识别不出当前账户时，需要在设置里指定文件。
 - 列表以外的工具，可以在设置里按路径添加。Windsurf 和 Devin Desktop 暂不支持。

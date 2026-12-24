@@ -4,7 +4,7 @@ use super::sources::{json, toml_file};
 use super::Origin;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Every project recorded by an agent, in path order.
 pub(super) fn recorded(home: &Path) -> Vec<String> {
@@ -31,12 +31,38 @@ pub(super) fn recorded(home: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Folders macOS guards, and other volumes, are never touched before the user picks one.
 fn known_missing(home: &Path, path: &Path) -> bool {
-    let guarded = ["Desktop", "Documents", "Downloads", "Library"]
-        .iter()
-        .any(|name| path.starts_with(home.join(name)));
-    !guarded && !path.starts_with("/Volumes") && matches!(path.try_exists(), Ok(false))
+    !guarded(home, path) && matches!(path.try_exists(), Ok(false))
+}
+
+/// Resolves `..` without touching the disk.
+pub(super) fn tidy(path: &Path) -> PathBuf {
+    let mut tidy = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                tidy.pop();
+            }
+            part => tidy.push(part),
+        }
+    }
+    tidy
+}
+
+/// Folders macOS guards, and other volumes, are never touched before the user picks one.
+pub(super) fn guarded(home: &Path, path: &Path) -> bool {
+    let path = tidy(path);
+    path.starts_with("/Volumes")
+        || ["Desktop", "Documents", "Downloads", "Library"]
+            .iter()
+            .any(|name| path.starts_with(home.join(name)))
+}
+
+/// A path a plugin names in its own folder. Agents ignore one that leads out of it.
+pub(super) fn inside(root: &Path, path: &str) -> Option<PathBuf> {
+    let path = tidy(&root.join(path));
+    path.starts_with(tidy(root)).then_some(path)
 }
 
 pub(super) struct Project {

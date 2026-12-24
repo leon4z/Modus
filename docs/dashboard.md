@@ -16,6 +16,6 @@ This list appears only when Modus finds a definite problem. Home never changes a
 
 ## Agents
 
-The table counts the rule files, Skills, MCP servers and configuration files Modus found for each agent. Select a number to open that page. For Claude Code and Codex, select the rest of the row to see [what the agent can use](./agents.md).
+The table counts the rule files, Skills, MCP servers, hooks, plugins and configuration files Modus found for each agent. Select a number to open that page. Hooks and plugins open the [Agents page](./agents.md), as does the rest of the row for every built-in agent.
 
 A zero means Modus found no supported file on this Mac. The agent itself may still have the feature.

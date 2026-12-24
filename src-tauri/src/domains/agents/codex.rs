@@ -2,11 +2,11 @@
 //! Checked against codex-cli 0.179.0 with an isolated home. Codex stops at the repository root
 //! and lists same-name skills side by side.
 
-use super::projects::Project;
+use super::projects::{inside, Project};
 use super::sources::{self, document, entries, item, link_target, real, tokens, toml_file};
 use super::{
-    AgentContext, ContextItem, LoadState, Origin, PluginSummary, Reason, Section, UnknownReason,
-    UnknownSource,
+    hooks, AgentContext, ContextItem, Hook, LoadState, Origin, PluginSummary, Reason, Section,
+    UnknownReason, UnknownSource,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -35,7 +35,12 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     let mut context = AgentContext::default();
     let config_path = home.join(".codex/config.toml");
     let config = toml_file(&config_path).unwrap_or_else(|()| {
-        for section in [Section::Rules, Section::Skills, Section::Mcp] {
+        for section in [
+            Section::Rules,
+            Section::Skills,
+            Section::Mcp,
+            Section::Hooks,
+        ] {
             unreadable(&mut context, section, &config_path);
         }
         None
@@ -43,13 +48,32 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     let config = config.unwrap_or(Value::Table(Default::default()));
     rules(home, project, &config, &mut context);
     let plugins = plugins(home, &config, &mut context);
+    context.hooks = Some(hooks(home, project, &config, &plugins, &mut context));
     skills(home, shared, project, &config, &plugins, &mut context);
     mcp(home, project, &config, &config_path, &plugins, &mut context);
     if Path::new(MANAGED_DIR).exists() {
-        for section in [Section::Rules, Section::Skills, Section::Mcp] {
+        for section in [
+            Section::Rules,
+            Section::Skills,
+            Section::Mcp,
+            Section::Hooks,
+        ] {
             context.unsure(section, UnknownReason::ManagedSettings);
         }
     }
+    context
+}
+
+/// Hooks and plugins only, for the home page.
+pub(super) fn extras(home: &Path) -> AgentContext {
+    let mut context = AgentContext::default();
+    let config = toml_file(&home.join(".codex/config.toml"));
+    let config = config
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Table(Default::default()));
+    let plugins = plugins(home, &config, &mut context);
+    context.hooks = Some(hooks(home, None, &config, &plugins, &mut context));
     context
 }
 
@@ -181,8 +205,8 @@ impl Plugin {
             .get("interface")
             .and_then(|interface| interface.get("displayName")?.as_str())
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or(id)
-            .to_string();
+            .unwrap_or(id);
+        let name = hooks::name(name);
         Some(Self {
             id: id.to_string(),
             name,
@@ -195,12 +219,12 @@ impl Plugin {
         let apps = self
             .manifest
             .get("apps")
-            .and_then(|path| sources::json(&self.root.join(path.as_str()?)).ok()?)
+            .and_then(|path| sources::json(&inside(&self.root, path.as_str()?)?).ok()?)
             .and_then(|file| Some(file.get("apps")?.as_object()?.len()));
         PluginSummary {
             name: self.name.clone(),
             path: self.root.to_string_lossy().to_string(),
-            enabled,
+            enabled: Some(enabled),
             apps: apps.unwrap_or(0),
         }
     }
@@ -217,6 +241,7 @@ fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugi
     // Only its presence matters. The file holds credentials and is never read.
     let signed_in = home.join(".codex/auth.json").is_file();
     let mut plugins = Vec::new();
+    let mut summaries = Vec::new();
     for (id, plugin) in at(config, &["plugins"])
         .and_then(Value::as_table)
         .into_iter()
@@ -236,15 +261,13 @@ fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugi
             continue;
         };
         let enabled = !is(plugin, &["enabled"], false);
-        context.plugins.push(found.summary(enabled));
+        summaries.push(found.summary(enabled));
         if enabled {
             plugins.push(found);
         }
     }
     if signed_in {
-        context
-            .plugins
-            .extend(remote.iter().map(|plugin| plugin.summary(true)));
+        summaries.extend(remote.iter().map(|plugin| plugin.summary(true)));
         plugins.extend(remote);
     } else if !remote.is_empty() {
         context.unknown.push(UnknownSource {
@@ -255,10 +278,125 @@ fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugi
             path: None,
         });
     }
-    context
-        .plugins
-        .sort_by_key(|plugin| plugin.name.to_lowercase());
+    summaries.sort_by_key(|plugin| plugin.name.to_lowercase());
+    context.plugins = Some(summaries);
     plugins
+}
+
+// ── Hooks ──────────────────────────────────────────────────────────
+
+fn hooks(
+    home: &Path,
+    project: Option<&Project>,
+    config: &Value,
+    plugins: &[Plugin],
+    context: &mut AgentContext,
+) -> Vec<Hook> {
+    let turned_off = is(config, &["features", "hooks"], false);
+    let state = at(config, &["hooks", "state"]).and_then(Value::as_table);
+    let mut found = Vec::new();
+    let mut read = |value: serde_json::Value, source: hooks::Source| {
+        let mut rows = Vec::new();
+        for (event, groups) in value.as_object().into_iter().flatten() {
+            for (group_index, group) in groups.as_array().into_iter().flatten().enumerate() {
+                let handlers = group.get("hooks").and_then(|value| value.as_array());
+                for (index, handler) in handlers.into_iter().flatten().enumerate() {
+                    if rows.len() >= hooks::MOST {
+                        break;
+                    }
+
+                    let matcher = group.get("matcher");
+                    let one =
+                        serde_json::json!({ event: [{ "matcher": matcher, "hooks": [handler] }] });
+                    // Codex asks once for each command, and writes the answer under this name.
+                    let place = format!("{}:{group_index}:{index}", snake_case(event));
+                    let answer = [source.path.to_path_buf(), real(source.path)]
+                        .iter()
+                        .find_map(|path| state?.get(&format!("{}:{place}", path.display())));
+                    let mut hook = hooks::collect(&one, hooks::Shape::Events, &source);
+                    for hook in &mut hook {
+                        let off = answer.is_some_and(|answer| is(answer, &["enabled"], false));
+                        let approved = answer
+                            .and_then(|answer| answer.get("trusted_hash")?.as_str())
+                            .is_some_and(|hash| !hash.is_empty());
+                        if turned_off || off {
+                            hooks::turn_off(hook);
+                        } else if hook.state != LoadState::Blocked
+                            && source.plugin.is_none()
+                            && !approved
+                        {
+                            hook.state = LoadState::Blocked;
+                            hook.reason = Some(Reason::NeedsApproval);
+                        }
+                    }
+                    rows.extend(hook);
+                }
+            }
+        }
+        found.extend(rows);
+    };
+
+    let mut dirs = vec![(home.join(".codex"), Origin::Personal, None)];
+    if let Some(project) = project {
+        let root = project.git_root.as_deref().unwrap_or(&project.cwd);
+        if root != home {
+            let trusted = trusted(project, config);
+            let gate = (!trusted).then_some(Reason::Untrusted);
+            dirs.push((root.join(".codex"), Origin::Project, gate));
+        }
+    }
+    for (dir, origin, gate) in dirs {
+        let path = dir.join("hooks.json");
+        match sources::json(&path) {
+            Ok(Some(value)) => read(
+                value.get("hooks").cloned().unwrap_or_default(),
+                hooks::Source::new(home, &path, origin, project).gate(gate),
+            ),
+            Ok(None) => {}
+            Err(()) => unreadable(context, Section::Hooks, &path),
+        }
+        let path = dir.join("config.toml");
+        let listed = match toml_file(&path) {
+            Ok(Some(file)) => file.get("hooks").cloned(),
+            _ => None,
+        };
+        if let Some(value) = listed.and_then(|value| serde_json::to_value(value).ok()) {
+            read(
+                value,
+                hooks::Source::new(home, &path, origin, project).gate(gate),
+            );
+        }
+    }
+    for plugin in plugins {
+        let named = plugin.manifest.get("hooks").and_then(|path| path.as_str());
+        let Some(path) = inside(&plugin.root, named.unwrap_or("hooks/hooks.json")) else {
+            continue;
+        };
+        if let Ok(Some(value)) = sources::json(&path) {
+            let source = hooks::Source::new(home, &path, Origin::Plugin, project)
+                .plugin(&plugin.name, &plugin.root)
+                .gate(Some(Reason::AsksFirst));
+            read(value.get("hooks").cloned().unwrap_or_default(), source);
+        }
+    }
+    hooks::arranged(found)
+}
+
+fn snake_case(event: &str) -> String {
+    let mut name = String::new();
+    for ch in event.chars() {
+        if ch.is_ascii_uppercase() && !name.is_empty() {
+            name.push('_');
+        }
+        name.push(ch.to_ascii_lowercase());
+    }
+    name
+}
+
+fn trusted(project: &Project, config: &Value) -> bool {
+    project.keys().iter().any(|key| {
+        at(config, &["projects", key, "trust_level"]).and_then(Value::as_str) == Some("trusted")
+    })
 }
 
 // ── Skills ─────────────────────────────────────────────────────────
@@ -409,12 +547,9 @@ fn skills(
             .get("skills")
             .and_then(|value| value.as_str())
             .unwrap_or("skills");
-        skills.add_directory(
-            &plugin.root.join(dir),
-            Origin::Plugin,
-            Some(plugin),
-            SKILL_DEPTH,
-        );
+        if let Some(dir) = inside(&plugin.root, dir) {
+            skills.add_directory(&dir, Origin::Plugin, Some(plugin), SKILL_DEPTH);
+        }
     }
     if !is(config, &["skills", "bundled", "enabled"], false) {
         skills.add_directory(&own.join(".system"), Origin::Builtin, None, SKILL_DEPTH);
@@ -442,11 +577,10 @@ fn mcp(
     let mut found: BTreeMap<String, Server> = BTreeMap::new();
     for plugin in plugins {
         let declared = plugin.manifest.get("mcpServers");
-        let path = plugin.root.join(
-            declared
-                .and_then(|value| value.as_str())
-                .unwrap_or(".mcp.json"),
-        );
+        let named = declared.and_then(|value| value.as_str());
+        let Some(path) = inside(&plugin.root, named.unwrap_or(".mcp.json")) else {
+            continue;
+        };
         let file = sources::json(&path).ok().flatten().unwrap_or_default();
         let servers = declared
             .and_then(|value| value.as_object())
@@ -491,9 +625,7 @@ fn mcp(
 
     let mut untrusted = Vec::new();
     if let Some(project) = project {
-        let trusted = project.keys().iter().any(|key| {
-            at(config, &["projects", key, "trust_level"]).and_then(Value::as_str) == Some("trusted")
-        });
+        let trusted = trusted(project, config);
         let mut folders = project.in_repository();
         folders.reverse();
         for dir in folders.into_iter().filter(|dir| *dir != home) {

@@ -57,29 +57,31 @@ See which tools have each MCP server configured, or browse tool by tool. When so
 
 ![Modus dashboard](docs/assets/dashboard_en.png)
 
-| Tool | Rules | Skills | MCP | Configs |
-| --- | :---: | :---: | :---: | :---: |
-| Antigravity | ✓ | ✓ | ✓ | ✓ |
-| Claude Code | ✓ | ✓ | ✓ | ✓ |
-| CodeBuddy | ✓ | ✓ | ✓ | ✓ |
-| Codex | ✓ | ✓ | ✓ | ✓ |
-| DeepSeek Harness (dsh) | ✓ | ✓ | ✓ | ✓ |
-| GitHub Copilot | ✓ | ✓ | ✓ | ✓ |
-| Grok Build (formerly Cursor) | ✓ | ✓ | ✓ | ✓ |
-| Hermes Agent | ✓ | ✓ | ✓ | ✓ |
-| Kimi Code | ✓ | ✓ | ✓ | ✓ |
-| Kiro | ✓ | ✓ | ✓ | ✓ |
-| MiniMax Code | ✓ | ✓ | ✓ | ✓ |
-| OpenClaw | ✓ | ✓ | ✓ | ✓ |
-| OpenCode | ✓ | ✓ | ✓ | ✓ |
-| Pi Agent | ✓ | ✓ | ✓ | ✓ |
-| Qoder | ✓ | ✓ | ✓ | ✓ |
-| Qoder CN | ✓ | ✓ | ✓ | ✓ |
-| TRAE | ✓ | ✓ | ✓ | ✓ |
-| TRAE CN | ✓ | ✓ | ✓ | ✓ |
-| WorkBuddy | ✓ | ✓ | ✓ | ✓ |
-| WorkBuddy AI | ✓ | ✓ | ✓ | ✓ |
-| ZCode | ✓ | ✓ | ✓ | ✓ |
+| Tool | Rules | Skills | MCP | Configs | Agents (1.0.18) |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Antigravity | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| Claude Code | ✓ | ✓ | ✓ | ✓ | ✓ |
+| CodeBuddy | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ | ✓ | ✓ | ✓ |
+| DeepSeek Harness (dsh) | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| GitHub Copilot | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Grok Build (formerly Cursor) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Hermes Agent | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kimi Code | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kiro | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| MiniMax Code | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OpenClaw | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OpenCode | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Pi Agent | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Qoder | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| Qoder CN | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| TRAE | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| TRAE CN | ✓ | ✓ | ✓ | ✓ | ✓\* |
+| WorkBuddy | ✓ | ✓ | ✓ | ✓ | ✓ |
+| WorkBuddy AI | ✓ | ✓ | ✓ | ✓ | ✓ |
+| ZCode | ✓ | ✓ | ✓ | ✓ | ✓\* |
+
+\* Based on official documentation or files that ship with the app, not yet confirmed by running the agent.
 
 - **Rules** means the tool can receive your global rules. **MCP** and **Configs** mean you can view and edit existing entries or files. For DeepSeek Harness, this covers the static MCP entries Modus can locate. WorkBuddy and WorkBuddy AI store rules per account, so choose a file in Settings if Modus cannot identify the current one.
 - You can add other tools by path in Settings. Windsurf and Devin Desktop are not supported at the moment.

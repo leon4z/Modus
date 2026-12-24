@@ -2,11 +2,11 @@
 //! Checked against Claude Code 2.1.355 with an isolated home. Folder names, not display names,
 //! identify a skill, and settings are read from the start folder only.
 
-use super::projects::Project;
+use super::projects::{guarded, inside, Project};
 use super::sources::{self, document, entries, files_below, item, json, link_target, real, tokens};
 use super::{
-    AgentContext, ContextItem, LoadState, Origin, PluginSummary, Reason, Section, UnknownReason,
-    UnknownSource,
+    hooks, AgentContext, ContextItem, Hook, LoadState, Origin, PluginSummary, Reason, Section,
+    UnknownReason, UnknownSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,14 +24,30 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     let settings = Settings::load(home, project, &mut context);
     rules(home, project, &settings, &mut context);
     let (plugins, summaries) = plugins(home, project, &settings);
-    context.plugins = summaries;
+    context.plugins = Some(summaries);
+    context.hooks = Some(hooks(home, project, &settings, &plugins));
     skills(home, shared, project, &settings, &plugins, &mut context);
     mcp(home, project, &settings, &plugins, &mut context);
     if Path::new(MANAGED_DIR).exists() {
-        for section in [Section::Rules, Section::Skills, Section::Mcp] {
+        for section in [
+            Section::Rules,
+            Section::Skills,
+            Section::Mcp,
+            Section::Hooks,
+        ] {
             context.unsure(section, UnknownReason::ManagedSettings);
         }
     }
+    context
+}
+
+/// Hooks and plugins only, for the home page.
+pub(super) fn extras(home: &Path) -> AgentContext {
+    let mut context = AgentContext::default();
+    let settings = Settings::load(home, None, &mut context);
+    let (plugins, summaries) = plugins(home, None, &settings);
+    context.hooks = Some(hooks(home, None, &settings, &plugins));
+    context.plugins = Some(summaries);
     context
 }
 
@@ -61,7 +77,12 @@ impl Settings {
                 Value::Null
             }
         };
-        let all = [Section::Rules, Section::Skills, Section::Mcp];
+        let all = [
+            Section::Rules,
+            Section::Skills,
+            Section::Mcp,
+            Section::Hooks,
+        ];
         let user = read(home.join(".claude/settings.json"), &all);
         let mut inside = |name: &str| match project {
             Some(project) if project.cwd != home => read(project.cwd.join(name), &all),
@@ -378,17 +399,19 @@ fn plugins(
                 };
                 applies.then(|| install.get("installPath")?.as_str())?
             })?;
-            let name = id.split('@').next().unwrap_or(&id).to_string();
+            let name = hooks::name(id.split('@').next().unwrap_or(&id));
             summaries.push(PluginSummary {
                 name: name.clone(),
                 path: root.to_string(),
-                enabled,
+                enabled: Some(enabled),
                 apps: 0,
             });
-            if !enabled {
+            let root = PathBuf::from(root);
+            // Reading a folder macOS guards would raise a permission prompt.
+            let chosen = project.is_some_and(|project| root.starts_with(&project.cwd));
+            if !enabled || (!chosen && guarded(home, &root)) {
                 return None;
             }
-            let root = PathBuf::from(root);
             let manifest = json(&root.join(".claude-plugin/plugin.json"))
                 .ok()
                 .flatten()
@@ -401,6 +424,72 @@ fn plugins(
         })
         .collect();
     (plugins, summaries)
+}
+
+// ── Hooks ──────────────────────────────────────────────────────────
+
+fn hooks(
+    home: &Path,
+    project: Option<&Project>,
+    settings: &Settings,
+    plugins: &[Plugin],
+) -> Vec<Hook> {
+    let mut found = Vec::new();
+    let mut read = |value: &Value, source: hooks::Source| {
+        let listed = value.get("hooks").unwrap_or(&Value::Null);
+        found.extend(hooks::collect(listed, hooks::Shape::Events, &source));
+    };
+    let path = home.join(".claude/settings.json");
+    read(
+        &settings.user,
+        hooks::Source::new(home, &path, Origin::Personal, project),
+    );
+    if let Some(project) = project {
+        let layers = [
+            (&settings.project, ".claude/settings.json"),
+            (&settings.local, ".claude/settings.local.json"),
+        ];
+        for (value, name) in layers {
+            let path = project.cwd.join(name);
+            // A folder above may be the trusted one, so a missing record settles nothing.
+            let gate = (!settings.trusted()).then_some(Reason::AsksFirst);
+            read(
+                value,
+                hooks::Source::new(home, &path, Origin::Project, Some(project)).gate(gate),
+            );
+        }
+    }
+    for plugin in plugins {
+        let mut files = vec![plugin.root.join("hooks/hooks.json")];
+        match plugin.manifest.get("hooks") {
+            Some(Value::Object(_)) => {
+                let path = plugin.root.join(".claude-plugin/plugin.json");
+                let source = hooks::Source::new(home, &path, Origin::Plugin, project)
+                    .plugin(&plugin.name, &plugin.root);
+                read(&plugin.manifest, source);
+            }
+            other => files.extend(
+                strings(other)
+                    .iter()
+                    .filter_map(|file| inside(&plugin.root, file)),
+            ),
+        }
+        let mut seen = HashSet::new();
+        for path in files.iter().filter(|path| seen.insert(real(path))) {
+            let value = json(path).ok().flatten().unwrap_or(Value::Null);
+            let source = hooks::Source::new(home, path, Origin::Plugin, project)
+                .plugin(&plugin.name, &plugin.root);
+            read(&value, source);
+        }
+    }
+    let off = settings
+        .layers()
+        .iter()
+        .any(|layer| flag(layer, "disableAllHooks"));
+    if off {
+        found.iter_mut().for_each(hooks::turn_off);
+    }
+    hooks::arranged(found)
 }
 
 // ── Skills ─────────────────────────────────────────────────────────
@@ -580,7 +669,9 @@ fn skills(
         let mut dirs = vec!["skills".to_string()];
         dirs.extend(strings(plugin.manifest.get("skills")));
         for dir in dirs {
-            let dir = plugin.root.join(dir);
+            let Some(dir) = inside(&plugin.root, &dir) else {
+                continue;
+            };
             let file = dir.join("SKILL.md");
             if file.is_file() {
                 skills.add(&file_name(&real(&dir)), &dir, &file, Origin::Plugin);
@@ -593,7 +684,9 @@ fn skills(
             dirs.push("commands".into());
         }
         for dir in dirs {
-            skills.add_commands(&plugin.root.join(dir), Origin::Plugin);
+            if let Some(dir) = inside(&plugin.root, &dir) {
+                skills.add_commands(&dir, Origin::Plugin);
+            }
         }
         for entry in &mut own {
             entry.plugin = Some(plugin.name.clone());
@@ -740,7 +833,9 @@ fn plugin_servers(plugin: &Plugin) -> Vec<(String, Value, PathBuf)> {
         }
         other => {
             for file in strings(other) {
-                let path = plugin.root.join(file);
+                let Some(path) = inside(&plugin.root, &file) else {
+                    continue;
+                };
                 if real(&path) != real(&default) {
                     read(path);
                 }
