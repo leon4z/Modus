@@ -4,9 +4,9 @@
 
 # Modus
 
-**一个地方，管理你的 AI 工作方式**
+**让每个 Agent，都按你的方式工作**
 
-Claude Code、Codex、Cursor 等 21 个工具的规则、技能、MCP 和配置，都在这里。
+你的规则、技能和 MCP，在 Claude Code、Codex、Cursor 等 21 个工具里统一管理。
 
 [![版本](https://img.shields.io/github/v/release/leon4z/Modus?label=%E7%89%88%E6%9C%AC&color=blue)](https://github.com/leon4z/Modus/releases/latest)
 [![MIT 许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)

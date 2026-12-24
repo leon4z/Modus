@@ -4,9 +4,9 @@
 
 # Modus
 
-**One place to manage how you work with AI**
+**Make every agent work your way**
 
-Rules, Skills, MCP and configs for Claude Code, Codex, Cursor and 18 more tools, all here.
+Manage your rules, Skills and MCP in one place, across Claude Code, Codex, Cursor and 18 more tools.
 
 [![version](https://img.shields.io/github/v/release/leon4z/Modus?label=version&color=blue)](https://github.com/leon4z/Modus/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
