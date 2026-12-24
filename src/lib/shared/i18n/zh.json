@@ -290,7 +290,6 @@
   "skills.viewer.source_changed": "文件已被其他程序修改或移除，草稿已保留。请先复制需要的内容，再取消编辑以重新加载。",
   "skills.viewer.edit": "编辑",
   "skills.viewer.translation_action": "翻译 Markdown",
-  "skills.viewer.translation_target": "选择目标语言",
   "skills.viewer.translation_target_zh": "译为中文",
   "skills.viewer.translation_target_en": "译为英文",
   "skills.viewer.translating": "翻译中...",

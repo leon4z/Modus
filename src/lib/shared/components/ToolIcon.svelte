@@ -35,13 +35,14 @@
    * cannot inherit the app's currentColor.
    * opticalScale offsets the transparent margin in macOS app icons.
    * darkOutline keeps black tiles visible on the dark theme.
-   * @type {Record<string, { src?: string, light?: string, dark?: string, alt: string, variant: "color" | "theme-pair", opticalScale?: number, darkOutline?: boolean }>}
+   * lightShadow keeps white tiles visible on the light theme.
+   * @type {Record<string, { src?: string, light?: string, dark?: string, alt: string, variant: "color" | "theme-pair", opticalScale?: number, darkOutline?: boolean, lightShadow?: boolean }>}
    */
   const brandIcons = {
     openclaw: { src: openclawIcon, alt: "OpenClaw Logo", variant: "color" },
-    codex: { src: codexIcon, alt: "Codex Logo", variant: "color" },
+    codex: { src: codexIcon, alt: "Codex Logo", variant: "color", lightShadow: true },
     "antigravity-2": { src: antigravityIcon, alt: "Antigravity Logo", variant: "color" },
-    "deepseek-harness": { src: deepSeekHarnessIcon, alt: "DeepSeek Harness Logo", variant: "color", opticalScale: 1.24 },
+    "deepseek-harness": { src: deepSeekHarnessIcon, alt: "DeepSeek Harness Logo", variant: "color", opticalScale: 1.24, lightShadow: true },
     cursor: {
       light: cursorIconLight,
       dark: cursorIconDark,
@@ -78,8 +79,8 @@
       alt: "Hermes Agent Logo",
       variant: "theme-pair",
     },
-    "kimi-code": { src: kimiCodeIcon, alt: "Kimi Code Logo", variant: "color", opticalScale: 1.24 },
-    "minimax-code": { src: miniMaxCodeIcon, alt: "MiniMax Code Logo", variant: "color", opticalScale: 1.24 },
+    "kimi-code": { src: kimiCodeIcon, alt: "Kimi Code Logo", variant: "color", opticalScale: 1.24, lightShadow: true },
+    "minimax-code": { src: miniMaxCodeIcon, alt: "MiniMax Code Logo", variant: "color", opticalScale: 1.24, lightShadow: true },
     zcode: { src: zcodeIcon, alt: "ZCode Logo", variant: "color", opticalScale: 1.24, darkOutline: true },
     kiro: { src: kiroIcon, alt: "Kiro Logo", variant: "color" },
     "pi-agent": { src: piAgentIcon, alt: "Pi Agent Logo", variant: "color", darkOutline: true },
@@ -101,7 +102,7 @@
       <img class="brand-icon brand-icon--light" src={brandIcon.light} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" />
       <img class="brand-icon brand-icon--dark" src={brandIcon.dark} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" />
     {:else}
-      <img class="brand-icon brand-icon--single" class:brand-icon--dark-outline={brandIcon.darkOutline} src={brandIcon.src} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" style:transform={brandIcon.opticalScale ? `scale(${brandIcon.opticalScale})` : undefined} />
+      <img class="brand-icon brand-icon--single" class:brand-icon--dark-outline={brandIcon.darkOutline} class:brand-icon--light-shadow={brandIcon.lightShadow} src={brandIcon.src} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" style:transform={brandIcon.opticalScale ? `scale(${brandIcon.opticalScale})` : undefined} />
     {/if}
   {:else}
     <!-- Fallback default tool icon -->
@@ -127,6 +128,12 @@
   }
   :global([data-theme="dark"]) .brand-icon--dark {
     display: block;
+  }
+  .brand-icon--light-shadow {
+    filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.22));
+  }
+  :global([data-theme="dark"]) .brand-icon--light-shadow {
+    filter: none;
   }
   :global([data-theme="dark"]) .brand-icon--dark-outline {
     filter: drop-shadow(0 0 0.5px rgba(255, 255, 255, 0.7)) drop-shadow(0 0 0.5px rgba(255, 255, 255, 0.7));

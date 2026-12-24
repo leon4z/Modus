@@ -31,6 +31,7 @@
   import { revealInFinder } from "$lib/shared/api/openFile.js";
   import { getSkillInventory, invalidateSkillInventory } from "$lib/features/skills/queries/skillInventoryQuery.js";
   import { entryMode, hasDuplicateSources, normalizeSkillStatus, parseOperationPreview, statusToInstallMode } from "$lib/features/skills/domain/skillDomain.js";
+  import { translationTargetFor } from "$lib/features/skills/domain/translationTarget.js";
   import { detectedTools, managedTools, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { buildFileWorkspaceSearchGroups } from "$lib/shared/utils/fileWorkspaceSearch.js";
@@ -103,7 +104,6 @@
   let skillSearchAnchor = $state(/** @type {HTMLDivElement | undefined} */ (undefined));
   let skillSearchLoadKey = "";
   let skillSearchLoadId = 0;
-  let translationMenuOpen = $state(false);
   let translatingFile = $state(false);
   let translationRequest = 0;
   let translationResult = $state(/** @type {{ content: string, targetLanguage: string } | null} */ (null));
@@ -157,6 +157,8 @@
   let isTranslationView = $derived(Boolean(translationResult));
   let translationProviderEnabled = $derived($translationProviderState.enabled === true);
   let canTranslateCurrentSkillFile = $derived(translationProviderEnabled && isMarkdown && hasLoadedFileContent && !editingFile && !loadingContent && !isTranslationView);
+  let translationTarget = $derived(canTranslateCurrentSkillFile ? translationTargetFor(fileContent) : "zh-CN");
+  let translationLabel = $derived($t(translationTarget === "en" ? "skills.viewer.translation_target_en" : "skills.viewer.translation_target_zh"));
   let skillSearchFiles = $derived(displayableSkillFiles(fileTree).map((/** @type {any} */ file) => ({
     id: file.relative_path,
     label: fileTreeLabel(file.relative_path),
@@ -875,7 +877,6 @@
   function clearTranslationResult() {
     translationRequest += 1;
     translatingFile = false;
-    translationMenuOpen = false;
     translationResult = null;
     translationError = null;
   }
@@ -1134,7 +1135,7 @@
   $effect(() => {
     if (activeTab !== "install") sourceMenu = null;
     if (activeTab === "content") return;
-    if (translatingFile || translationResult || translationMenuOpen || translationError) clearTranslationResult();
+    if (translatingFile || translationResult || translationError) clearTranslationResult();
     if (!skillSearchOpen && !skillSearchQuery) return;
     skillSearchOpen = false;
     skillSearchResultsOpen = false;
@@ -1144,7 +1145,7 @@
 
   $effect(() => {
     if (translationProviderEnabled) return;
-    if (translatingFile || translationResult || translationMenuOpen || translationError) clearTranslationResult();
+    if (translatingFile || translationResult || translationError) clearTranslationResult();
   });
 
   $effect(() => {
@@ -1226,7 +1227,6 @@
   /** @param {string} targetLanguage */
   async function translateCurrentFile(targetLanguage) {
     if (!canTranslateCurrentSkillFile || translatingFile) return;
-    translationMenuOpen = false;
     translationError = null;
     translatingFile = true;
     const request = ++translationRequest;
@@ -2717,38 +2717,17 @@
                   />
                 {/if}
                 {#if canTranslateCurrentSkillFile}
-                  <div class="translation-action-wrap">
+                  <Tooltip label={translationLabel} placement="bottom">
                     <button
                       type="button"
                       class="file-viewer-btn translation-toolbar-btn"
-                      class:translation-toolbar-btn--active={translationMenuOpen}
-                      aria-label={$t("skills.viewer.translation_action")}
-                      aria-pressed={translationMenuOpen}
-                      onclick={() => (translationMenuOpen = !translationMenuOpen)}
+                      aria-label={translationLabel}
+                      onclick={() => translateCurrentFile(translationTarget)}
                       disabled={translatingFile}
                     >
                       <Languages size={14} />
                     </button>
-                    {#if translationMenuOpen}
-                      <div class="translation-menu" role="menu" aria-label={$t("skills.viewer.translation_target")}>
-                        <div class="translation-mode-label" role="presentation">
-                          {$t("settings.translation.mode." + $translationProviderState.mode)}
-                          {#if $translationProviderState.mode === "free-online"}
-                            · {$t("settings.translation.online." + $translationProviderState.online.strategy)}
-                            <span class="translation-recipients">
-                              {$translationProviderState.online.services.map((id) => $t("settings.translation.service." + id)).join(" · ")}
-                            </span>
-                          {/if}
-                        </div>
-                        <button type="button" role="menuitem" onclick={() => translateCurrentFile("zh-CN")}>
-                          {$t("skills.viewer.translation_target_zh")}
-                        </button>
-                        <button type="button" role="menuitem" onclick={() => translateCurrentFile("en")}>
-                          {$t("skills.viewer.translation_target_en")}
-                        </button>
-                      </div>
-                    {/if}
-                  </div>
+                  </Tooltip>
                 {/if}
                 {#if translatingFile}
                   <span class="file-viewer-inline-status">{$t("skills.viewer.translating")}</span>
@@ -3410,11 +3389,6 @@
   .translation-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .translation-notice > :global(svg) { flex-shrink: 0; color: var(--color-danger); }
   .translation-notice button { flex-shrink: 0; min-height: 26px; font-weight: 500; }
-  .translation-action-wrap {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-  }
   :global(.file-viewer-actions .translation-toolbar-btn) {
     width: 30px;
     min-width: 30px;
@@ -3424,47 +3398,6 @@
     background: var(--toolbar-control-active);
     color: var(--color-text-main);
     box-shadow: inset 0 0 0 1px var(--toolbar-control-border-active);
-  }
-  .translation-menu {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    z-index: 20;
-    min-width: 118px;
-    padding: 4px;
-    border-radius: 12px;
-    background: var(--bg-menu);
-    box-shadow: var(--shadow-popover);
-  }
-  .translation-mode-label {
-    padding: 4px 9px 6px;
-    font-size: 11px;
-    color: var(--color-text-muted);
-    white-space: nowrap;
-  }
-  .translation-recipients {
-    display: block;
-    max-width: 235px;
-    margin-top: 4px;
-    white-space: normal;
-    line-height: 1.5;
-  }
-  .translation-menu button {
-    width: 100%;
-    min-height: 28px;
-    padding: 0 9px;
-    border: none;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--color-text-main);
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .translation-menu button:hover,
-  .translation-menu button:focus-visible {
-    background: var(--bg-hover);
-    outline: none;
   }
   .skill-viewer-search-anchor {
     flex: 0 1 260px;

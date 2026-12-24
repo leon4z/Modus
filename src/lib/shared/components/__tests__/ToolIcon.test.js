@@ -154,6 +154,15 @@ describe("ToolIcon", () => {
     expect(toolIconSource).toContain(':global([data-theme="dark"]) .brand-icon--dark-outline');
   });
 
+  it("adds a shadow only to white tiles on the light theme", () => {
+    const shadowed = ["codex", "deepseek-harness", "kimi-code", "minimax-code", "codebuddy", "zcode"].filter((toolId) => {
+      const { container } = render(ToolIcon, { props: { toolId, size: 18 } });
+      return container.querySelector(".brand-icon--light-shadow");
+    });
+    expect(shadowed).toEqual(["codex", "deepseek-harness", "kimi-code", "minimax-code"]);
+    expect(toolIconSource).toContain(':global([data-theme="dark"]) .brand-icon--light-shadow');
+  });
+
   it("uses the neutral unknown-tool fallback for unrecognized tools", () => {
     const { container } = render(ToolIcon, {
       props: {

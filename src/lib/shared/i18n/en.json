@@ -290,7 +290,6 @@
   "skills.viewer.source_changed": "This file was changed or removed by another program. Your draft is still here. Copy what you need, then cancel editing to reload.",
   "skills.viewer.edit": "Edit",
   "skills.viewer.translation_action": "Translate Markdown",
-  "skills.viewer.translation_target": "Choose target language",
   "skills.viewer.translation_target_zh": "Translate to Chinese",
   "skills.viewer.translation_target_en": "Translate to English",
   "skills.viewer.translating": "Translating...",
