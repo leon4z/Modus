@@ -116,6 +116,21 @@ describe("SkillsModule local-source behavior", () => {
     vi.useRealTimers();
   });
 
+  it("adds the folder name when two skills show the same title", async () => {
+    const skill = (name, display_name) => ({
+      name, display_name, description: "", path: `/skills/${name}`,
+      tool_statuses: [{ tool_id: "codex", status: "installed", path: `/codex/${name}` }],
+    });
+    inventoryMocks.getSkillInventory.mockResolvedValue({
+      skills: [skill("computer-use", "orca-computer-use"), skill("orca-computer-use", "orca-computer-use"), skill("demo", "Demo Skill")],
+    });
+    render(SkillsModule);
+
+    expect(await screen.findAllByText("orca-computer-use")).toHaveLength(2);
+    expect(screen.getByText("Folder: computer-use")).toBeInTheDocument();
+    expect(screen.queryAllByText(/^Folder:/)).toHaveLength(1);
+  });
+
   it("renders only present tool icons in local, link, direct order", async () => {
     const local = { path: "/codex/demo", status: "variant_installed_copy", path_origin: "tool" };
     const direct = { path: "/shared/demo", status: "direct_read", path_origin: "generic" };
@@ -126,7 +141,7 @@ describe("SkillsModule local-source behavior", () => {
     render(SkillsModule);
     await screen.findByRole("button", { name: /demo/ });
     await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
-    const card = await screen.findByRole("button", { name: /demo Local copy · Direct access/ });
+    const card = await screen.findByRole("button", { name: /demo Installed separately · Reads shared folder/ });
     expect([...card.querySelectorAll("[data-mode]")].map(node => node.dataset.mode)).toEqual(["local", "direct"]);
   });
 
@@ -146,7 +161,7 @@ describe("SkillsModule local-source behavior", () => {
     const unused = await screen.findByRole("button", { name: /apple.*Unused/ });
     const used = screen.getByRole("button", { name: /zebra/ });
     expect(unused.compareDocumentPosition(used)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(used.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^1 tools · 1 direct · 0 linked\n/);
+    expect(used.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^1 tools · 1 reading shared folder · 0 symlinked\n/);
   });
 
   it("keeps differences next to the title and the description below the tool icons", async () => {
@@ -778,7 +793,7 @@ describe("SkillsModule local-source behavior", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     expect(await screen.findAllByRole("button", { name: "helper" })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "shell" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "generic Direct access" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "generic Reads shared folder" })).toBeVisible();
   });
 
   it("collapses duplicate tool entries and surfaces same-name source warnings", async () => {

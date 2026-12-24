@@ -6,6 +6,9 @@
 - Tool icons are easier to tell apart. DeepSeek Harness now matches the size of the others, Pi has a light outline on the dark theme, and icons with a white background have a soft shadow on the light theme.
 - Translating a Skill document now takes one click. Chinese documents become English, and all others become Chinese. The button shows progress, and system translation opens a window only when macOS needs to download languages.
 - Adding a Skill to a tool takes fewer clicks. If there is only one way to add it, Add goes straight to the confirmation, which now says whether Modus creates a link or a copy and where it comes from.
+- The labels for how a tool uses a Skill now say where it comes from: Reads shared folder, Symlink or Installed separately.
+- When two Skills show the same name, the list adds the folder name so you can tell them apart.
+- Lists now fade out under the tool selector as you scroll, instead of being cut off in a hard line.
 - If you added a custom tool named "Kimi Code", "MiniMax Code" or "ZCode", the built-in tool may replace it, and its custom paths are not kept. Note them down before updating. The tool's own files are not affected.
 
 ## 1.0.16 - 2026-12-23

@@ -1506,8 +1506,8 @@ describe("SkillViewer local-source behavior", () => {
 
     expect(screen.queryByRole("button", { name: "处理异常" })).toBeNull();
     expect(apiMocks.previewCleanupDuplicateSkillSources).not.toHaveBeenCalled();
-    const copy = screen.getByRole("img", {name:/^独立副本/});
-    expect(within(copy.closest(".tool-status-item")).getByRole("img", {name:/^共享直读/})).toBeVisible();
+    const copy = screen.getByRole("img", {name:/^独立安装/});
+    expect(within(copy.closest(".tool-status-item")).getByRole("img", {name:/^读取共享目录/})).toBeVisible();
   });
 
   it("installs shared-directory sources by symlink", async () => {
@@ -2234,8 +2234,8 @@ describe("SkillViewer local-source behavior", () => {
     ]});
     const skillClientLabels = new Map([["codex", new Map([[sources[0].path, "APP / IDE / CLI"], [sources[1].path, "CLI"]])]]);
     render(SkillViewer,{skill,skillClientLabels,initialTab:"install",onClose:vi.fn()});
-    const linked = await screen.findByRole("img", {name:/^链接安装/});
-    expect(within(linked.closest(".tool-status-item")).getByRole("img", {name:/^共享直读/})).toBeVisible();
+    const linked = await screen.findByRole("img", {name:/^软链接/});
+    expect(within(linked.closest(".tool-status-item")).getByRole("img", {name:/^读取共享目录/})).toBeVisible();
     expect(screen.getByRole("button", { name: "查看" })).toBeVisible();
     expect(screen.getByRole("button", { name: "在 Finder 中显示" })).toBeVisible();
     expect(screen.queryByRole("button",{name:"处理异常"})).toBeNull();

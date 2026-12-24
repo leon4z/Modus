@@ -210,7 +210,7 @@
 
   .card-body { flex: 1; min-width: 0; }
   .card-heading { display: flex; align-items: center; gap: 7px; min-height: 20px; }
-  .card-heading .card-note { flex-shrink: 1; }
+  .card-heading .card-note { flex-shrink: 1; max-width: 260px; }
   .card-heading > :global(.tooltip-host) { flex: none; }
   .card-indicators { display: flex; align-items: center; flex: none; margin-left: auto; }
   .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

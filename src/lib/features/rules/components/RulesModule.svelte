@@ -3809,8 +3809,6 @@
     padding-bottom: 20px;
   }
   .rules-pinned-toolbar {
-    position: relative;
-    z-index: 3;
     gap: 10px;
     padding-top: 14px;
     max-height: none;

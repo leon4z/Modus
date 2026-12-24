@@ -53,8 +53,10 @@ When a tool has Skill directories for different clients, [client labels](./setti
 
 ## Using a Skill in another tool
 
-- **Direct access** lets a compatible tool read the shared directory without installation.
-- **Install** creates a symbolic link in the target tool’s directory. Edits to the shared source are visible through the link.
+Click **Add** beside the tool in **Manage**. If both ways of adding are available, choose one from the menu.
+
+- **Reads shared folder** means a compatible tool finds the Skill in the shared directory on its own. You do not need to add it.
+- **Link Shared Directory** creates a symbolic link in the target tool’s directory. Edits to the shared source are visible through the link.
 - **Copy from another tool** creates an independent copy from a recognized tool’s own Skill folder. Shared folders and links to them cannot serve as the copy source.
 
 Use **Copy to shared folder** to keep the original tool folder and create a separate shared copy. You can compare the two at any time. Editing one copy leaves the other unchanged.

@@ -1297,9 +1297,25 @@ textarea.text-field {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  position: relative;
+  z-index: 3;
   padding: 16px 20px 0;
   background: var(--bg-main);
   box-sizing: border-box;
+}
+/* Fades scrolled content out under the selector. It covers only the blank 16px top padding of
+   .view-scroll-content, so nothing changes at rest, and stops short of the scrollbar.
+   ::before keeps it below the selector's outline and shadow; a negative z-index does not paint
+   over the scroll area in WebKit. */
+.view-pinned-toolbar::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 16px;
+  height: 16px;
+  background: linear-gradient(to bottom, var(--bg-main) 25%, transparent);
+  pointer-events: none;
 }
 /* Level 2: tool selector controls */
 .level2-tabs { display: flex; column-gap: 8px; row-gap: 8px; margin-top: 10px; flex-wrap: wrap; }

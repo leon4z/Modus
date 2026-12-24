@@ -785,6 +785,26 @@
   }
 
   let toolSkillsForDisplay = $derived(groupToolSkillsForDisplay(visibleToolId === currentToolId ? skills : []));
+
+  // Skills are grouped by folder but titled by the name in SKILL.md, so two folders can look
+  // identical. Counted before search and filters so the label does not come and go.
+  let repeatedTitles = $derived.by(() => {
+    const seen = new Set();
+    const repeated = new Set();
+    for (const item of skillsTab === "overview" ? skillsOverview : skillsTab === "common" ? genericSkills : toolSkillsForDisplay) {
+      const title = item.display_name || item.name;
+      (seen.has(title) ? repeated : seen).add(title);
+    }
+    return repeated;
+  });
+
+  /** @param {any} item */
+  function cardNote(item) {
+    const title = item.display_name || item.name;
+    const folder = title !== item.name && repeatedTitles.has(title) ? $t("skills.card.folder", { name: item.name }) : "";
+    return [folder, packageNote(item)].filter(Boolean).join(" · ");
+  }
+
   let skillListFilterQuery = $derived(searchOpen && !viewingSkill ? globalSearchQuery.trim().toLowerCase() : "");
 
   let filters = $derived(skillsTab === "common" ? ["used","unused","direct","link","issue","package"]
@@ -983,7 +1003,7 @@
               showIcon={false}
               title={item.display_name || item.name}
               description={item.description || ""}
-              note={packageNote(item)}
+              note={cardNote(item)}
               warning={buildOverviewSkillWarning(item)}
               onclick={() => openSkillViewer(item)}
             >
@@ -1015,7 +1035,7 @@
               showIcon={false}
               title={skill.display_name || skill.name}
               description={skill.description || ""}
-              note={packageNote(skill)}
+              note={cardNote(skill)}
               onclick={() => openSkillViewer(skill)}
             >
               {#snippet indicators()}
@@ -1048,7 +1068,7 @@
               showIcon={false}
               title={skill.display_name || skill.name}
               description={skill.description || ""}
-              note={packageNote(skill)}
+              note={cardNote(skill)}
               warning={buildToolSkillWarning(skill, currentToolId) ?? (issue ? buildToolSkillWarningPayload(skill, $t("skills.hint." + issue)) : null)}
               onclick={() => openSkillViewer(skill)}
             >

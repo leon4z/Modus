@@ -767,6 +767,10 @@
   .main.content-scrolled :global(.view-fixed-header) {
     border-bottom-color: var(--border-color);
   }
+  /* The fade below the pinned selector already marks the scroll edge. */
+  .main.content-scrolled :global(.view-fixed-header:has(+ .view-pinned-toolbar)) {
+    border-bottom-color: transparent;
+  }
   .content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 
   :global(.main .view-fixed-header),
