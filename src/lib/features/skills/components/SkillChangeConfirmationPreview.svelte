@@ -4,7 +4,6 @@
   import { t } from "$lib/shared/i18n/index.js";
   import { getToolName, tools } from "$lib/features/tools/index.js";
   import { buildSkillChangeConfirmation } from "$lib/features/skills/domain/skillDomain.js";
-  import Tooltip from "$lib/shared/components/Tooltip.svelte";
 
   let { preview = null, showMessage = true, showEmpty = true } = $props();
 
@@ -40,7 +39,7 @@
     return shape === "symlink" ? Link2 : FileText;
   }
 
-  function entryShapeAccessibleLabel(shape) {
+  function entryShapeLabel(shape) {
     if (shape === "symlink") return $t("confirm.preview.shape.symlink");
     if (shape === "metadata_record") return $t("confirm.preview.shape.metadata_record");
     return $t("confirm.preview.shape.file");
@@ -93,7 +92,7 @@
     </div>
   {/if}
 
-  {#if model.overview.length > 0}
+  {#if model.groups.length > 1 || model.groups[0]?.items.length > 1}
     <section class="confirmation-section">
       <div class="section-title">{$t("confirm.preview.overview_title")}</div>
       <div class="overview-grid">
@@ -132,11 +131,11 @@
                   <div class="confirmation-row" class:danger={item.risk?.includes("delete") || item.risk?.includes("overwrite")}>
                     <div class="affected-object">{objectLabel(item)}</div>
                     <div class="path">
-                      <Tooltip label={entryShapeAccessibleLabel(item.entryShape)} placement="bottom">
-                        <span class="path-shape-icon" aria-label={entryShapeAccessibleLabel(item.entryShape)}>
-                          <ShapeIcon size={13} />
-                        </span>
-                      </Tooltip>
+                      {#if item.entryShape === "symlink"}
+                        <span class="path-shape"><ShapeIcon size={13} />{entryShapeLabel(item.entryShape)}</span>
+                      {:else}
+                        <span class="path-shape" role="img" aria-label={entryShapeLabel(item.entryShape)}><ShapeIcon size={13} /></span>
+                      {/if}
                       <span class="path-text">{item.realPath}</span>
                     </div>
                     {#if risks.length > 0}
@@ -301,10 +300,13 @@
     line-height: 1.45;
   }
 
-  .path-shape-icon {
+  .path-shape {
     display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 17px;
     flex: 0 0 auto;
-    margin-top: 2px;
+    font-family: var(--font-sans);
     color: var(--color-text-muted);
   }
 

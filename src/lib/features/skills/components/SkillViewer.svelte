@@ -40,7 +40,8 @@
 
   let { skill = null, skillClientLabels = new Map(), initialTab = "content", initialAction = "", onClose, onChanged = () => {} } = $props();
 
-  let addingTo = $state("");
+  // A skill picked from "Add existing" starts the same add action once its row is ready.
+  let pendingAddTool = "";
   let comparing = $state(false);
   let selectedFolder = $state("");
   let entryKind = $state("");
@@ -67,6 +68,22 @@
     const up = panel.scrollHeight > below && above > below;
     panel.classList.toggle("opens-up", up);
     panel.style.maxHeight = Math.max(0, up ? above : below) + "px";
+  }
+
+  /** The result sits above the list, so bring it into view for actions taken further down. @param {HTMLElement} node */
+  function revealResult(node) {
+    void tick().then(() => node.scrollIntoView?.({ block: "center" }));
+  }
+
+  /** @param {HTMLButtonElement} button @param {string} toolId */
+  function startPendingAdd(button, toolId) {
+    if (!pendingAddTool || pendingAddTool !== toolId) return;
+    pendingAddTool = "";
+    void tick().then(() => {
+      if (!button.isConnected) return;
+      button.scrollIntoView?.({ block: "nearest" });
+      button.click();
+    });
   }
   let newName = $state("");
   let confirmDialog = $state(/** @type {any} */ (null));
@@ -1055,7 +1072,7 @@
       if (isNewSkillName) {
         requireInventoryBackedContentSources = false;
         activeTab = initialTab || "content";
-        addingTo = initialAction.startsWith("add:") ? initialAction.slice(4) : "";
+        pendingAddTool = initialAction.startsWith("add:") ? initialAction.slice(4) : "";
         comparing = false;
         entryKind = renaming = "";
         installMsg = "";
@@ -1684,14 +1701,13 @@
 
   /**
    * @param {any} preview
-   * @param {{ sourceTool?: string } | null | undefined} sourceContext
+   * @param {"install_preview_source" | "copy_preview_source"} kind
+   * @param {string} source
+   * @param {string} path
    */
-  function withInstallSourceMessage(preview, sourceContext) {
+  function withSourceMessage(preview, kind, source, path) {
     const normalized = parseOperationPreview(preview);
-    if (!sourceContext) return normalized;
-    const sourceLine = $t("skills.viewer.install_preview_source", {
-      sourceTool: sourceContext.sourceTool || $t("skills.viewer.source_diff_unknown"),
-    });
+    const sourceLine = $t(`skills.viewer.${kind}`, { source, path });
     normalized.message = normalized.message ? `${sourceLine}\n${normalized.message}` : sourceLine;
     return normalized;
   }
@@ -1766,29 +1782,21 @@
         installMsgType = "err";
         return;
       }
-      const normalized = withInstallSourceMessage(preview, sourceContext);
+      const normalized = withSourceMessage(preview, "install_preview_source", sourceContext.sourceTool, sourceContext.path);
       if (!previewHasExecutableChanges(normalized)) {
         installMsg = $t("skills.viewer.preview_failed");
         installMsgType = "err";
         return;
       }
       const confirmed = await confirmOperation(
-        sourceContext.action === "copy_tool"
-          ? $t("skills.viewer.copy_from_other_dialog_title")
-          : $t("skills.viewer.install_dialog_title"),
+        $t("skills.viewer.add_dialog_title", { tool: tool.name }),
         normalized,
-        { confirmLabel: $t("skills.viewer.confirm_execute") }
+        { confirmLabel: $t("skills.ui.add") }
       );
       if (!confirmed) return;
       await executeInstallForContext(toolId, sourceContext);
       await refreshDetailAfterSourceWrite(null);
-      addingTo = "";
-      installMsg = $t("skills.viewer.install_ok_with_source", {
-        tool: tool.name,
-        mode: $t("skills.viewer.path_origin_generic"),
-        sourceTool: sourceContext.sourceTool,
-        sourceVersion: sourceContext.sourceVersion,
-      });
+      installMsg = $t("skills.viewer.install_ok", { tool: tool.name });
       installMsgType = "ok";
     } catch (e) {
       installMsg = $t("skills.viewer.install_fail", { err: String(e) });
@@ -1891,8 +1899,11 @@
       );
       if (!preview || !previewHasExecutableChanges(preview)) throw new Error("preview_unavailable");
       previewCompleted = true;
-      const title = $t("skills.viewer.btn_copy_from_tool", { tool: sourceToolName || "" });
-      const confirmed = await confirmOperation(title, preview, { confirmLabel: $t("skills.viewer.confirm_execute") });
+      const confirmed = await confirmOperation(
+        $t("skills.viewer.add_dialog_title", { tool: getToolName(targetToolId, $tools) || targetToolId }),
+        withSourceMessage(preview, "copy_preview_source", sourceToolName, sourcePath),
+        { confirmLabel: $t("skills.ui.add") }
+      );
       if (!confirmed) {
         cancelSkillDetailOperationRun(run);
         return;
@@ -2415,7 +2426,7 @@
       {#if activeTab === "install"}
         <div class="install-tab" onscroll={() => sourceMenu = null}>
           {#if installMsg}
-            <div class="install-msg" class:install-msg-err={installMsgType === "err"}>{installMsg}</div>
+            <div class="install-msg" role="status" use:revealResult class:install-msg-err={installMsgType === "err"}>{installMsg}</div>
           {/if}
 
           {#if hasContentSources || brokenSharedLinks.length}
@@ -2487,13 +2498,12 @@
           <div class="install-section">
             <div class="section-title-row">
               <div class="section-title">{$t("skills.viewer.tool_status")}</div>
-              {#if addingTo}<button class="btn-text" onclick={() => addingTo = ""}>{$t("skills.view.all")}</button>{/if}
             </div>
             {#if toolStatuses.length === 0}
               <div class="install-empty">{$t("skills.viewer.no_tools")}</div>
             {:else}
               <div class="item-list tool-status-list">
-                {#each (addingTo ? toolStatuses.filter(ts => ts.tool_id === addingTo) : toolStatuses) as ts}
+                {#each toolStatuses as ts}
                   {@const canInstallToolSkill = !!ts.canInstallSkill}
                   {@const canCopyToolSkill = !!ts.canCopySkill}
                   {@const copyCandidates = copyCandidatesForTool(ts.tool_id)}
@@ -2544,16 +2554,23 @@
                             <button class="btn-action-danger" onclick={() => handleUninstall(ts.tool_id, "delete", ts.path)} disabled={loadingInstall}>{$t("skills.viewer.delete_from_tool")}</button>
                           {/if}
                         {:else if hasContentSources && (hasCopyAction || (canInstallToolSkill && sharedInstallPath))}
-                          {#if !addingTo}
-                            <button class="btn-action-install" disabled={loadingInstall} onclick={() => {addingTo = ts.tool_id;}}>{$t("skills.ui.add")}</button>
-                          {:else}
-                          {#if canInstallToolSkill && sharedInstallPath}
-                            <button class="btn-action-install" onclick={() => handleSingleInstall(ts.tool_id)} disabled={loadingInstall}>{$t("skills.viewer.install")}</button>
-                          {/if}
-                          {#if canCopyToolSkill && copyCandidates.length > 0}
-                            <button class="btn-action-install" onclick={() => handleCopyFromOtherTool(ts.tool_id)} disabled={loadingInstall}>{$t("skills.viewer.btn_copy_from_other")}</button>
-                          {/if}
-                          {/if}
+                          {@const canLink = canInstallToolSkill && !!sharedInstallPath}
+                          {@const menuKey = "add:" + ts.tool_id}
+                          <div class="add-actions">
+                            <button class="btn-action-install" disabled={loadingInstall} use:startPendingAdd={ts.tool_id}
+                              aria-expanded={canLink && hasCopyAction ? sourceMenu?.key === menuKey : undefined}
+                              onclick={(/** @type {MouseEvent & { currentTarget: HTMLButtonElement }} */ event) => {
+                                if (canLink && hasCopyAction) sourceMenu = sourceMenu?.key === menuKey ? null : { key: menuKey, trigger: event.currentTarget };
+                                else if (canLink) handleSingleInstall(ts.tool_id);
+                                else handleCopyFromOtherTool(ts.tool_id);
+                              }}>{$t("skills.ui.add")}</button>
+                            {#if sourceMenu?.key === menuKey}
+                              <div class="source-menu" use:positionSourceMenu>
+                                <button disabled={loadingInstall} onclick={() => { sourceMenu = null; handleSingleInstall(ts.tool_id); }}>{$t("skills.viewer.btn_link_shared")}</button>
+                                <button disabled={loadingInstall} onclick={() => { sourceMenu = null; handleCopyFromOtherTool(ts.tool_id); }}>{$t("skills.viewer.btn_copy_from_other")}</button>
+                              </div>
+                            {/if}
+                          </div>
                         {/if}
                       </div>
                     </div>
@@ -3002,7 +3019,10 @@
   .tree-entry small { grid-column: 1 / -1; color: var(--color-text-muted); font-size: 11px; }
   .save-error { flex-shrink: 0; padding: 8px 20px; color: var(--skill-red); overflow-wrap: anywhere; font-size: 12px; }
   .tree-error { color: var(--skill-red); overflow-wrap: anywhere; font-size: 12px; }
-  .source-actions button, .tree-menu button {
+  .add-actions { position: relative; flex: none; }
+  .add-actions .source-menu { right: 0; }
+  .add-actions .source-menu button:hover, .add-actions .source-menu button:focus-visible { background: var(--bg-subtle); }
+  .source-actions button, .add-actions .source-menu button, .tree-menu button {
     background: none;
     color: inherit;
     border: none;

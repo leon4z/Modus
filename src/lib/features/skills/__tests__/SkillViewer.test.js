@@ -133,8 +133,8 @@ function expectedLocalDateTime(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-const noSharedInstallWarning = "当前技能没有共享目录来源，无法安装为共享目录链接。";
-const noDeployTargetWarning = "该工具没有可部署的技能目录，无法安装共享目录。";
+const noSharedInstallWarning = "当前技能没有共享目录来源，无法链接。";
+const noDeployTargetWarning = "该工具没有可部署的技能目录，无法链接共享目录。";
 
 describe("SkillViewer local-source behavior", () => {
   beforeEach(() => {
@@ -857,7 +857,7 @@ describe("SkillViewer local-source behavior", () => {
     const rowsAfterDelete = Array.from(document.querySelectorAll(".tool-status-item"));
     const codexRowAfterDelete = rowsAfterDelete.find((row) => row.textContent?.includes("Codex"));
     expect(codexRowAfterDelete).toBeTruthy();
-    expect(within(codexRowAfterDelete).queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
+    expect(within(codexRowAfterDelete).queryByRole("button", { name: "链接共享目录" })).not.toBeInTheDocument();
     expect(within(codexRowAfterDelete).getByRole("button", { name: "添加" })).toBeInTheDocument();
     await waitFor(() => {
       expect(loggingApiMocks.writeModulePerformanceLog).toHaveBeenCalledWith(expect.objectContaining({
@@ -1544,20 +1544,19 @@ describe("SkillViewer local-source behavior", () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
 
     await user.click(await screen.findByRole("button", { name: "添加" }));
-    let installButton;
-    await waitFor(() => {
-      installButton = screen.getByRole("button", { name: "安装" });
-      expect(installButton).toBeInTheDocument();
-    });
-    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
-    await user.click(installButton);
     await waitFor(() => {
       expect(apiMocks.previewInstall).toHaveBeenCalledWith("demo-skill", "cursor", "symlink", "/shared/demo-skill");
     });
-    await user.click(screen.getByRole("button", { name: "执行" }));
+    const dialog = (await screen.findByText("添加到 Cursor")).closest(".confirm-dialog");
+    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
+    expect(within(dialog).getByText("链接到：共享目录 · /shared/demo-skill")).toBeInTheDocument();
+    expect(within(dialog).queryByText("变更概览")).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".tool-status-item")).toHaveLength(2);
+    await user.click(within(dialog).getByRole("button", { name: "添加" }));
     await waitFor(() => {
       expect(apiMocks.executeInstall).toHaveBeenCalledWith("demo-skill", "cursor", "symlink", "/shared/demo-skill");
     });
+    expect(await screen.findByRole("status")).toHaveTextContent("已添加到 Cursor");
     expect(apiMocks.previewCopySkillToTool).not.toHaveBeenCalled();
   });
 
@@ -1738,14 +1737,14 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
-    const copyButton = await screen.findByRole("button", { name: "从其他工具复制" });
     expect(screen.queryByLabelText(noSharedInstallWarning)).not.toBeInTheDocument();
-    await user.click(copyButton);
 
     await waitFor(() => {
       expect(apiMocks.previewCopySkillToTool).toHaveBeenCalledWith("demo-skill", "cursor", "/tmp/codex-skills/demo-skill");
     });
-    await user.click(screen.getByRole("button", { name: "执行" }));
+    const dialog = (await screen.findByText("添加到 Cursor")).closest(".confirm-dialog");
+    expect(within(dialog).getByText("复制自：Codex · /tmp/codex-skills/demo-skill")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "添加" }));
     await waitFor(() => {
       expect(apiMocks.executeCopySkillToTool).toHaveBeenCalledWith("demo-skill", "cursor", "/tmp/codex-skills/demo-skill");
     });
@@ -1822,7 +1821,7 @@ describe("SkillViewer local-source behavior", () => {
     const workbuddyRow = rows.find((row) => row.textContent?.includes("WorkBuddy"));
     expect(workbuddyRow).toBeTruthy();
     await user.click(await within(workbuddyRow).findByRole("button", { name: "添加" }));
-    expect(screen.getByRole("button", { name: "安装" })).toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.previewInstall).toHaveBeenCalledWith("docx", "workbuddy", "symlink", sharedPath));
     expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
   });
 
@@ -1874,7 +1873,6 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
-    await user.click(await screen.findByRole("button", { name: "从其他工具复制" }));
 
     await screen.findByText("选择来源");
     const picker = document.querySelector(".source-picker-modal");
@@ -1929,6 +1927,22 @@ describe("SkillViewer local-source behavior", () => {
     });
   });
 
+  it("starts adding right away when opened from the add-existing list", async () => {
+    const skill = createSkill({
+      path: "/shared/demo-skill",
+      tool_statuses: [{ tool_id: "cursor", tool_name: "Cursor", status: "notInstalled", path: "" }],
+    });
+    apiMocks.scanSkillInventory.mockResolvedValue({ skills: [skill] });
+    apiMocks.previewInstall.mockResolvedValue({ creates: ["/tmp/cursor-skills/demo-skill"] });
+    render(SkillViewer, { skill, initialTab: "install", initialAction: "add:cursor" });
+
+    const dialog = (await screen.findByText("添加到 Cursor")).closest(".confirm-dialog");
+    await userEvent.click(within(dialog).getByText("取消"));
+    expect(apiMocks.previewInstall).toHaveBeenCalledTimes(1);
+    expect(apiMocks.executeInstall).not.toHaveBeenCalled();
+    expect(screen.queryByText("添加到 Cursor")).not.toBeInTheDocument();
+  });
+
   it("offers shared install from a deployable tool directory without install evidence", async () => {
     const user = userEvent.setup();
     const traeCn = {
@@ -1975,9 +1989,9 @@ describe("SkillViewer local-source behavior", () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
     expect(await screen.findByRole("button", { name: "从其他工具复制" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "安装" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "链接共享目录" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "安装" }));
+    await user.click(screen.getByRole("button", { name: "链接共享目录" }));
     await waitFor(() => {
       expect(apiMocks.previewInstall).toHaveBeenCalledWith("demo-skill", "trae-cn", "symlink", "/shared/demo-skill");
     });
@@ -2017,7 +2031,7 @@ describe("SkillViewer local-source behavior", () => {
     });
 
     await screen.findByText("Unknown Tool");
-    expect(screen.queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "链接共享目录" })).not.toBeInTheDocument();
   });
 
   it("keeps the unavailable warning when a local-only Skill has no valid target action", async () => {
@@ -2064,7 +2078,7 @@ describe("SkillViewer local-source behavior", () => {
     await screen.findByText("Read Only Tool");
     expect(screen.getByLabelText(noSharedInstallWarning)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "链接共享目录" })).not.toBeInTheDocument();
   });
 
   it("keeps managed tools visible when inventory omits non-deployable Skill targets", async () => {
@@ -2109,7 +2123,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await screen.findByText("Trae");
     expect(screen.getByLabelText(noDeployTargetWarning)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "链接共享目录" })).not.toBeInTheDocument();
   });
 
   it("shows install and copy actions together when shared and tool sources both exist", async () => {
@@ -2156,7 +2170,7 @@ describe("SkillViewer local-source behavior", () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "安装" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "链接共享目录" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "从其他工具复制" })).toBeInTheDocument();
     });
     expect(screen.queryByLabelText(noSharedInstallWarning)).not.toBeInTheDocument();
@@ -2294,7 +2308,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(await screen.findByText("可用 0/1")).toBeInTheDocument();
     expect(screen.getAllByText("存在失效链接，其他有效入口仍可使用。").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "清理失效链接" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "安装" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "链接共享目录" })).not.toBeInTheDocument();
     expect(apiMocks.listSkillFiles).not.toHaveBeenCalledWith("/tmp/codebuddy-skills/demo-skill");
     expect(apiMocks.readSkillContent).not.toHaveBeenCalledWith("/tmp/codebuddy-skills/demo-skill");
   });
@@ -2381,7 +2395,7 @@ describe("SkillViewer local-source behavior", () => {
     render(SkillViewer, { skill, initialTab: "install", onChanged: vi.fn() });
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
-    await user.click(await screen.findByRole("button", { name: "安装" }));
+    await user.click(await screen.findByRole("button", { name: "链接共享目录" }));
 
     expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
     expect(apiMocks.executeInstall).not.toHaveBeenCalled();
@@ -2414,7 +2428,7 @@ describe("SkillViewer local-source behavior", () => {
     render(SkillViewer, { skill, initialTab: "install", onChanged: vi.fn() });
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
-    await user.click(await screen.findByRole("button", { name: "安装" }));
+    await user.click(await screen.findByRole("button", { name: "链接共享目录" }));
 
     expect(await screen.findByText("无法生成操作预览，已停止执行且未修改文件。请刷新后重试。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "确认执行" })).not.toBeInTheDocument();

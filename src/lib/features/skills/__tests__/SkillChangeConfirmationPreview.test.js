@@ -28,6 +28,16 @@ describe("SkillChangeConfirmationPreview", () => {
             action: "copy",
             skillName: "demo",
           },
+          {
+            operation: "overwrite",
+            locationDomain: "tool_directory",
+            affectedObjectKind: "tool",
+            affectedObject: "dev-tool3",
+            realPath: "/tmp/dev-tool3/skills/demo",
+            entryShape: "file",
+            action: "copy",
+            skillName: "demo",
+          },
         ],
         blockedItems: [
           {
@@ -44,12 +54,11 @@ describe("SkillChangeConfirmationPreview", () => {
     expect(screen.getByText("demo 将覆盖已有共享目录")).toBeInTheDocument();
     expect(screen.getByText("变更概览")).toBeInTheDocument();
     expect(screen.getByText("工具目录")).toBeInTheDocument();
-    expect(screen.getByText("覆盖 1 项")).toBeInTheDocument();
+    expect(screen.getByText("覆盖 2 项")).toBeInTheDocument();
     expect(screen.getByText("覆盖 · 工具目录")).toBeInTheDocument();
     expect(screen.getByText("Dev Tool 2")).toBeInTheDocument();
     expect(screen.getByText("/tmp/dev-tool2/skills/demo")).toBeInTheDocument();
-    expect(screen.getByLabelText("软链接")).toBeInTheDocument();
-    expect([...document.querySelectorAll('[role="tooltip"]')].map((node) => node.textContent)).toContain("软链接");
+    expect(screen.getByText("软链接")).toBeVisible();
     expect(screen.queryByText("内容不同")).not.toBeInTheDocument();
     expect(screen.getByText("不可执行项")).toBeInTheDocument();
     expect(screen.getByText("目标目录不可写")).toBeInTheDocument();
@@ -75,8 +84,7 @@ describe("SkillChangeConfirmationPreview", () => {
     expect(screen.getByText("覆盖 · 工具目录")).toBeInTheDocument();
     expect(screen.getByText("dev-tool3")).toBeInTheDocument();
     expect(screen.getByText("/tmp/dev-tool3/skills/demo")).toBeInTheDocument();
-    expect(screen.getByLabelText("软链接")).toBeInTheDocument();
-    expect([...document.querySelectorAll('[role="tooltip"]')].map((node) => node.textContent)).toContain("软链接");
+    expect(screen.getByText("软链接")).toBeVisible();
   });
 
   it("删除分组内不重复显示会删除标签", () => {
@@ -99,6 +107,7 @@ describe("SkillChangeConfirmationPreview", () => {
     });
 
     expect(screen.getByText("删除 · 共享目录")).toBeInTheDocument();
+    expect(screen.queryByText("变更概览")).not.toBeInTheDocument();
     expect(screen.getByText("/tmp/shared/demo")).toBeInTheDocument();
     expect(screen.queryByText("会删除")).not.toBeInTheDocument();
   });
