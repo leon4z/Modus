@@ -4,7 +4,7 @@ See which rules, Skills and MCP servers an agent can use, and why others are not
 
 ## Choose a project
 
-Without a project, the page shows what works everywhere. Choose a project to add its own rules, Skills and MCP servers, along with anything from the folders above it. The menu lists projects recorded by Claude Code and Codex. Use **Choose Folder…** for any other folder.
+Without a project, the page shows what works everywhere. Choose a project to add its own rules, Skills and MCP servers, along with anything from the folders above it. The menu starts with projects you opened here recently, followed by those recorded by the selected agent, then by the other one. Use **Choose Folder…** for any other folder.
 
 ## Read the results
 

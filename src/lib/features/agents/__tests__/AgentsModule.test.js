@@ -13,8 +13,8 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
-import { formatTokens, groupBySource } from "$lib/features/agents/index.js";
-import { agentProject } from "$lib/features/agents/stores/agentProject.js";
+import { formatTokens, groupBySource, groupProjects } from "$lib/features/agents/index.js";
+import { agentProject, recentProjects } from "$lib/features/agents/stores/agentProject.js";
 import { requestedSkill } from "$lib/features/skills/index.js";
 import { activeToolId, activeView, managedToolIds, pendingSubTab, tools } from "$lib/features/tools/index.js";
 import { locale } from "$lib/shared/i18n/index.js";
@@ -44,9 +44,11 @@ describe("AgentsModule", () => {
     managedToolIds.set(["claude-code", "codex", "kiro"]);
     activeToolId.set("claude-code");
     activeView.set("agents");
+    localStorage.clear();
+    recentProjects.set([]);
     agentProject.set(null);
     requestedSkill.set(null);
-    api.listAgentProjects.mockResolvedValue(["/work/app"]);
+    api.listAgentProjects.mockResolvedValue([{ path: "/work/app", agents: ["claude-code"] }]);
     api.getAgentContext.mockResolvedValue(context());
   });
   afterEach(cleanup);
@@ -114,13 +116,37 @@ describe("AgentsModule", () => {
 
   it("says when a project folder cannot be opened", async () => {
     api.getAgentContext.mockRejectedValue("project_unavailable");
+    localStorage.setItem("modus.agents.recentProjects", JSON.stringify(["/gone", "/work/app"]));
     agentProject.set("/gone");
     render(AgentsModule);
     expect(await screen.findByText(/This folder cannot be opened/)).toBeInTheDocument();
+    expect(get(recentProjects)).toEqual(["/work/app"]);
+  });
+
+  it("saves an opened project as recent and lists it first", async () => {
+    api.listAgentProjects.mockResolvedValue([{ path: "/a/first", agents: ["claude-code"] }, { path: "/work/app", agents: ["codex"] }]);
+    agentProject.set("/work/app");
+    render(AgentsModule);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("modus.agents.recentProjects") || "[]")).toEqual(["/work/app"]));
+    await fireEvent.click(screen.getByRole("button", { name: "Project: app" }));
+    expect(await screen.findByRole("group", { name: "Claude Code projects" })).toHaveTextContent("first");
+    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent?.trim())).toEqual([
+      "No project", expect.stringContaining("app"), expect.stringContaining("first"),
+    ]);
   });
 });
 
 describe("agent context display", () => {
+  it("orders projects by recent use, then by agent", () => {
+    const recorded = [
+      { path: "/a", agents: ["codex"] }, { path: "/b", agents: ["claude-code"] }, { path: "/c", agents: ["claude-code", "codex"] },
+    ];
+    expect(groupProjects(recorded, ["/c", "/picked"], "claude-code")).toEqual([
+      { key: "recent", paths: ["/c", "/picked"] }, { key: "agent", paths: ["/b"] }, { key: "other", paths: ["/a"] },
+    ]);
+    expect(groupProjects([], [], "codex")).toEqual([]);
+  });
+
   it("puts project content first, then the largest source", () => {
     expect(groupBySource([personal, plugin, fromProject]).map((group) => group.origin)).toEqual(["project", "plugin", "personal"]);
   });

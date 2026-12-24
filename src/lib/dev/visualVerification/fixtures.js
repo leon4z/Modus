@@ -1220,7 +1220,10 @@ const commandFixtures = {
   set_managed_tools: () => true,
   get_handled_new_tool_ids: () => [],
   set_handled_new_tool_ids: () => true,
-  list_agent_projects: () => ["/Users/visual/work/site", "/Users/visual/work/mobile-app"],
+  list_agent_projects: () => [
+    { path: "/Users/visual/work/mobile-app", agents: ["codex"] },
+    { path: "/Users/visual/work/site", agents: ["claude-code", "codex"] },
+  ],
   get_agent_context: ({ toolId, project } = {}) => agentContextFixture(toolId, project),
 	  get_dashboard: () => dashboardFixture(),
 	  list_default_rules: () => clone(defaultRules),

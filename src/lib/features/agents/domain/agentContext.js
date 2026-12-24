@@ -63,3 +63,20 @@ export function folderName(path) {
 export function skillFolder(item) {
   return item.path.replace(/\/SKILL\.md$/, "");
 }
+
+/** @typedef {{ path: string, agents: string[] }} RecordedProject */
+
+/**
+ * Recent choices first, then what the current agent has recorded, then the rest.
+ * @param {RecordedProject[]} recorded @param {string[]} recent @param {string} agentId
+ */
+export function groupProjects(recorded, recent, agentId) {
+  const rest = recorded.filter((project) => !recent.includes(project.path));
+  /** @param {boolean} own */
+  const paths = (own) => rest.filter((project) => project.agents.includes(agentId) === own).map((project) => project.path);
+  return [
+    { key: "recent", paths: recent },
+    { key: "agent", paths: paths(true) },
+    { key: "other", paths: paths(false) },
+  ].filter((group) => group.paths.length);
+}

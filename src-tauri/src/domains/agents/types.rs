@@ -2,6 +2,13 @@
 
 use serde::Serialize;
 
+/// A project folder found in the agents' own settings.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RecordedProject {
+    pub path: String,
+    pub agents: Vec<&'static str>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {

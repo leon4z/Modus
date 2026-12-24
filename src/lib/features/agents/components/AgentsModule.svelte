@@ -10,8 +10,8 @@
   import ContextSection from "./ContextSection.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
-  import { folderName, hasAgentPage, skillFolder } from "../domain/agentContext.js";
-  import { agentProject } from "../stores/agentProject.js";
+  import { folderName, groupProjects, hasAgentPage, skillFolder } from "../domain/agentContext.js";
+  import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
 
   let agents = $derived($managedTools.filter((tool) => hasAgentPage(tool.id)));
   let agent = $derived(agents.find((tool) => tool.id === $activeToolId) || agents[0] || null);
@@ -23,7 +23,8 @@
   let error = $state("");
   let refreshing = $state(false);
   let plugin = $state("");
-  let projects = $state(/** @type {string[]} */ ([]));
+  let projects = $state(/** @type {import("../domain/agentContext.js").RecordedProject[]} */ ([]));
+  let projectGroups = $derived(groupProjects(projects, $recentProjects, agentId));
   let request = 0;
 
   /** @param {string} toolId @param {string | null} project */
@@ -34,10 +35,13 @@
       if (current !== request) return;
       context = next;
       error = "";
+      if (project) rememberProject(project);
     } catch (cause) {
       if (current !== request) return;
       context = null;
-      error = String(cause) === "project_unavailable" ? $t("agents.project.unavailable") : $t("agents.failed", { err: cause });
+      const unavailable = String(cause) === "project_unavailable";
+      error = unavailable ? $t("agents.project.unavailable") : $t("agents.failed", { err: cause });
+      if (unavailable && project) forgetProject(project);
     }
   }
 
@@ -138,7 +142,7 @@
           ariaLabel={$t("sidebar.agents")}
           onSelect={(/** @type {string} */ id) => activeToolId.set(id)}
         />
-        <ProjectPicker {projects} value={$agentProject} onSelect={(path) => agentProject.set(path)} />
+        <ProjectPicker groups={projectGroups} agent={agent.name} value={$agentProject} onSelect={(path) => agentProject.set(path)} />
       </div>
     </div>
   {/if}

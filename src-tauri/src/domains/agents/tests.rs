@@ -1,6 +1,6 @@
 // Purpose: Pin each agent's loading rules against small folder trees.
 
-use super::projects::Project;
+use super::projects::{recorded, Project};
 use super::{
     claude_code, codex, AgentContext, ContextItem, LoadState, Origin, Reason, UnknownReason,
 };
@@ -374,4 +374,35 @@ fn unreadable_settings_are_reported_instead_of_counted_as_empty() {
             .iter()
             .any(|source| source.reason == UnknownReason::ConfigUnreadable));
     }
+}
+
+#[test]
+fn recorded_projects_name_their_agents_and_skip_deleted_folders() {
+    let home = Home::new();
+    home.repository("both").repository("claude");
+    let at = |path: &str| home.root.join(path).display().to_string();
+    home.write(
+        ".claude.json",
+        &serde_json::json!({ "projects": {
+            at("both"): {}, at("claude"): {}, at("deleted"): {}, at("Documents/unknown"): {}, at(""): {}
+        }})
+        .to_string(),
+    )
+    .write(
+        ".codex/config.toml",
+        &format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", at("both")),
+    );
+    let found: Vec<_> = recorded(&home.root)
+        .into_iter()
+        .map(|project| (project.path, project.agents))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            // Guarded by macOS, so a missing folder is not checked here.
+            (at("Documents/unknown"), vec!["claude-code"]),
+            (at("both"), vec!["claude-code", "codex"]),
+            (at("claude"), vec!["claude-code"]),
+        ]
+    );
 }

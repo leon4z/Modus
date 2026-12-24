@@ -6,12 +6,12 @@
   import { t } from "$lib/shared/i18n/index.js";
   import { folderName } from "../domain/agentContext.js";
 
-  /** @type {{ projects: string[], value: string | null, onSelect: (path: string | null) => void }} */
-  let { projects, value, onSelect } = $props();
+  /** @type {{ groups: { key: string, paths: string[] }[], agent: string, value: string | null, onSelect: (path: string | null) => void }} */
+  let { groups, agent, value, onSelect } = $props();
   let open = $state(false);
   /** @type {HTMLButtonElement | undefined} */
   let trigger = $state();
-  let options = $derived(value && !projects.includes(value) ? [value, ...projects] : projects);
+  let listed = $derived(!value || groups.some((group) => group.paths.includes(value)));
 
   /** @param {string | null} path */
   function choose(path) {
@@ -62,9 +62,16 @@
       <button type="button" class="dismiss" tabindex="-1" aria-label={$t("agents.project.close")} onclick={() => (open = false)}></button>
       <div class="menu" role="menu">
         {@render option(null, $t("agents.project.none"))}
-        {#each options as path (path)}
-          {@render option(path, folderName(path))}
+        {#if value && !listed}{@render option(value, folderName(value))}{/if}
+        {#each groups as group (group.key)}
+          <div role="group" aria-label={$t(`agents.project.group.${group.key}`, { agent })}>
+            <div class="group-name" aria-hidden="true">{$t(`agents.project.group.${group.key}`, { agent })}</div>
+            {#each group.paths as path (path)}
+              {@render option(path, folderName(path))}
+            {/each}
+          </div>
         {/each}
+        <div class="divider" role="separator"></div>
         <button type="button" role="menuitem" class="option pick" onclick={chooseFolder}>
           <span class="check"></span>{$t("agents.project.pick")}
         </button>
@@ -100,6 +107,8 @@
     text-align: left; cursor: pointer;
   }
   .option:hover { background: var(--bg-hover); }
+  .group-name { padding: 8px 8px 4px 28px; color: var(--color-text-muted); font-size: 11px; }
+  .divider { height: 1px; margin: 4px 8px; background: var(--border-color); }
   .check { display: inline-flex; width: 14px; flex: none; }
   .option-name { flex: none; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .option-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); text-align: right; }
