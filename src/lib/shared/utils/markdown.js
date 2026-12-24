@@ -88,9 +88,17 @@ const safeMarkdown = new Marked({
   renderer: safeRenderer,
 });
 
+// Loading an image tells its host who is reading, so documents from the internet show its text.
+const textOnlyMarkdown = new Marked({
+  gfm: true,
+  breaks: true,
+  renderer: { ...safeRenderer, image: (token) => escapeHtml(token.text || token.href) },
+});
+
 /**
  * @param {unknown} markdown
+ * @param {{ images?: boolean }} [options]
  */
-export function renderSafeMarkdown(markdown) {
-  return String(safeMarkdown.parse(toText(markdown)));
+export function renderSafeMarkdown(markdown, { images = true } = {}) {
+  return String((images ? safeMarkdown : textOnlyMarkdown).parse(toText(markdown)));
 }

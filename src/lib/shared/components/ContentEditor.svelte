@@ -43,6 +43,7 @@
     originalValue = "",
     editing = false,
     markdown: isMarkdown = false,
+    images = true,
     preview = $bindable(true),
     filename = "",
     language = null,
@@ -79,7 +80,7 @@
   let sourceLines = $derived(sourceLineParts(textValue));
   let lineCount = $derived(sourceLines.length);
   let isDirty = $derived(textValue !== originalTextValue);
-  let previewHtml = $derived(renderSafeMarkdown(formatPreviewContent(textValue)));
+  let previewHtml = $derived(renderSafeMarkdown(formatPreviewContent(textValue), { images }));
   /** @type {HTMLDivElement | undefined} */
   let previewHost = $state(/** @type {HTMLDivElement | undefined} */ (undefined));
   let lang = $derived(language || getLang(filename));

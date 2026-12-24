@@ -15,24 +15,18 @@ const tools = [
   { id: "codex", name: "Codex" },
 ];
 
-/** @type {undefined | (() => void)} */
-let resizeCallback;
-/** @type {Element[]} */
-let observedElements = [];
+/** @type {(() => void)[]} */
+let resizeCallbacks = [];
 
 describe("ProtectedToolSelector", () => {
   beforeEach(() => {
-    resizeCallback = undefined;
-    observedElements = [];
+    resizeCallbacks = [];
     vi.stubGlobal("ResizeObserver", class {
       /** @param {() => void} callback */
       constructor(callback) {
-        resizeCallback = callback;
+        resizeCallbacks.push(callback);
       }
-      /** @param {Element} element */
-      observe(element) {
-        observedElements.push(element);
-      }
+      observe() {}
       disconnect() {}
     });
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
@@ -48,37 +42,55 @@ describe("ProtectedToolSelector", () => {
     vi.unstubAllGlobals();
   });
 
-  it("names only the selected agent and gives the others a tooltip", async () => {
+  /** @param {HTMLElement} container @param {number} room @param {number} full @param {number} [longest] */
+  function resize(container, room, full, longest = 0) {
+    const group = screen.getByRole("group", { name: "Agents" });
+    const copy = /** @type {HTMLElement} */ (container.querySelector(".tool-selector-capsule__measure"));
+    Object.defineProperty(group.parentElement, "clientWidth", { configurable: true, value: room });
+    Object.defineProperty(copy, "offsetWidth", { configurable: true, value: full });
+    Object.defineProperty(copy.children[0], "offsetWidth", { configurable: true, value: longest });
+    resizeCallbacks.forEach((callback) => callback());
+    return group;
+  }
+
+  const tooltips = () => [...document.querySelectorAll('[role="tooltip"]')].map((node) => node.textContent);
+
+  it("shows every name while there is room", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();
-    render(ProtectedToolSelector, { props: { tools, activeToolId: "codex", ariaLabel: "Agents", onSelect } });
+    const { container } = render(ProtectedToolSelector, { props: { tools, activeToolId: "codex", ariaLabel: "Agents", onSelect } });
+    resize(container, 320, 320);
+    for (const tool of tools) expect(screen.getByRole("button", { name: tool.name })).toHaveTextContent(tool.name);
+    expect(tooltips()).toEqual([]);
 
-    const group = screen.getByRole("group", { name: "Agents" });
-    expect(observedElements).toContain(group);
-    expect(observedElements).toContain(group.parentElement);
-    const codex = screen.getByRole("button", { name: "Codex" });
-    const claude = screen.getByRole("button", { name: "Claude Code" });
-    expect(codex).toHaveAttribute("aria-pressed", "true");
-    expect(codex).toHaveTextContent("Codex");
-    expect(claude).not.toHaveTextContent("Claude Code");
-    expect([...document.querySelectorAll('[role="tooltip"]')].map((node) => node.textContent)).toEqual(["OpenClaw", "Claude Code"]);
-
-    await user.click(claude);
+    await user.click(screen.getByRole("button", { name: "Claude Code" }));
     expect(onSelect).toHaveBeenCalledWith("claude-code");
+  });
+
+  it("keeps only the selected name when the names do not fit, and brings them back", async () => {
+    const { container, rerender } = render(ProtectedToolSelector, { props: { tools, activeToolId: "codex", ariaLabel: "Agents" } });
+    resize(container, 319, 320);
+    const claude = screen.getByRole("button", { name: "Claude Code" });
+    const codex = screen.getByRole("button", { name: "Codex" });
+    await waitFor(() => expect(claude).not.toHaveTextContent("Claude Code"));
+    expect(codex).toHaveTextContent("Codex");
+    expect(tooltips()).toEqual(["OpenClaw", "Claude Code"]);
+
+    await rerender({ activeToolId: "claude-code" });
+    expect(claude).toHaveTextContent("Claude Code");
+    expect(codex).not.toHaveTextContent("Codex");
+
+    resize(container, 320, 320);
+    await waitFor(() => expect(codex).toHaveTextContent("Codex"));
   });
 
   it("narrows icon buttons so every agent stays inside a small window", async () => {
     const many = Array.from({ length: 21 }, (_, i) => ({ id: `tool-${i}`, name: `Tool ${i}` }));
     const { container } = render(ProtectedToolSelector, { props: { tools: many, activeToolId: "tool-0", ariaLabel: "Agents" } });
-    const group = screen.getByRole("group", { name: "Agents" });
-    const parent = /** @type {HTMLElement} */ (group.parentElement);
+    const parent = /** @type {HTMLElement} */ (screen.getByRole("group", { name: "Agents" }).parentElement);
     parent.style.paddingLeft = "20px";
     parent.style.paddingRight = "20px";
-    Object.defineProperty(parent, "clientWidth", { configurable: true, value: 780 });
-    const measured = /** @type {HTMLElement} */ (container.querySelector(".tool-selector-capsule__measure")).children[3];
-    Object.defineProperty(measured, "offsetWidth", { configurable: true, value: 120 });
-
-    resizeCallback?.();
+    const group = resize(container, 780, 2400, 120);
     await waitFor(() => expect(group.style.getPropertyValue("--tool-icon-width")).toBe("28px"));
   });
 });

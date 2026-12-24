@@ -49,6 +49,8 @@ tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 saphyr = { version = "0.4.1", default-features = false }
 saphyr-parser = "0.4.1"
+tar = "0.4"
+flate2 = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 plist = "1"
@@ -56,8 +58,6 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSColor", "NSGlassEffectView", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSFileManager", "NSURL", "NSError", "NSString", "NSArray", "NSGeometry"] }
 libc = "0.2"
-tar = "0.4"
-flate2 = "1"
 
 [dev-dependencies]
 base64 = "0.22"

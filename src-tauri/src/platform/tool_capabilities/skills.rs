@@ -55,6 +55,66 @@ pub fn parse_skill_frontmatter(content: &str) -> (String, String) {
     read_skill_frontmatter(content.as_bytes())
 }
 
+/// The only fields read from a header. The rest is skipped without building it in memory, because
+/// a small header can repeat one long value until it takes gigabytes.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Frontmatter {
+    name: PlainText,
+    description: PlainText,
+    hooks: Option<serde::de::IgnoredAny>,
+}
+
+/// The text of a field, or `None` when it holds anything else.
+#[derive(Default)]
+struct PlainText(Option<String>);
+
+impl<'de> Deserialize<'de> for PlainText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct Text;
+        impl<'de> Visitor<'de> for Text {
+            type Value = PlainText;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a value")
+            }
+            fn visit_str<E: Error>(self, text: &str) -> Result<PlainText, E> {
+                Ok(PlainText(Some(text.into())))
+            }
+            fn visit_bool<E: Error>(self, _: bool) -> Result<PlainText, E> {
+                Ok(PlainText(None))
+            }
+            fn visit_i64<E: Error>(self, _: i64) -> Result<PlainText, E> {
+                Ok(PlainText(None))
+            }
+            fn visit_u64<E: Error>(self, _: u64) -> Result<PlainText, E> {
+                Ok(PlainText(None))
+            }
+            fn visit_f64<E: Error>(self, _: f64) -> Result<PlainText, E> {
+                Ok(PlainText(None))
+            }
+            fn visit_unit<E: Error>(self) -> Result<PlainText, E> {
+                Ok(PlainText(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<PlainText, A::Error> {
+                while items.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(PlainText(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut items: A) -> Result<PlainText, A::Error> {
+                while items.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(PlainText(None))
+            }
+        }
+        deserializer.deserialize_any(Text)
+    }
+}
+
+/// Whether a header sets hooks. `None` when it is not valid YAML.
+pub fn frontmatter_has_hooks(header: &str) -> Option<bool> {
+    let fields: Frontmatter = serde_yaml::from_str(header).ok()?;
+    Some(fields.hooks.is_some())
+}
+
 /// Stops at the closing delimiter so that scans do not load the document body.
 fn read_skill_frontmatter(reader: impl BufRead) -> (String, String) {
     let mut lines = reader
@@ -70,10 +130,10 @@ fn read_skill_frontmatter(reader: impl BufRead) -> (String, String) {
     let mut header = String::new();
     for line in lines {
         if line.trim_end() == "---" {
-            let yaml = serde_yaml::from_str(&header).unwrap_or_default();
+            let fields: Frontmatter = serde_yaml::from_str(&header).unwrap_or_default();
             return (
-                frontmatter_text(&yaml, &header, "name"),
-                frontmatter_text(&yaml, &header, "description"),
+                frontmatter_text(&fields.name, &header, "name"),
+                frontmatter_text(&fields.description, &header, "description"),
             );
         }
         header.push_str(&line);
@@ -82,8 +142,8 @@ fn read_skill_frontmatter(reader: impl BufRead) -> (String, String) {
     (String::new(), String::new())
 }
 
-fn frontmatter_text(yaml: &serde_yaml::Value, header: &str, field: &str) -> String {
-    match yaml.get(field).and_then(|value| value.as_str()) {
+fn frontmatter_text(value: &PlainText, header: &str, field: &str) -> String {
+    match &value.0 {
         Some(text) => join_lines(text.lines()),
         None => unindented_field(header, field),
     }
@@ -446,6 +506,17 @@ mod tests {
     use std::fs;
 
     // === parse_skill_frontmatter tests ===
+
+    #[test]
+    fn repeated_values_in_a_header_are_not_expanded() {
+        // Building every copy would take about 4 GB.
+        let long = "x".repeat(100_000);
+        let copies = "*a,".repeat(40_000);
+        let header = format!("---\nx: &a {long}\ny: [{copies}]\nname: ok\ndescription: [{copies}]\n---\n");
+        let started = std::time::Instant::now();
+        assert_eq!(parse_skill_frontmatter(&header).0, "ok");
+        assert!(started.elapsed().as_secs() < 5);
+    }
 
     #[test]
     fn standard_frontmatter() {

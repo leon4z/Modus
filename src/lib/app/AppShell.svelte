@@ -11,6 +11,7 @@
   import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
   import SkillsModule from "$lib/features/skills/components/SkillsModule.svelte";
   import ConfigPanel from "$lib/features/config/components/ConfigPanel.svelte";
+  import { DiscoverModule } from "$lib/features/discover/index.js";
   import McpPanel from "$lib/features/mcp/components/McpPanel.svelte";
   import SettingsModule from "$lib/features/settings/components/SettingsModule.svelte";
   import DesignPreview from "$lib/dev/components/DesignPreview.svelte";
@@ -47,6 +48,8 @@
   let mcpModuleRef = $state(null);
   /** @type {any} */
   let configModuleRef = $state(null);
+  /** @type {any} */
+  let discoverModuleRef = $state(null);
   let confirmDialog = $state(/** @type {any} */ (null));
   let confirmOpen = $state(false);
 
@@ -469,6 +472,8 @@
         return mcpModuleRef;
       case "config":
         return configModuleRef;
+      case "discover":
+        return discoverModuleRef;
       default:
         return null;
     }
@@ -714,6 +719,10 @@
           bind:searchOpen
           bind:globalSearchQuery
         />
+
+      <!-- Discover View -->
+      {:else if currentView === "discover"}
+        <DiscoverModule bind:this={discoverModuleRef} />
 
       <!-- ==================== Debug / Design Preview ==================== -->
       {:else if currentView === "debug"}

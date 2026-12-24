@@ -1,9 +1,10 @@
 <script>
-  // Purpose: Choose one agent. Only the selected one shows its name; the others are icons with a tooltip.
+  // Purpose: Choose one agent. Every name shows when there is room. Otherwise only the selected one does,
+  // and the others are icons with a tooltip.
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
-  import { onDestroy, onMount, tick } from "svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
+  import { capsuleFit } from "$lib/shared/utils/capsuleFit.js";
   import { toolSelectorIconWidth } from "$lib/shared/utils/toolSelectorCapsule.js";
 
   // An item may carry its own `id` plus a `toolId` for the icon, when one tool appears more than once.
@@ -17,72 +18,18 @@
     onSelect = () => {},
   } = $props();
 
-  /** @type {HTMLDivElement | null} */
-  let rootElement = null;
-  /** @type {HTMLDivElement | null} */
-  let measureElement = null;
-  let resizeObserver = /** @type {ResizeObserver | null} */ (null);
-  let measureFrame = /** @type {number | null} */ (null);
-
+  let compact = $state(false);
   let iconWidth = $state(toolSelectorIconWidth(0, 0, 0));
 
-  /** @param {HTMLElement | null} element */
-  function contentBoxWidth(element) {
-    if (!element) return 0;
-    const width = element.clientWidth || element.getBoundingClientRect().width || 0;
-    if (width <= 0 || typeof getComputedStyle === "undefined") return width;
-    const style = getComputedStyle(element);
-    const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
-    const paddingRight = Number.parseFloat(style.paddingRight) || 0;
-    return Math.max(0, width - paddingLeft - paddingRight);
-  }
-
-  function runMeasurement() {
-    measureFrame = null;
-    if (!rootElement || !measureElement || tools.length === 0) return;
-
-    const parentWidth = contentBoxWidth(rootElement.parentElement);
-    const availableWidth = parentWidth || rootElement.clientWidth || rootElement.getBoundingClientRect().width;
+  /** @param {{ available: number, full: number, longest: number }} size */
+  function fit({ available, full, longest }) {
+    compact = full > available;
     // Reserve the longest name, so icons keep their width when the selection changes.
-    const longest = Math.max(0, ...Array.from(measureElement.children, (child) => /** @type {HTMLElement} */ (child).offsetWidth));
-    iconWidth = toolSelectorIconWidth(availableWidth, tools.length, longest);
+    iconWidth = toolSelectorIconWidth(available, tools.length, longest);
   }
-
-  function scheduleMeasurement() {
-    if (typeof window === "undefined") return;
-    if (measureFrame != null) window.cancelAnimationFrame(measureFrame);
-    measureFrame = window.requestAnimationFrame(runMeasurement);
-  }
-
-  onMount(() => {
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(scheduleMeasurement);
-      if (rootElement) resizeObserver.observe(rootElement);
-      if (rootElement?.parentElement) resizeObserver.observe(rootElement.parentElement);
-    } else {
-      window.addEventListener("resize", scheduleMeasurement);
-    }
-    void tick().then(scheduleMeasurement);
-  });
-
-  onDestroy(() => {
-    if (resizeObserver) resizeObserver.disconnect();
-    if (typeof window !== "undefined") {
-      window.removeEventListener("resize", scheduleMeasurement);
-    }
-    if (measureFrame != null && typeof window !== "undefined") {
-      window.cancelAnimationFrame(measureFrame);
-    }
-  });
-
-  $effect(() => {
-    tools;
-    void tick().then(scheduleMeasurement);
-  });
 </script>
 
 <div
-  bind:this={rootElement}
   use:slidingPill
   class="tool-selector-capsule {className}"
   role="group"
@@ -90,7 +37,7 @@
   style:--tool-icon-width={`${iconWidth}px`}
 >
   <div
-    bind:this={measureElement}
+    use:capsuleFit={fit}
     class="tool-selector-capsule__measure"
     aria-hidden="true"
     style="position: fixed; top: 0; left: 0; transform: translate(-10000px, -10000px); visibility: hidden;"
@@ -104,18 +51,19 @@
   </div>
 
   {#each tools as tool (tool.id)}
-    <Tooltip label={activeToolId === tool.id ? "" : tool.name} placement="bottom">
+    <Tooltip label={compact && activeToolId !== tool.id ? tool.name : ""} placement="bottom">
       <button
         type="button"
         class="tool-selector-capsule__segment"
         class:is-active={activeToolId === tool.id}
+        class:icon-only={compact && activeToolId !== tool.id}
         aria-pressed={activeToolId === tool.id}
         aria-label={tool.name}
         {disabled}
         onclick={() => onSelect(tool.id)}
       >
         <ToolIcon toolId={tool.toolId || tool.id} size={16} />
-        {#if activeToolId === tool.id}
+        {#if !compact || activeToolId === tool.id}
           <span class="tool-selector-capsule__label">{tool.name}</span>
         {/if}
       </button>
@@ -159,9 +107,8 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    width: var(--tool-icon-width);
     height: 28px;
-    padding: 0;
+    padding: 0 10px;
     color: var(--color-text-main);
     background: transparent;
     border: 0;
@@ -176,10 +123,9 @@
     flex: 0 0 auto;
   }
 
-  .tool-selector-capsule__segment.is-active,
-  .tool-selector-capsule__segment--measure {
-    width: auto;
-    padding: 0 10px;
+  .tool-selector-capsule__segment.icon-only {
+    width: var(--tool-icon-width);
+    padding: 0;
   }
 
   .tool-selector-capsule__segment:hover {

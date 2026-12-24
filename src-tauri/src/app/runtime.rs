@@ -104,6 +104,7 @@ pub fn run() {
         })
         .on_window_event(super::quit_guard::on_window_event)
         .manage(crate::domains::app_updates::pending_app_update_state())
+        .manage(crate::domains::discover::Opened::default())
         .invoke_handler(tauri::generate_handler![
             super::quit_guard::set_unsaved_changes,
             super::quit_guard::quit_discarding_changes,
@@ -116,6 +117,12 @@ pub fn run() {
             commands::app_updates::restart_app_for_update,
             commands::agents::list_agent_projects,
             commands::agents::get_agent_context,
+            commands::discover::discover_search,
+            commands::discover::discover_open,
+            commands::discover::discover_cancel,
+            commands::discover::discover_skill,
+            commands::discover::discover_read,
+            commands::discover::discover_add,
             commands::tools::list_tools,
             commands::tools::refresh_tool,
             commands::rules::preview_rule_change,

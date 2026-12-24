@@ -1,5 +1,6 @@
 <script>
   // Purpose: Select a concrete Skill content source with the shared capsule interaction.
+  import { capsuleFit } from "$lib/shared/utils/capsuleFit.js";
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { Blocks } from "lucide-svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
@@ -12,6 +13,8 @@
     class: className = "",
     onSelect = () => {},
   } = $props();
+
+  let compact = $state(false);
 
   /** @param {any} source */
   function sourceTitle(source) {
@@ -31,12 +34,26 @@
   role="group"
   aria-label={ariaLabel}
 >
+  <div class="source-selector-capsule__measure" aria-hidden="true" use:capsuleFit={({ available, full }) => (compact = full > available)}>
+    {#each sources as source (source.key)}
+      <div class="source-selector-capsule__segment">
+        {#if source.pathOrigin === "generic"}
+          <Blocks size={16} />
+        {:else}
+          <ToolIcon toolId={source.toolId} size={16} />
+        {/if}
+        <span class="source-selector-capsule__label">{source.label}</span>
+      </div>
+    {/each}
+  </div>
+
   {#each sources as source (source.key)}
-    <Tooltip label={activeKey === source.key ? "" : sourceTitle(source)} placement="bottom" maxWidth="320px">
+    <Tooltip label={compact && activeKey !== source.key ? sourceTitle(source) : ""} placement="bottom" maxWidth="320px">
       <button
         type="button"
         class="source-selector-capsule__segment"
         class:is-active={activeKey === source.key}
+        class:icon-only={compact && activeKey !== source.key}
         class:is-abnormal={source.abnormal}
         aria-pressed={activeKey === source.key}
         aria-label={sourceAriaLabel(source)}
@@ -47,7 +64,7 @@
         {:else}
           <ToolIcon toolId={source.toolId} size={16} />
         {/if}
-        {#if activeKey === source.key}
+        {#if !compact || activeKey === source.key}
           <span class="source-selector-capsule__label">{source.label}</span>
         {/if}
         {#if source.duplicateCount > 1}
@@ -85,9 +102,8 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    width: 36px;
     height: 28px;
-    padding: 0;
+    padding: 0 10px;
     color: var(--color-text-main);
     background: transparent;
     border: 0;
@@ -102,9 +118,22 @@
     flex: 0 0 auto;
   }
 
-  .source-selector-capsule__segment.is-active {
-    width: auto;
-    padding: 0 10px;
+  .source-selector-capsule__measure {
+    position: fixed;
+    top: 0;
+    left: 0;
+    display: inline-flex;
+    gap: 2px;
+    width: max-content;
+    padding: 2px;
+    transform: translate(-10000px, -10000px);
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .source-selector-capsule__segment.icon-only {
+    width: 36px;
+    padding: 0;
   }
 
   .source-selector-capsule__segment:hover {

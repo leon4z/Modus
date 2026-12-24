@@ -42,9 +42,7 @@ fn writable_directories(registry: &ToolRegistry, new_skill: bool) -> Vec<Destina
             root: shared,
         });
     }
-    for tool in
-        inventory_detected_tools_for_config(registry, &crate::platform::config::load_config())
-    {
+    for tool in enabled_tools(registry) {
         for cap in detected_tool_skill_projections(&tool) {
             if cap.source_role != ToolCapabilitySourceRole::SkillToolDirectory
                 || !cap.evidence.is_writable()
@@ -154,6 +152,141 @@ fn create(root: &Path, name: &str, content: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// Skills with this folder name wherever the owner of a destination looks for its own skills.
+fn same_name(
+    registry: &ToolRegistry,
+    id: &str,
+    root: &Path,
+    name: &str,
+) -> Result<Vec<PathBuf>, String> {
+    if !destinations(registry)
+        .iter()
+        .any(|d| d.id == id && d.root == root)
+    {
+        return Err("unsafe_path".into());
+    }
+    same_name_among(&enabled_tools(registry), id, root, name)
+}
+
+fn enabled_tools(registry: &ToolRegistry) -> Vec<DetectedTool> {
+    inventory_detected_tools_for_config(registry, &crate::platform::config::load_config())
+}
+
+fn same_name_among(
+    tools: &[DetectedTool],
+    id: &str,
+    root: &Path,
+    name: &str,
+) -> Result<Vec<PathBuf>, String> {
+    let roots = if id == "generic" {
+        vec![root.to_path_buf()]
+    } else {
+        let tool = tools.iter().find(|t| t.id == id).ok_or("unsafe_path")?;
+        tool_skill_roots(tool, &[ToolCapabilityAction::View])
+    };
+    Ok(roots
+        .iter()
+        .flat_map(|dir| find_skill_dirs_in_root(dir, name))
+        .collect())
+}
+
+/// A folder a downloaded skill can be added to, with the skills already there under that name.
+#[derive(Serialize)]
+pub(crate) struct Place {
+    pub id: String,
+    pub root: PathBuf,
+    pub existing: Vec<PathBuf>,
+}
+
+pub(crate) fn places(registry: &ToolRegistry, name: &str) -> Vec<Place> {
+    let tools = enabled_tools(registry);
+    destinations(registry)
+        .into_iter()
+        .filter_map(|Destination { id, root }| {
+            let existing = same_name_among(&tools, &id, &root, name).ok()?;
+            Some(Place { id, root, existing })
+        })
+        .collect()
+}
+
+/// Skill folders in the shared folder and in those of every enabled agent.
+pub(crate) fn existing(registry: &ToolRegistry) -> Vec<PathBuf> {
+    let mut roots = vec![env::generic_skills_dir()];
+    for tool in enabled_tools(registry) {
+        roots.extend(tool_skill_roots(&tool, &[ToolCapabilityAction::View]));
+    }
+    roots.sort();
+    roots.dedup();
+    roots
+        .iter()
+        .flat_map(|root| list_skill_paths_in_dir(root))
+        .collect()
+}
+
+/// Enabled agents that read the shared folder on their own.
+pub(crate) fn shared_readers(registry: &ToolRegistry) -> Vec<String> {
+    enabled_tools(registry)
+        .into_iter()
+        .filter(detected_tool_can_read_shared_skills)
+        .map(|tool| tool.id)
+        .collect()
+}
+
+pub(crate) struct NewFile<'a> {
+    pub path: &'a str,
+    pub data: &'a [u8],
+    pub runs: bool,
+}
+
+/// Writes a complete skill, or nothing. An existing skill with the same name is never replaced.
+pub(crate) fn add(
+    registry: &ToolRegistry,
+    id: &str,
+    root: &Path,
+    name: &str,
+    files: &[NewFile],
+) -> Result<PathBuf, String> {
+    let name = sanitize_skill_dir_name(name)?;
+    if !same_name(registry, id, root, &name)?.is_empty() {
+        return Err("skill_exists".into());
+    }
+    let target = root.join(name);
+    stage(&target, |dir| write_files(dir, files))?;
+    Ok(target)
+}
+
+fn write_files(dir: &Path, files: &[NewFile]) -> Result<(), String> {
+    use std::io::Write;
+    if !files.iter().any(|file| file.path == "SKILL.md") {
+        return Err("invalid_skill".into());
+    }
+    for file in files {
+        let relative = Path::new(file.path);
+        if !relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err("unsafe_path".into());
+        }
+        let path = dir.join(relative);
+        fs::create_dir_all(path.parent().ok_or("unsafe_path")?).map_err(|e| e.to_string())?;
+        // Names that differ only in case would overwrite each other here.
+        let mut written = fs::File::create_new(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => "unsafe_path".to_string(),
+            _ => e.to_string(),
+        })?;
+        written.write_all(file.data).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        if file.runs {
+            use std::os::unix::fs::PermissionsExt;
+            written
+                .set_permissions(fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn save(
     registry: &ToolRegistry,
     id: String,
@@ -161,22 +294,7 @@ pub(super) fn save(
     name: String,
     content: String,
 ) -> Result<PathBuf, String> {
-    let choices = destinations(registry);
-    if !choices.iter().any(|d| d.id == id && d.root == root) {
-        return Err("unsafe_path".into());
-    }
-    let roots = if id == "generic" {
-        vec![root.clone()]
-    } else {
-        let tools =
-            inventory_detected_tools_for_config(registry, &crate::platform::config::load_config());
-        let tool = tools.iter().find(|t| t.id == id).ok_or("unsafe_path")?;
-        tool_skill_roots(tool, &[ToolCapabilityAction::View])
-    };
-    if roots
-        .iter()
-        .any(|dir| !find_skill_dirs_in_root(dir, &name).is_empty())
-    {
+    if !same_name(registry, &id, &root, &name)?.is_empty() {
         return Err("skill_exists".into());
     }
     create(&root, &name, &content)
@@ -405,6 +523,39 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
+    fn downloaded_files_are_written_whole_or_not_at_all() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("demo");
+        let file = |path, runs| NewFile {
+            path,
+            data: b"x",
+            runs,
+        };
+        let main = || file("SKILL.md", false);
+        for bad in ["../out", "/out", "a/../../out", "skill.md"] {
+            let files = [main(), file(bad, false)];
+            assert!(
+                stage(&target, |dir| write_files(dir, &files)).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(stage(&target, |dir| write_files(dir, &[file("a.md", false)])).is_err());
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+        let files = [main(), file("bin/run", true)];
+        stage(&target, |dir| write_files(dir, &files)).unwrap();
+        let mode = |path: &str| {
+            fs::metadata(target.join(path))
+                .unwrap()
+                .permissions()
+                .mode()
+        };
+        assert_eq!(mode("bin/run") & 0o111, 0o111);
+        assert_eq!(mode("SKILL.md") & 0o111, 0);
+        assert!(stage(&target, |dir| write_files(dir, &files)).is_err());
+    }
+    #[cfg(unix)]
+    #[test]
     fn copy_rejects_nested_links_and_occupied_paths() {
         let temp = tempfile::tempdir().unwrap();
         let src = create(
@@ -506,7 +657,14 @@ mod tests {
         let trashed = Path::new(&home).join("trashed");
         let trash = |path: &Path| move_exclusive(path, &trashed);
         let remove = |expected, trash: SkillTrash| {
-            shared_change(&registry, "demo".into(), path.clone(), true, expected, trash)
+            shared_change(
+                &registry,
+                "demo".into(),
+                path.clone(),
+                true,
+                expected,
+                trash,
+            )
         };
         let (_, revision) = remove(None, &trash).unwrap();
         fs::write(path.join("refs/guide.md"), "saved").unwrap();

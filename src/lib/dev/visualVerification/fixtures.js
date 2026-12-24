@@ -6,7 +6,7 @@ export const VISUAL_VERIFICATION_VIEWS = [
   "rules",
   "skills",
   "mcp",
-  "config",
+  "config", "discover",
   "settings",
 ];
 
@@ -1243,6 +1243,35 @@ const commandFixtures = {
     "/Users/visual/work/site",
   ],
   get_agent_context: ({ toolId, project } = {}) => agentContextFixture(toolId, project),
+  discover_search: () => [
+    { repo: "anthropics/skills", skill: "pdf", name: "pdf", installs: 257305, taken: true },
+    { repo: "anthropics/skills", skill: "docx", name: "docx", installs: 244904, taken: false },
+    { repo: "openai/skills", skill: "pdf", name: "pdf", installs: 18204, taken: true },
+  ],
+  discover_open: ({ address = "" } = {}) => ({
+    id: 1, repo: "anthropics/skills", branch: "HEAD", picked: address.includes("skills.sh") ? "skills/pdf" : null,
+    skills: [
+      { folder: "skills/canvas-design", name: "canvas-design", description: "Create posters and other static designs as PNG and PDF.", copy: "none" },
+      { folder: "skills/docx", name: "docx", description: "Create, read and edit Word documents.", copy: "same" },
+      { folder: "skills/pdf", name: "pdf", description: "Read, merge, split and fill PDF files.", copy: "different" },
+    ],
+  }),
+  discover_skill: () => ({
+    files: [
+      { path: "LICENSE.txt", script: false }, { path: "SKILL.md", script: false }, { path: "forms.md", script: false },
+      { path: "scripts/fill_form.py", script: true }, { path: "scripts/split.py", script: true },
+    ],
+    skipped: [], runs_commands: false, shared_readers: ["codex"],
+    places: [
+      { id: "generic", root: "/Users/visual/.agents/skills", existing: [] },
+      { id: "claude-code", root: "/Users/visual/.claude/skills", existing: [{ path: "/Users/visual/.claude/skills/pdf", copy: "different" }] },
+      { id: "codex", root: "/Users/visual/.codex/skills", existing: [] },
+    ],
+  }),
+  discover_read: ({ file } = {}) => file === "SKILL.md"
+    ? "---\nname: pdf\ndescription: Read, merge, split and fill PDF files.\n---\n\n# PDF\n\nUse the scripts in `scripts/` to work with PDF files.\n\n## Fill a form\n\n1. List the fields.\n2. Write the values.\n3. Check the result.\n"
+    : "Sample\n",
+  discover_add: ({ targets = [] } = {}) => targets.map((/** @type {any} */ target) => ({ id: target.id, path: `${target.root}/pdf`, error: null })),
 	  get_dashboard: () => dashboardFixture(),
 	  list_default_rules: () => clone(defaultRules),
 	  save_default_rule: () => true,

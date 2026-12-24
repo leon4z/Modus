@@ -2,8 +2,11 @@
   import { X } from "lucide-svelte";
   import { t } from "$lib/shared/i18n/index.js";
   import { listSkillFiles, readSkillFile, diffSkillText } from "../api/skills.js";
-  /** @type {{sources:any[], initial:string, onClose:()=>void}} */
-  let { sources, initial, onClose } = $props();
+  /**
+   * `list` and `read` let a source that is not on this Mac yet take part.
+   * @type {{sources:any[], initial:string, onClose:()=>void, list?:(path:string)=>Promise<any[]>, read?:(path:string, file:string)=>Promise<string>}}
+   */
+  let { sources, initial, onClose, list = listSkillFiles, read = readSkillFile } = $props();
   let left = $state("");
   let right = $state("");
   let first = $derived(left || sources.find(s => s.key === initial)?.path || sources[0]?.path);
@@ -18,7 +21,7 @@
     let stale = false;
     files = []; states = {}; selected = ""; error = "";
     async function scan() {
-      const trees = await Promise.all([listSkillFiles(a), listSkillFiles(b)]);
+      const trees = await Promise.all([list(a), list(b)]);
       if (stale) return;
       const [l,r] = trees.map(tree => new Set(/** @type {string[]} */ (tree.filter((/** @type {any} */ f) => !f.is_dir).map((/** @type {any} */ f) => f.relative_path))));
       const names = [...new Set([...l, ...r])]
@@ -30,7 +33,7 @@
         if (stale) return;
         if (!l.has(name) || !r.has(name)) { states[name] = l.has(name) ? "left" : "right"; continue; }
         try {
-          const [x,y] = await Promise.all([readSkillFile(a,name),readSkillFile(b,name)]);
+          const [x,y] = await Promise.all([read(a,name),read(b,name)]);
           if (!stale) states[name] = x === y ? "equal" : "different";
         } catch { if (!stale) states[name] = "unreadable"; }
       }
@@ -43,7 +46,7 @@
     let stale = false;
     diff = "";
     if (!file || !status || status === "equal" || status === "unreadable") return;
-    Promise.all([status === "right" ? "" : readSkillFile(a,file), status === "left" ? "" : readSkillFile(b,file)])
+    Promise.all([status === "right" ? "" : read(a,file), status === "left" ? "" : read(b,file)])
       .then(([x,y]) => diffSkillText(x,y)).then(result => { if (!stale) diff = result; })
       .catch(() => { if (!stale) states[file] = "unreadable"; });
     return () => { stale = true; };
@@ -60,13 +63,13 @@
     <div class="selectors">
       {#each [first, second] as path, index}
         <select class="select-field" aria-label={$t(index === 0 ? "skills.ui.left_source" : "skills.ui.right_source")}
-          title={path} value={path}
+          title={sources.find(s => s.path === path)?.place ?? path} value={path}
           onchange={e => {
             if (index === 0) left = e.currentTarget.value;
             else right = e.currentTarget.value;
           }}>
           {#each sources as s}
-            <option disabled={s.path === (index === 0 ? second : first)} value={s.path}>{s.label} · {s.path}</option>
+            <option disabled={s.path === (index === 0 ? second : first)} value={s.path}>{s.label} · {s.place ?? s.path}</option>
           {/each}
         </select>
       {/each}

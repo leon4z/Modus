@@ -3460,6 +3460,8 @@
     width: min(260px, 32vw);
   }
   .source-selector-row {
+    /* The full width, not that of its content, decides whether the source names fit. */
+    flex: 1;
     gap: 8px;
     flex-wrap: wrap;
     min-width: 0;

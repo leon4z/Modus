@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod app_updates;
+pub mod discover;
 pub mod logging;
 pub mod mcp;
 pub mod rules;

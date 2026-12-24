@@ -5,6 +5,7 @@ pub mod app_settings;
 pub mod app_updates;
 pub mod config;
 pub mod dashboard;
+pub mod discover;
 pub mod logging;
 pub mod mcp;
 pub mod rules;

@@ -1,6 +1,6 @@
 // Purpose: Declare the primary app views used by app composition.
 
-export const PRIMARY_VIEWS = ["dashboard", "agents", "rules", "skills", "mcp", "config", "settings"];
+export const PRIMARY_VIEWS = ["dashboard", "agents", "rules", "skills", "mcp", "config", "discover", "settings"];
 export const DEFAULT_PRIMARY_VIEW = "dashboard";
 
 /** @param {string | null | undefined} view */

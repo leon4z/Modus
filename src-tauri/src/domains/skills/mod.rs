@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 mod app_settings;
 mod commands;
-mod creation;
+pub(crate) mod creation;
 mod inventory;
 mod operations;
 mod preview;
