@@ -15,6 +15,15 @@ pub struct ToolStats {
     pub skill_count: usize,
     pub config_count: usize,
     pub mcp_count: usize,
+    pub unreadable_files: Vec<UnreadableFile>,
+}
+
+/// A file the agent keeps settings in that cannot be read or parsed.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct UnreadableFile {
+    pub path: String,
+    /// The page that can open it: `config` or `mcp`.
+    pub view: &'static str,
 }
 
 #[derive(Serialize)]

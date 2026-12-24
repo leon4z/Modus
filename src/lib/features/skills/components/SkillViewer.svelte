@@ -1093,7 +1093,7 @@
         requireInventoryBackedContentSources = false;
         activeTab = initialTab || "content";
         pendingAddTool = initialAction.startsWith("add:") ? initialAction.slice(4) : "";
-        comparing = false;
+        comparing = initialAction === "compare";
         entryKind = renaming = "";
         installMsg = "";
       }

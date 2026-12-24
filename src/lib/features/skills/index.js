@@ -4,3 +4,4 @@ export { default as SkillChangeConfirmationPreview } from "./components/SkillCha
 export * from "./api/skills.js";
 export * from "./domain/skillDomain.js";
 export * from "./queries/skillInventoryQuery.js";
+export * from "./stores/requestedSkill.js";

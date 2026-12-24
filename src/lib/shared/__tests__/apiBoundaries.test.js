@@ -6,6 +6,7 @@ vi.mock("$lib/shared/api/invoke.js", () => ({
   invoke: invokeMock,
 }));
 
+import { getAgentContext, listAgentProjects } from "$lib/features/agents/index.js";
 import { listConfigFiles, readConfigFile, saveConfigFile } from "$lib/features/config/api/config.js";
 import { getDashboard } from "$lib/features/dashboard/api/dashboard.js";
 import {
@@ -43,6 +44,13 @@ import { getHandledNewToolIds, getManagedTools, listTools, setHandledNewToolIds,
 describe("frontend domain API boundaries", () => {
   beforeEach(() => {
     invokeMock.mockReset();
+  });
+
+  it("routes agent page calls through the Agents boundary", async () => {
+    await listAgentProjects();
+    expect(invokeMock).toHaveBeenLastCalledWith("list_agent_projects");
+    await getAgentContext("codex", null);
+    expect(invokeMock).toHaveBeenLastCalledWith("get_agent_context", { toolId: "codex", project: null });
   });
 
   it("routes Rules calls through the Rules boundary without changing command names", async () => {

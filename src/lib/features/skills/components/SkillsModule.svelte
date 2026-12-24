@@ -14,7 +14,7 @@
   import { activeTool, hasProjectionAction, activeToolId, clientLabelsForPaths, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { listSkills } from "$lib/features/skills/api/skills.js";
   import SkillCreate from "./SkillCreate.svelte";
-  import { entryMode, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
+  import { entryMode, findSkill, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
   import {
     beginModulePerformanceRun,
     finishAndRecordModulePerformanceRun,
@@ -33,6 +33,7 @@
     getSkillInventory,
     invalidateSkillInventory,
   } from "$lib/features/skills/queries/skillInventoryQuery.js";
+  import { requestedSkill } from "$lib/features/skills/stores/requestedSkill.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { getVisualVerificationState, isVisualVerificationMode } from "$lib/dev/visualVerification/fixtures.js";
 
@@ -89,6 +90,7 @@
   onMount(() => {
     void (async () => {
       await reloadSkillsPageData({ reason: "entry" });
+      openRequestedSkill();
       if (isVisualVerificationMode()) {
         const visualState = getVisualVerificationState();
         if (visualState === "skill-detail-unconnected-connect-action") {
@@ -335,6 +337,16 @@
       variant_paths: overview.variant_paths || skill.variant_paths || {},
       package: overview.package || skill.package || null,
     };
+  }
+
+  function openRequestedSkill() {
+    const request = $requestedSkill;
+    if (!request) return;
+    requestedSkill.set(null);
+    const item = findSkill(skillsOverview, request.path, request.name);
+    if (!item) return;
+    openSkillViewer(item, request.tab, request.action);
+    if (request.path && request.tab === "content") viewingSkill.path = request.path;
   }
 
   function closeSkillViewer() {

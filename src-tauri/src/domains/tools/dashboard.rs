@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adapters::{DetectedTool, RuleFormat, RuleSource, ToolRegistry};
-use crate::domains::mcp::get_mcp_diagnostics_for_config_domain;
+use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
 use std::collections::HashSet;
@@ -39,11 +39,12 @@ pub(crate) fn get_dashboard_for_config(
         } else {
             0
         };
-        let config_count = if tool.detected {
-            list_config_files_for_config_domain(registry, tool.id.clone(), config).len()
+        let config_files = if tool.detected {
+            list_config_files_for_config_domain(registry, tool.id.clone(), config)
         } else {
-            0
+            vec![]
         };
+        let config_count = config_files.len();
         let rule_count = dashboard_rule_file_count(&tool.rule_sources);
         let mcp_count = if tool.detected {
             get_mcp_diagnostics_for_config_domain(registry, tool.id.clone(), config)
@@ -71,6 +72,7 @@ pub(crate) fn get_dashboard_for_config(
             skill_count,
             config_count,
             mcp_count,
+            unreadable_files: unreadable_files(registry, tool, &config_files, config),
         });
     }
 
@@ -82,6 +84,32 @@ pub(crate) fn get_dashboard_for_config(
         total_mcp,
         detected_count,
     }
+}
+
+fn unreadable_files(
+    registry: &ToolRegistry,
+    tool: &DetectedTool,
+    config_files: &[ConfigFileDescriptor],
+    config: &app_config::AppConfig,
+) -> Vec<UnreadableFile> {
+    if !tool.detected {
+        return vec![];
+    }
+    let mut files: Vec<_> = config_files
+        .iter()
+        .filter(|file| is_unreadable_config_file(file))
+        .map(|file| UnreadableFile {
+            path: file.path.clone(),
+            view: "config",
+        })
+        .collect();
+    // One file often holds both, and the Config page can open the whole file.
+    for path in unreadable_mcp_files(registry, &tool.id, config) {
+        if !files.iter().any(|file| file.path == path) {
+            files.push(UnreadableFile { path, view: "mcp" });
+        }
+    }
+    files
 }
 
 /// Counts by name, because the Skills page shows same-name sources as one card.
@@ -314,7 +342,19 @@ mod tests {
         assert_eq!(dashboard.tools[0].skill_count, 1);
         assert_eq!(dashboard.tools[0].config_count, 1);
         assert_eq!(dashboard.tools[0].mcp_count, 1);
+        assert_eq!(dashboard.tools[0].unreadable_files, []);
         assert_eq!(dashboard.detected_count, 1);
+
+        std::fs::write(&mcp_config, "{ broken").unwrap();
+        std::fs::write(&tool_config, "// a comment is fine\n{}").unwrap();
+        let dashboard = get_dashboard_for_config(&registry, &config);
+        assert_eq!(
+            dashboard.tools[0].unreadable_files,
+            [UnreadableFile {
+                path: mcp_config.to_string_lossy().to_string(),
+                view: "mcp",
+            }]
+        );
     }
 
     #[test]

@@ -86,7 +86,7 @@ pub fn parse_json_value_for_format(
     }
 }
 
-fn parse_jsonc_value(content: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn parse_jsonc_value(content: &str) -> Result<serde_json::Value, String> {
     let normalized = normalize_jsonc(content)?;
     serde_json::from_str(&normalized).map_err(|error| format!("Invalid JSONC: {}", error))
 }

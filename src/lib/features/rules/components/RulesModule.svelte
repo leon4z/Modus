@@ -20,6 +20,7 @@
   import { revealInFinder } from "$lib/shared/api/openFile.js";
   import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderOpen, FolderPlus, Trash2, FileCheck2 } from "lucide-svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { classifyRuleIssues, isRuleIssueException } from "$lib/features/rules/domain/ruleIssues.js";
   import { get } from "svelte/store";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
   import { activeView, activeRulesTab, activeTool, activeToolId, clientLabelsForPaths, uniqueSourceFiles, managedTools, pendingSubTab, getToolName, isWorkBuddy, workBuddyToolIds, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setToolCapabilityOverrides, summarizeEffectiveToolCapabilities } from "$lib/features/tools/index.js";
@@ -1639,26 +1640,9 @@
       && dismissedRuleIssueTargetKeys.has(ruleIssueDismissalKey(target?.tool_id, target?.reason, target?.target_path));
   }
 
-  /** @param {any} target */
-  function isRuleIssueException(target) {
-    return target.classification === "unresolved" || target.can_write === false;
-  }
-
-  // The scan compares the managed section for each tool, including shared files.
-  // A different source fingerprint alone cannot tell us which files need a write.
-  let ruleIssues = $derived.by(() => {
-    const changes = [];
-    const creates = [];
-    const exceptions = [];
-    for (const target of managedRulesState?.targets || []) {
-      if (!["requires_sync", "drifted", "unresolved"].includes(target.classification)) continue;
-      if (isDismissedRuleIssueTarget(target)) continue;
-      if (isRuleIssueException(target)) exceptions.push(target);
-      else if (target.reason === "file_missing") creates.push(target);
-      else changes.push(target);
-    }
-    return { changes, creates, exceptions };
-  });
+  let ruleIssues = $derived(classifyRuleIssues(
+    (managedRulesState?.targets || []).filter((/** @type {any} */ target) => !isDismissedRuleIssueTarget(target)),
+  ));
   let ruleIssueDetailTargets = $derived([...ruleIssues.changes, ...ruleIssues.creates, ...ruleIssues.exceptions]);
   let ruleIssueVisible = $derived(ruleIssueDetailTargets.length > 0);
   let ruleStatusBandVisible = $derived(rulesTab !== "tool" && (ruleIssueVisible || rulesInjectStatusMsg || managedRulesMsg));

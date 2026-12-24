@@ -207,6 +207,24 @@ pub(crate) fn list_config_files_for_config_domain(
     files
 }
 
+/// Comments pass here even in plain JSON files, because some agents accept them.
+pub(crate) fn is_unreadable_config_file(file: &ConfigFileDescriptor) -> bool {
+    let path = Path::new(&file.path);
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(content) = fs::read_to_string(path) else {
+        return true;
+    };
+    let format = match file.format {
+        ToolCapabilityFormat::Json => ToolCapabilityFormat::Jsonc,
+        ref other => other.clone(),
+    };
+    !content.trim().is_empty()
+        && is_supported_config_file_format(&format)
+        && validate_config_file_content(&format, &content).is_err()
+}
+
 fn registered_config_capability(
     registry: &ToolRegistry,
     tool_id: &str,

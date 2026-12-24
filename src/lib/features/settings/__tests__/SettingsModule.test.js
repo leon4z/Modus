@@ -309,14 +309,14 @@ describe("SettingsModule", () => {
       expect(apiMocks.getToolPaths).toHaveBeenCalled();
     });
 
-    expect(screen.queryByLabelText("Add Custom Tool")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Add Custom Agent")).not.toBeInTheDocument();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
 
-    expect(screen.getByLabelText("Add Custom Tool")).toBeInTheDocument();
+    expect(screen.getByLabelText("Add Custom Agent")).toBeInTheDocument();
 
     await fireEvent.click(screen.getByRole("button", { name: "General" }));
-    expect(screen.queryByLabelText("Add Custom Tool")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Add Custom Agent")).not.toBeInTheDocument();
   });
 
   it("invalidates Skill inventory before and after disabling a managed tool is saved", async () => {
@@ -941,12 +941,12 @@ describe("SettingsModule", () => {
     toolStores.loadTools.mockClear();
     apiMocks.setManagedTools.mockClear();
 
-    await fireEvent.click(screen.getByLabelText("Add Custom Tool"));
+    await fireEvent.click(screen.getByLabelText("Add Custom Agent"));
     const dialog = screen.getByRole("dialog");
 
     expect(
       within(dialog).getByText(
-        "Custom tools use generic sources. Confirm that the target tool actually reads these Rules, Skills, MCP, or configuration files.",
+        "Custom agents use generic sources. Confirm that the target agent actually reads these Rules, Skills, MCP, or configuration files.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -981,7 +981,7 @@ describe("SettingsModule", () => {
 
     await fireEvent.input(within(dialog).getByLabelText("Skills Directory"), { target: { value: "/picked/skills" } });
     await fireEvent.input(within(dialog).getByLabelText("MCP Configuration"), { target: { value: "/picked/mcp.json" } });
-    await fireEvent.input(within(dialog).getByLabelText("Tool Configuration"), { target: { value: "/picked/settings.json" } });
+    await fireEvent.input(within(dialog).getByLabelText("Agent Configuration"), { target: { value: "/picked/settings.json" } });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Direct" }));
     await fireEvent.click(confirmButton);
 
@@ -1015,7 +1015,7 @@ describe("SettingsModule", () => {
     toolStores.loadTools.mockClear();
     apiMocks.setManagedTools.mockClear();
 
-    await fireEvent.click(screen.getByLabelText("Add Custom Tool"));
+    await fireEvent.click(screen.getByLabelText("Add Custom Agent"));
     const dialog = screen.getByRole("dialog");
     await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "Draft Tool" } });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
@@ -1244,7 +1244,7 @@ describe("SettingsModule", () => {
 
     expect(await screen.findByTestId("settings-runtime-marker")).toBeInTheDocument();
     expect(screen.getByText("Development Sandbox")).toBeInTheDocument();
-    expect(screen.getByText(/isolated data and sandbox tools/i)).toBeInTheDocument();
+    expect(screen.getByText(/isolated data and sandbox agents/i)).toBeInTheDocument();
     expect(screen.getByText("About Modus Dev")).toBeInTheDocument();
   });
 
@@ -1262,7 +1262,7 @@ describe("SettingsModule", () => {
 
     expect(await screen.findByTestId("settings-runtime-marker")).toBeInTheDocument();
     expect(screen.getByText("Pre-release Version")).toBeInTheDocument();
-    expect(screen.getByText(/read or write real tool configuration/i)).toBeInTheDocument();
+    expect(screen.getByText(/read or write real agent configuration/i)).toBeInTheDocument();
     expect(screen.getByText(/test channel/i)).toBeInTheDocument();
     expect(screen.getByText("About Modus Preview")).toBeInTheDocument();
   });
@@ -1606,7 +1606,7 @@ describe("SettingsModule", () => {
     await expandSettingsToolRow("trae");
     expect(await screen.findByText("/trae/user_rules")).toBeInTheDocument();
     expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByText("This tool does not support a Global Rule file")).not.toBeInTheDocument();
+    expect(screen.queryByText("This agent does not support a Global Rule file")).not.toBeInTheDocument();
     expect(screen.queryByText("Missing target")).not.toBeInTheDocument();
 
     await editSettingsToolRow("trae");
@@ -1689,7 +1689,7 @@ describe("SettingsModule", () => {
     await fireEvent.input(screen.getByPlaceholderText("MCP configuration file path"), {
       target: { value: "/unsupported/mcp.json" },
     });
-    await fireEvent.input(screen.getByPlaceholderText("Tool configuration file path"), {
+    await fireEvent.input(screen.getByPlaceholderText("Agent configuration file path"), {
       target: { value: "/unsupported/settings.json" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
@@ -2548,7 +2548,7 @@ describe("SettingsModule", () => {
       "Skills Directory",
       "Shared Skills Support",
       "MCP Configuration",
-      "Tool Configuration",
+      "Agent Configuration",
     ]);
     expect(screen.getAllByText("Custom").length).toBeGreaterThanOrEqual(4);
 

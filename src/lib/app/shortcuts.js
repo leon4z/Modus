@@ -1,7 +1,7 @@
 // Purpose: Translate app-wide key presses into shell actions.
 
 const VIEW_KEYS = /** @type {Record<string, string>} */ ({
-  1: "dashboard", 2: "rules", 3: "skills", 4: "mcp", 5: "config", ",": "settings",
+  1: "dashboard", 2: "agents", 3: "rules", 4: "skills", 5: "mcp", 6: "config", ",": "settings",
 });
 const SCALE_KEYS = /** @type {Record<string, string>} */ ({ "=": "larger", "+": "larger", "-": "smaller", 0: "reset" });
 

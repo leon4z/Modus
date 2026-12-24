@@ -206,25 +206,25 @@ pub(crate) fn classify_reject_reason(raw: &str) -> Option<RejectReason> {
     } else if raw == "shared_source_tool_delete_not_allowed" {
         reject_reason(
             REASON_POLICY_MISMATCH,
-            "当前工具正在直接使用共享目录，请在共享入口或全局删除里处理",
+            "当前智能体正在直接使用共享目录，请在共享入口或全局删除里处理",
             Some(raw.to_string()),
         )
     } else if raw == "direct_shared_reader_without_tool_link" {
         reject_reason(
             REASON_POLICY_MISMATCH,
-            "该工具仅通过共享目录使用此 Skill，没有可卸载的工具目录链接",
+            "该智能体仅通过共享目录使用此 Skill，没有可卸载的智能体目录链接",
             Some(raw.to_string()),
         )
-    } else if raw == "目标工具未安装该 skill" || raw == "Target skill is not installed" {
+    } else if raw == "目标智能体未安装该 skill" || raw == "Target skill is not installed" {
         reject_reason(
             REASON_NOT_INSTALLED,
-            "目标工具未安装该 Skill，无法执行当前操作",
+            "目标智能体未安装该 Skill，无法执行当前操作",
             Some(raw.to_string()),
         )
-    } else if raw == "目标工具未检测到可删除副本" {
+    } else if raw == "目标智能体未检测到可删除副本" {
         reject_reason(
             REASON_NOT_INSTALLED,
-            "目标工具没有可删除的本地文件",
+            "目标智能体没有可删除的本地文件",
             Some(raw.to_string()),
         )
     } else if raw == "secondary_skill_root_conflict" {

@@ -14,7 +14,7 @@
     tools = [],
     activeToolId = null,
     disabled = false,
-    ariaLabel = "Tools",
+    ariaLabel = "Agents",
     class: className = "",
     onSelect = () => {},
   } = $props();

@@ -9,6 +9,11 @@ const toolApiMocks = vi.hoisted(() => ({
   listTools: vi.fn(),
 }));
 
+const rulesApiMocks = vi.hoisted(() => ({ getManagedRulesState: vi.fn() }));
+const skillsApiMocks = vi.hoisted(() => ({ scanSkillInventory: vi.fn() }));
+
+vi.mock("$lib/features/rules/api/rules.js", async (original) => ({ ...(await original()), ...rulesApiMocks }));
+vi.mock("$lib/features/skills/api/skills.js", async (original) => ({ ...(await original()), ...skillsApiMocks }));
 vi.mock("$lib/features/dashboard/api/dashboard.js", () => apiMocks);
 vi.mock("$lib/features/tools/api/tools.js", () => toolApiMocks);
 vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
@@ -18,12 +23,24 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 
 import Dashboard from "$lib/features/dashboard/components/Dashboard.svelte";
 import { activeToolId, activeView, managedToolIds, tools } from "$lib/features/tools/index.js";
+import { invalidateSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
 import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
 import {
   modulePerformanceSummaries,
   setModulePerformanceDiagnosticsEnabledState,
 } from "$lib/shared/diagnostics/modulePerformance.js";
 import { locale } from "$lib/shared/i18n/index.js";
+
+/** @param {string} first @param {string} second */
+function differentSkill(first, second) {
+  return {
+    name: "tidy",
+    tool_statuses: [
+      { tool_id: "codex", status: "variant_installed_file", path: "/codex/tidy", content_hash: first },
+      { tool_id: "claude-code", status: "variant_installed_file", path: "/claude/tidy", content_hash: second },
+    ],
+  };
+}
 
 /** @param {string[]} toolIds */
 function dashboardData(toolIds) {
@@ -50,6 +67,11 @@ describe("Dashboard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     locale.set("en");
+    localStorage.clear();
+    requestedSkill.set(null);
+    invalidateSkillInventory();
+    rulesApiMocks.getManagedRulesState.mockResolvedValue({ targets: [] });
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [] });
     managedToolIds.set([]);
     activeToolId.set(null);
     activeView.set("dashboard");
@@ -98,7 +120,7 @@ describe("Dashboard", () => {
 
     render(Dashboard);
 
-    expect(await screen.findByText("Managing 1 tools")).toBeInTheDocument();
+    expect(await screen.findByText("Managing 1")).toBeInTheDocument();
     expect(screen.queryByText(/93/)).not.toBeInTheDocument();
     expect(screen.queryByText(/28/)).not.toBeInTheDocument();
   });
@@ -170,56 +192,61 @@ describe("Dashboard", () => {
     expect(get(activeToolId)).toBe("codex");
   });
 
-  it("shows configuration attention only for primary configuration health issues", async () => {
+  it("shows nothing to handle when everything is in order", async () => {
+    render(Dashboard);
+
+    await screen.findByText("Codex");
+    await waitFor(() => expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled());
+    expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
+  });
+
+  it("routes configuration problems to Settings for the affected agent", async () => {
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue({
       ...dashboardData(["codex", "openclaw"]),
-      tools: [
-        {
-          ...dashboardData(["codex"]).tools[0],
-          primary_config_health: "missing",
-        },
-        {
-          ...dashboardData(["openclaw"]).tools[0],
-          primary_config_health: "ok",
-          rule_count: 0,
-          skill_count: 0,
-          mcp_count: 0,
-          config_count: 0,
-        },
-      ],
+      tools: [{ ...dashboardData(["codex"]).tools[0], primary_config_health: "unreadable" }, dashboardData(["openclaw"]).tools[0]],
     });
 
     render(Dashboard);
 
-    expect(await screen.findByText("Codex")).toBeInTheDocument();
-    const badge = screen.getByRole("button", { name: "Status issue · Config directory missing" });
-    expect(badge).not.toHaveAttribute("title");
-    expect(screen.getByText("Config directory missing")).toBeInTheDocument();
-    expect(screen.queryByText("Online")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Status issue · Config directory unreadable" })).not.toBeInTheDocument();
-  });
-
-  it("routes configuration health badges to Settings Tools for the affected tool", async () => {
-    apiMocks.getDashboard.mockReset();
-    apiMocks.getDashboard.mockResolvedValue({
-      ...dashboardData(["codex"]),
-      tools: [
-        {
-          ...dashboardData(["codex"]).tools[0],
-          primary_config_health: "unreadable",
-        },
-      ],
-    });
-
-    render(Dashboard);
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Status issue · Config directory unreadable" }));
-
+    expect(await screen.findByText("The configuration folder for Codex cannot be read")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
     expect(get(activeView)).toBe("settings");
     expect(get(activeToolId)).toBe("codex");
     expect(get(activeSettingsTab)).toBe("tools");
     expect(get(focusedSettingsToolId)).toBe("codex");
     await waitFor(() => expect(toolApiMocks.listTools).toHaveBeenCalled());
+  });
+
+  it("opens the agent page from a card title only where that page exists", async () => {
+    apiMocks.getDashboard.mockReset();
+    apiMocks.getDashboard.mockResolvedValue(dashboardData(["codex", "openclaw"]));
+
+    render(Dashboard);
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
+    expect(get(activeView)).toBe("agents");
+    expect(get(activeToolId)).toBe("codex");
+    expect(screen.queryByRole("button", { name: "OpenClaw" })).not.toBeInTheDocument();
+  });
+
+  it("opens a different copy for comparison and remembers an ignored one", async () => {
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b")] });
+    invalidateSkillInventory();
+    render(Dashboard);
+
+    expect(await screen.findByText("tidy has 2 different versions")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(get(activeView)).toBe("skills");
+    expect(get(requestedSkill)).toMatchObject({ name: "tidy", action: "compare" });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+    expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
+    cleanup();
+
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "c")] });
+    invalidateSkillInventory();
+    render(Dashboard);
+    expect(await screen.findByText("tidy has 2 different versions")).toBeInTheDocument();
   });
 });

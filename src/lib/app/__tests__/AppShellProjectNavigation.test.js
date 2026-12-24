@@ -203,7 +203,7 @@ describe("AppShell primary navigation", () => {
     render(AppShell);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Dashboard" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Home" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Project" })).not.toBeInTheDocument();
     });
 
@@ -255,7 +255,7 @@ describe("AppShell primary navigation", () => {
     render(AppShell);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Dashboard" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Home" })).toBeInTheDocument();
       expect(appUpdateMocks.loadAppUpdateState).toHaveBeenCalled();
     });
     await waitFor(() => {
@@ -451,9 +451,9 @@ describe("AppShell primary navigation", () => {
 
   it("switches pages and scales the interface from the keyboard", async () => {
     render(AppShell);
-    await screen.findByRole("button", { name: "Dashboard" });
+    await screen.findByRole("button", { name: "Home" });
 
-    await fireEvent.keyDown(window, { key: "3", metaKey: true });
+    await fireEvent.keyDown(window, { key: "4", metaKey: true });
     await waitFor(() => expect(get(activeView)).toBe("skills"));
     await fireEvent.keyDown(window, { key: ",", metaKey: true });
     await waitFor(() => expect(get(activeView)).toBe("settings"));
@@ -467,22 +467,22 @@ describe("AppShell primary navigation", () => {
 
   it("leaves the page alone while a dialog is open or a draft is unsaved", async () => {
     render(AppShell);
-    await screen.findByRole("button", { name: "Dashboard" });
+    await screen.findByRole("button", { name: "Home" });
     const dialog = document.createElement("div");
     dialog.setAttribute("aria-modal", "true");
     document.body.append(dialog);
-    await fireEvent.keyDown(window, { key: "2", metaKey: true });
+    await fireEvent.keyDown(window, { key: "3", metaKey: true });
     await flushMicrotasks();
     expect(get(activeView)).toBe("dashboard");
     dialog.remove();
 
     const release = holdUnsavedChanges();
     setDiscardPrompt(async () => false);
-    await fireEvent.keyDown(window, { key: "2", metaKey: true });
+    await fireEvent.keyDown(window, { key: "3", metaKey: true });
     await flushMicrotasks();
     expect(get(activeView)).toBe("dashboard");
     release();
-    await fireEvent.keyDown(window, { key: "2", metaKey: true });
+    await fireEvent.keyDown(window, { key: "3", metaKey: true });
     await waitFor(() => expect(get(activeView)).toBe("rules"));
   });
 
@@ -530,7 +530,7 @@ describe("AppShell primary navigation", () => {
     render(AppShell);
 
     await waitFor(() => {
-      expect(screen.getByText("Choose tools to manage")).toBeInTheDocument();
+      expect(screen.getByText("Choose agents to manage")).toBeInTheDocument();
     });
     expect(screen.getByText("TRAE CN")).toBeInTheDocument();
     expect(screen.getByText("/Users/leon/.trae-cn")).toBeInTheDocument();
@@ -558,7 +558,7 @@ describe("AppShell primary navigation", () => {
 
     render(AppShell);
 
-    await screen.findByText("Choose tools to manage");
+    await screen.findByText("Choose agents to manage");
     await user.click(screen.getByRole("button", { name: "Start" }));
 
     await waitFor(() => {
@@ -589,7 +589,7 @@ describe("AppShell primary navigation", () => {
 
     render(AppShell);
 
-    await screen.findByText("Choose tools to manage");
+    await screen.findByText("Choose agents to manage");
     await user.click(screen.getByRole("button", { name: "Skip" }));
 
     await waitFor(() => {
@@ -620,7 +620,7 @@ describe("AppShell primary navigation", () => {
     render(AppShell);
 
     await waitFor(() => {
-      expect(screen.getByText("New Tools Detected")).toBeInTheDocument();
+      expect(screen.getByText("New Agents Detected")).toBeInTheDocument();
     });
     expect(screen.getByText("TRAE CN")).toBeInTheDocument();
     expect(screen.getByText("/Users/leon/.trae-cn")).toBeInTheDocument();
@@ -656,12 +656,12 @@ describe("AppShell primary navigation", () => {
     render(AppShell);
 
     await screen.findByRole("button", { name: "Run refresh" });
-    expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
+    expect(screen.queryByText("New Agents Detected")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Run refresh" }));
 
     await waitFor(() => {
-      expect(screen.getByText("New Tools Detected")).toBeInTheDocument();
+      expect(screen.getByText("New Agents Detected")).toBeInTheDocument();
     });
     expect(screen.getByText("TRAE CN")).toBeInTheDocument();
   });
@@ -695,15 +695,15 @@ describe("AppShell primary navigation", () => {
     render(AppShell);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Dashboard" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Home" })).toBeInTheDocument();
     });
-    expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
+    expect(screen.queryByText("New Agents Detected")).not.toBeInTheDocument();
 
     nowSpy.mockReturnValue(32000);
     window.dispatchEvent(new Event("focus"));
 
     await waitFor(() => {
-      expect(screen.getByText("New Tools Detected")).toBeInTheDocument();
+      expect(screen.getByText("New Agents Detected")).toBeInTheDocument();
     });
     expect(screen.getByText("TRAE CN")).toBeInTheDocument();
   });
@@ -730,14 +730,14 @@ describe("AppShell primary navigation", () => {
 
     render(AppShell);
 
-    await screen.findByText("New Tools Detected");
+    await screen.findByText("New Agents Detected");
     await user.click(screen.getByRole("button", { name: "Skip" }));
 
     await waitFor(() => {
       expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["trae-cn"]);
     });
     expect(toolApiMocks.setManagedTools).not.toHaveBeenCalled();
-    expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
+    expect(screen.queryByText("New Agents Detected")).not.toBeInTheDocument();
   });
 
   it("enables selected newly detected tools and records the prompt as handled", async () => {
@@ -762,14 +762,14 @@ describe("AppShell primary navigation", () => {
 
     render(AppShell);
 
-    await screen.findByText("New Tools Detected");
+    await screen.findByText("New Agents Detected");
     await user.click(screen.getByRole("button", { name: "Confirm Enable" }));
 
     await waitFor(() => {
       expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith(["codex", "trae-cn"]);
     });
     expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["trae-cn"]);
-    expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
+    expect(screen.queryByText("New Agents Detected")).not.toBeInTheDocument();
   });
 
   it("does not prompt handled detected tools after onboarding", async () => {
@@ -795,9 +795,9 @@ describe("AppShell primary navigation", () => {
     render(AppShell);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Dashboard" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Home" })).toBeInTheDocument();
     });
-    expect(screen.queryByText("New Tools Detected")).not.toBeInTheDocument();
+    expect(screen.queryByText("New Agents Detected")).not.toBeInTheDocument();
     expect(screen.queryByText("TRAE CN")).not.toBeInTheDocument();
   });
 });

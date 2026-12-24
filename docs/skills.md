@@ -26,9 +26,9 @@ Hover over the icons on a Skill card or focus the card with the keyboard to see 
 
 ## Views and creation
 
-**All** groups Skills by name and counts distinct sources separately from tools that can use them. **Shared** includes unused Skills and shows direct readers and linked tools. **Tools** shows what the selected tool can access, including broken links that need attention. Use **Add existing skill** to find other Skills you can add.
+**All** groups Skills by name and counts distinct sources separately from tools that can use them. **Shared** includes unused Skills and shows direct readers and linked tools. **Agents** shows what the selected tool can access, including broken links that need attention. Use **Add existing skill** to find other Skills you can add.
 
-Choose **New skill** to start a draft. All and Shared default to the shared folder. Tools defaults to the selected tool. If that tool has no writable folder, choose another location explicitly. Enter a lowercase name such as `code-review` and a description. Review the generated `SKILL.md` and the destination before saving. A conflict keeps the draft open and leaves the existing folder intact.
+Choose **New skill** to start a draft. All and Shared default to the shared folder. Agents defaults to the selected tool. If that tool has no writable folder, choose another location explicitly. Enter a lowercase name such as `code-review` and a description. Review the generated `SKILL.md` and the destination before saving. A conflict keeps the draft open and leaves the existing folder intact.
 
 ## Typical Workflow
 

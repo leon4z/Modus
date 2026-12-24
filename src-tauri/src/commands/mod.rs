@@ -1,5 +1,6 @@
 // Purpose: Compatibility command modules registered with the desktop runtime.
 
+pub mod agents;
 pub mod app_settings;
 pub mod app_updates;
 pub mod config;

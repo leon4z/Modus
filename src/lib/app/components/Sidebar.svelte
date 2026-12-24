@@ -4,7 +4,7 @@
   import { appUpdateAvailable } from "$lib/features/appUpdates/index.js";
   import { confirmDiscard } from "$lib/shared/unsavedChanges.js";
   import { t } from "$lib/shared/i18n/index.js";
-  import { ScrollText, Blocks, Settings2, PlugZap, Settings, LayoutDashboard } from "lucide-svelte";
+  import { ScrollText, Blocks, Settings2, PlugZap, Settings, House, Bot } from "lucide-svelte";
 
   let currentView = $derived($activeView);
 
@@ -73,7 +73,10 @@
   {#if !collapsed}
     <div class="nav-section">
       <button class="nav-item" class:active={currentView === 'dashboard'} onclick={() => setView('dashboard')} aria-label={$t('sidebar.dashboard')}>
-        <LayoutDashboard size={16} strokeWidth={1.8} /> <span class="nav-label">{$t('sidebar.dashboard')}</span>
+        <House size={16} strokeWidth={1.8} /> <span class="nav-label">{$t('sidebar.dashboard')}</span>
+      </button>
+      <button class="nav-item agents" class:active={currentView === 'agents'} onclick={() => setView('agents')} aria-label={$t('sidebar.agents')}>
+        <Bot size={16} strokeWidth={1.8} /> <span class="nav-label">{$t('sidebar.agents')}</span>
       </button>
       <button class="nav-item rules" class:active={currentView === 'rules'} onclick={() => setView('rules')} aria-label={$t('sidebar.rules')}>
         <ScrollText size={16} strokeWidth={1.8} /> <span class="nav-label">{$t('sidebar.rules')}</span>

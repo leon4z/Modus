@@ -134,7 +134,7 @@ function expectedLocalDateTime(value) {
 }
 
 const noSharedInstallWarning = "当前技能没有共享目录来源，无法链接。";
-const noDeployTargetWarning = "该工具没有可部署的技能目录，无法链接共享目录。";
+const noDeployTargetWarning = "该智能体没有可部署的技能目录，无法链接共享目录。";
 
 describe("SkillViewer local-source behavior", () => {
   beforeEach(() => {
@@ -646,7 +646,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     expect(document.querySelector(".tool-status-item .btn-action-install")).toBeNull();
-    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "从其他智能体复制" })).not.toBeInTheDocument();
   });
 
   it("ignores late inventory responses from the previously opened Skill", async () => {
@@ -713,7 +713,7 @@ describe("SkillViewer local-source behavior", () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
 
     expect(document.querySelector(".tool-status-item .btn-action-install")).toBeNull();
-    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "从其他智能体复制" })).not.toBeInTheDocument();
   });
 
   it("keeps normal tool-directory entries unlabeled and hides removed source-management actions", async () => {
@@ -1134,7 +1134,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
 
-    expect(await screen.findByText("技能内容与工具元数据不一致，请在工具内确认后处理。")).toBeInTheDocument();
+    expect(await screen.findByText("技能内容与智能体元数据不一致，请在智能体内确认后处理。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument();
   });
 
@@ -1548,7 +1548,7 @@ describe("SkillViewer local-source behavior", () => {
       expect(apiMocks.previewInstall).toHaveBeenCalledWith("demo-skill", "cursor", "symlink", "/shared/demo-skill");
     });
     const dialog = (await screen.findByText("添加到 Cursor")).closest(".confirm-dialog");
-    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "从其他智能体复制" })).not.toBeInTheDocument();
     expect(within(dialog).getByText("链接到：共享目录 · /shared/demo-skill")).toBeInTheDocument();
     expect(within(dialog).queryByText("变更概览")).not.toBeInTheDocument();
     expect(document.querySelectorAll(".tool-status-item")).toHaveLength(2);
@@ -1822,7 +1822,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(workbuddyRow).toBeTruthy();
     await user.click(await within(workbuddyRow).findByRole("button", { name: "添加" }));
     await waitFor(() => expect(apiMocks.previewInstall).toHaveBeenCalledWith("docx", "workbuddy", "symlink", sharedPath));
-    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "从其他智能体复制" })).not.toBeInTheDocument();
   });
 
   it("formats copy source timestamps as local date time", async () => {
@@ -1920,7 +1920,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
-    await user.click(await screen.findByRole("button", { name: "从其他工具复制" }));
+    await user.click(await screen.findByRole("button", { name: "从其他智能体复制" }));
 
     await waitFor(() => {
       expect(apiMocks.previewCopySkillToTool).toHaveBeenCalledWith("demo-skill", "openclaw", "/tmp/codex-skills/demo-skill");
@@ -1988,7 +1988,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(await screen.findByRole("button", { name: "添加" }));
-    expect(await screen.findByRole("button", { name: "从其他工具复制" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "从其他智能体复制" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "链接共享目录" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "链接共享目录" }));
@@ -2077,7 +2077,7 @@ describe("SkillViewer local-source behavior", () => {
 
     await screen.findByText("Read Only Tool");
     expect(screen.getByLabelText(noSharedInstallWarning)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "从其他工具复制" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "从其他智能体复制" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "链接共享目录" })).not.toBeInTheDocument();
   });
 
@@ -2171,7 +2171,7 @@ describe("SkillViewer local-source behavior", () => {
     await user.click(await screen.findByRole("button", { name: "添加" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "链接共享目录" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "从其他工具复制" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "从其他智能体复制" })).toBeInTheDocument();
     });
     expect(screen.queryByLabelText(noSharedInstallWarning)).not.toBeInTheDocument();
   });

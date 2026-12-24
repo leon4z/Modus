@@ -2,7 +2,8 @@
 
 Modus manages the local files used by your AI coding tools. Start with the [installation guide](../README.md) or choose a task below.
 
-- [See which tools Modus manages](./dashboard.md)
+- [See what needs attention](./dashboard.md)
+- [See what Claude Code or Codex can use](./agents.md)
 - [Edit rules and review an injection](./rules.md)
 - [Inspect, install or remove a Skill](./skills.md)
 - [Edit a tool’s configuration file](./config.md)

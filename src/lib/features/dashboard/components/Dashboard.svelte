@@ -1,10 +1,14 @@
 <script>
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
-  import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
-  import { RefreshCw } from "lucide-svelte";
+  import { ChevronRight, RefreshCw } from "lucide-svelte";
   import { onMount } from "svelte";
   import { getDashboard } from "$lib/features/dashboard/api/dashboard.js";
+  import AttentionList from "./AttentionList.svelte";
+  import { collectProblems, ignoreProblem, ignoredProblems } from "../domain/attention.js";
+  import { hasAgentPage } from "$lib/features/agents/index.js";
+  import { getManagedRulesState } from "$lib/features/rules/index.js";
+  import { getSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
   import {
     activeView,
     activeToolId,
@@ -36,6 +40,26 @@
   let managedKey = $derived($managedToolIds.join("|"));
   let visibleTools = $derived(sortToolsByDisplayName((data?.tools || []).filter((/** @type {any} */ t) => t.detected)));
 
+  let skills = $state(/** @type {any[]} */ ([]));
+  let ruleTargets = $state(/** @type {any[]} */ ([]));
+  let ignored = $state(ignoredProblems());
+  let allProblems = $derived(collectProblems({ tools: data?.tools || [], skills, ruleTargets }));
+  let problems = $derived(allProblems.filter((problem) => !ignored.includes(problem.key)));
+  let problemRequest = 0;
+
+  // The cards do not wait for these scans. A failed scan reports nothing rather than guessing.
+  /** @param {boolean} force */
+  async function loadProblems(force) {
+    const request = ++problemRequest;
+    const [inventory, rules] = await Promise.all([
+      getSkillInventory({ force }).catch(() => null),
+      getManagedRulesState().catch(() => null),
+    ]);
+    if (request !== problemRequest) return;
+    skills = inventory?.skills || [];
+    ruleTargets = rules?.targets || [];
+  }
+
   /** @param {string} reason */
   function startDashboardRun(reason) {
     const run = beginModulePerformanceRun({
@@ -60,6 +84,7 @@
   /** @param {{ reason?: string }} [options] */
   async function loadDashboard(options = {}) {
     const run = startDashboardRun(options.reason || "entry");
+    void loadProblems(options.reason !== "entry");
     try {
       const res = await trackModulePerformanceRequest(run, "dashboard", () => getDashboard());
       data = res;
@@ -112,19 +137,34 @@
     activeView.set(view);
   }
 
-  /** @param {any} tool */
-  function primaryConfigHealthLabel(tool) {
-    if (tool?.primary_config_health === "missing") return $t("dashboard.config_health.missing");
-    if (tool?.primary_config_health === "unreadable") return $t("dashboard.config_health.unreadable");
-    return "";
+  /** @param {string} toolId */
+  function toolName(toolId) {
+    return data?.tools.find((/** @type {any} */ tool) => tool.tool_id === toolId)?.tool_name || toolId;
   }
 
-  /** @param {any} tool */
-  async function goToToolSettings(tool) {
-    if (!tool?.tool_id) return;
-    activeToolId.set(tool.tool_id);
+  /** @param {any} problem */
+  function openProblem(problem) {
+    const [toolId] = problem.toolIds;
+    if (problem.kind === "rules") goToView("rules", null);
+    else if (problem.kind === "unreadable_file") goToView(problem.view, toolId);
+    else if (problem.kind.startsWith("config_")) void goToToolSettings(toolId);
+    else {
+      const compare = problem.kind === "different_copies";
+      requestedSkill.set({ path: problem.path, name: problem.skill, tab: "install", action: compare ? "compare" : "" });
+      goToView("skills", null);
+    }
+  }
+
+  /** @param {any} problem */
+  function ignore(problem) {
+    ignored = ignoreProblem(problem.key, allProblems);
+  }
+
+  /** @param {string} toolId */
+  async function goToToolSettings(toolId) {
+    activeToolId.set(toolId);
     activeSettingsTab.set("tools");
-    focusedSettingsToolId.set(tool.tool_id);
+    focusedSettingsToolId.set(toolId);
     activeView.set("settings");
     await loadTools().catch(() => {});
   }
@@ -151,34 +191,27 @@
 
   <div class="view-scroll-content dashboard-scroll">
     <div class="management-content-shell">
-      <p class="dashboard-subtitle dashboard-subtitle-below">
-        {#if loading}
-          {$t('dashboard.initializing')}
-        {:else}
-          {$t('dashboard.summary', { tools: visibleTools.length })}
-        {/if}
-      </p>
       <ModulePerformanceBar moduleId="dashboard" />
       {#if loading}
         <div class="loading">{$t('common.loading')}</div>
       {:else if data}
+        <AttentionList {problems} {toolName} onOpen={openProblem} onIgnore={ignore} />
+        <h3 class="cards-title">{$t("sidebar.agents")} <span>{$t("dashboard.summary", { tools: visibleTools.length })}</span></h3>
         <div class="bento-grid">
           {#each visibleTools as tool}
             <div class="bento-card">
               <div class="card-header">
-                <div class="tool-brand">
-                  <span class="tool-icon"><ToolIcon toolId={tool.tool_id} size={32} /></span>
-                  <span class="tool-name">{tool.tool_name}</span>
-                </div>
-                {#if primaryConfigHealthLabel(tool)}
-                  <Tooltip label={primaryConfigHealthLabel(tool)} placement="bottom-end">
-                    <button
-                      type="button"
-                      class="status-badge warning"
-                      aria-label={`${$t("dashboard.config_health.abnormal")} · ${primaryConfigHealthLabel(tool)}`}
-                      onclick={() => { void goToToolSettings(tool); }}
-                    >{$t("dashboard.config_health.abnormal")}</button>
-                  </Tooltip>
+                {#if hasAgentPage(tool.tool_id)}
+                  <button type="button" class="tool-brand openable" onclick={() => goToView("agents", tool.tool_id)}>
+                    <span class="tool-icon"><ToolIcon toolId={tool.tool_id} size={32} /></span>
+                    <span class="tool-name">{tool.tool_name}</span>
+                    <ChevronRight size={14} strokeWidth={1.8} />
+                  </button>
+                {:else}
+                  <div class="tool-brand">
+                    <span class="tool-icon"><ToolIcon toolId={tool.tool_id} size={32} /></span>
+                    <span class="tool-name">{tool.tool_name}</span>
+                  </div>
                 {/if}
               </div>
 
@@ -222,13 +255,8 @@
     height: 100%;
   }
 
-  .dashboard-subtitle {
-    font-size: 12px;
-    color: var(--color-text-muted);
-  }
-  .dashboard-subtitle-below {
-    margin: 0 0 16px;
-  }
+  .cards-title { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
+  .cards-title span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
 
   /* Bento Grid */
   .bento-grid {
@@ -260,19 +288,17 @@
   .tool-brand {
     display: flex; align-items: center; gap: 12px;
   }
+  .tool-brand.openable {
+    flex: 1; margin: -4px; padding: 4px; border: 0; border-radius: 8px; background: transparent;
+    color: var(--color-text-muted); font: inherit; text-align: left; cursor: pointer;
+  }
+  .tool-brand.openable:hover { background: var(--bg-hover); }
+  .tool-brand.openable .tool-name { flex: 1; }
   .tool-icon {
     display: flex; align-items: center; justify-content: center;
     /* Removed background/border-radius to prevent double-box effect for icons */
   }
   .tool-name { font-size: 15px; font-weight: 600; color: var(--color-text-main); letter-spacing: -0.01em; }
-
-  .status-badge {
-    font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 8px;
-    border: 1px solid transparent; cursor: pointer; line-height: 1.2;
-  }
-  .status-badge.warning { background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); }
-  .status-badge.warning:hover { border-color: color-mix(in srgb, var(--color-warning) 32%, transparent); background: color-mix(in srgb, var(--color-warning) 18%, transparent); }
-  .status-badge.warning:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-warning) 45%, transparent); outline-offset: 2px; }
 
   /* One row of counts, each opening its page */
   .metrics-grid {

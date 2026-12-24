@@ -308,7 +308,7 @@ describe("RulesModule managed state", () => {
     const button = within(modal).getByRole("button",{name:"Inject"});
     expect(button).toBeDisabled();
     await user.click(check);
-    expect(button).toHaveAccessibleName("Inject 2 tools");
+    expect(button).toHaveAccessibleName("Inject 2 agents");
     await user.click(button);
     await waitFor(() => expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledTimes(1));
     expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex","/codex/AGENTS.md","shared-rev");
@@ -324,7 +324,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
     await user.click(await screen.findByRole("button",{name:"Inject"}));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    expect(within(modal).getByText("Cannot inject 1 tool")).toBeInTheDocument();
+    expect(within(modal).getByText("Cannot inject 1 agent")).toBeInTheDocument();
     expect(within(modal).getByRole("button",{ name:"Inject" })).toBeDisabled();
     await user.click(within(modal).getByRole("checkbox"));
     await user.click(within(modal).getByRole("button",{ name:"View changes" }));
@@ -334,7 +334,7 @@ describe("RulesModule managed state", () => {
     await user.click(collapse);
     expect(within(modal).getByRole("button",{ name:"View changes" })).toHaveAttribute("aria-expanded","false");
     expect(within(modal).getByRole("checkbox")).toBeChecked();
-    expect(within(modal).getByRole("button",{ name:"Inject 1 tool" })).toBeEnabled();
+    expect(within(modal).getByRole("button",{ name:"Inject 1 agent" })).toBeEnabled();
     expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
   });
 
@@ -437,7 +437,7 @@ describe("RulesModule managed state", () => {
     await replaceSourceEditorText(user, " ");
     await user.click(screen.getByRole("button",{name:"Save changes"}));
     const confirm = await screen.findByRole("button",{name:"Confirm change"});
-    expect(screen.getByText(/Linked tools.*codex, claude-code/)).toBeInTheDocument();
+    expect(screen.getByText(/Linked agents.*codex, claude-code/)).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(confirm).not.toBeInTheDocument();
     expect(rulesApiMocks.writeRule).not.toHaveBeenCalled();
@@ -490,7 +490,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("No enabled tools")).toBeInTheDocument();
+    expect(await screen.findByText("No enabled agents")).toBeInTheDocument();
     expect(document.querySelector(".file-viewer-title")).toBeNull();
   });
 
@@ -525,7 +525,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule, { searchOpen: true, globalSearchQuery: "decision" });
 
     expect(await screen.findByPlaceholderText("Search current content")).toHaveValue("decision");
-    await user.click(screen.getByRole("button", { name: "Tools" }));
+    await user.click(screen.getByRole("button", { name: "Agents" }));
 
     expect(screen.queryByPlaceholderText("Search current content")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Search current file tree")).not.toBeInTheDocument();
@@ -583,8 +583,8 @@ describe("RulesModule managed state", () => {
     };
     render(RulesModule);
     await user.click(await screen.findByRole("button", { name: "View details" }));
-    expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
-    expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
+    expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
+    expect(screen.getByText("1 agent needs attention")).toBeInTheDocument();
     expect(screen.queryByText("/other/rules.md")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toHaveAttribute("aria-expanded", "true");
     expect((await screen.findByText("current")).closest(".diff-line")).toHaveClass("delete");
@@ -640,7 +640,7 @@ describe("RulesModule managed state", () => {
     rulesApiMocks.diffRules.mockRejectedValueOnce(new Error("diff error"));
     render(RulesModule);
     await user.click(await screen.findByRole("button", { name: "查看详情" }));
-    expect(screen.getByText("2 个工具待更新")).toBeInTheDocument();
+    expect(screen.getByText("2 个智能体待更新")).toBeInTheDocument();
     expect(await screen.findByText("无法加载差异，请刷新后重试。")).toBeInTheDocument();
     expect(screen.queryByText("暂无可显示的差异")).not.toBeInTheDocument();
     expect(rulesApiMocks.diffRules).toHaveBeenCalledTimes(1);
@@ -666,7 +666,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
       expect(screen.queryByText("Managed block drifted")).not.toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
@@ -702,13 +702,13 @@ describe("RulesModule managed state", () => {
     });
     expect(within(modal).getByText("/codex/AGENTS.md")).not.toHaveAttribute("title");
 
-    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 agent" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
       expect(rulesApiMocks.syncManagedRuleTargets).not.toHaveBeenCalled();
-      expect(screen.getByText("Injection complete: injected 1 tools")).toBeInTheDocument();
-      expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+      expect(screen.getByText("Injection complete: injected 1 agents")).toBeInTheDocument();
+      expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
       expect(screen.queryByText("Needs update")).not.toBeInTheDocument();
     });
   });
@@ -745,7 +745,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("1 tool needs a rule update")).toBeInTheDocument();
+    expect(await screen.findByText("1 agent needs a rule update")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View details" }));
 
     expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toBeInTheDocument();
@@ -777,7 +777,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
   });
 
@@ -822,7 +822,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByText("Hermes Agent")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
   });
@@ -888,7 +888,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
     expect(screen.queryByText("Cursor")).not.toBeInTheDocument();
     expect(screen.queryByText("Trae")).not.toBeInTheDocument();
@@ -944,7 +944,7 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.getManagedRulesState).toHaveBeenCalled();
     });
-    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Inject" })).not.toBeInTheDocument();
   });
 
@@ -979,7 +979,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await user.click(await screen.findByRole("button", { name: "View details" }));
-    expect(screen.getByText("1 tool needs a new rule file")).toBeInTheDocument();
+    expect(screen.getByText("1 agent needs a new rule file")).toBeInTheDocument();
     expect(screen.getByText("The target rule file is missing. Confirm injection to create it.")).toBeInTheDocument();
     expect(rulesApiMocks.diffRules).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Inject" }));
@@ -1064,7 +1064,7 @@ describe("RulesModule managed state", () => {
     expect(within(modal).getByText("Create 1 file")).toBeInTheDocument();
     expect(within(modal).queryByText(/^Cannot inject/)).not.toBeInTheDocument();
 
-    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 agent" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("hermes-agent", "/hermes/SOUL.md", "rev");
@@ -1154,7 +1154,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
     expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toHaveAttribute("aria-expanded", "true");
@@ -1268,17 +1268,17 @@ describe("RulesModule managed state", () => {
     await waitFor(() => {
       expect(rulesApiMocks.saveDefaultRule).toHaveBeenCalledWith(expect.objectContaining({ content: "next" }));
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 agent" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
       expect(screen.queryByText("Needs update")).not.toBeInTheDocument();
-      expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+      expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     });
   });
@@ -1368,7 +1368,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
     expect(screen.getByRole("button", { name: /Codex.*Needs update/ })).toBeInTheDocument();
@@ -1378,7 +1378,7 @@ describe("RulesModule managed state", () => {
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
     expect(within(modal).getByText("/codex/AGENTS.md")).toBeInTheDocument();
     expect(within(modal).getByText("No target file configured")).toBeInTheDocument();
-    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 agent" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
@@ -1388,7 +1388,7 @@ describe("RulesModule managed state", () => {
       }));
       expect(screen.queryByRole("button", { name: /Codex.*Needs update/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Trae.*Cannot update/ })).not.toBeInTheDocument();
-      expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+      expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
     });
 
     toolStores.tools.set([
@@ -1410,7 +1410,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs attention")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
     expect(screen.queryByRole("button", { name: /Trae.*Cannot update/ })).not.toBeInTheDocument();
@@ -1421,7 +1421,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
     });
     const nextRoundViewDetails = screen.queryByRole("button", { name: "View details" });
     if (nextRoundViewDetails) await user.click(nextRoundViewDetails);
@@ -1486,7 +1486,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs attention")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
@@ -1496,7 +1496,7 @@ describe("RulesModule managed state", () => {
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
-      expect(screen.queryByText("1 tool needs attention")).not.toBeInTheDocument();
+      expect(screen.queryByText("1 agent needs attention")).not.toBeInTheDocument();
       expect(screen.getByText("No injectable targets this round; exceptions hidden until the next change")).toBeInTheDocument();
     });
 
@@ -1505,7 +1505,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs attention")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs attention")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "View details" }));
     expect(screen.getByRole("button", { name: /Trae.*Cannot update/ })).toBeInTheDocument();
@@ -1618,7 +1618,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(await screen.findByText("This agent does not support Rules management")).toBeInTheDocument();
     expect(screen.queryByText(/built-in user rules do not support file-form sync/)).not.toBeInTheDocument();
   });
 
@@ -2728,7 +2728,7 @@ describe("RulesModule managed state", () => {
 
     await screen.findByRole("button", { name: "Global" });
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Tools" }));
+    await user.click(screen.getByRole("button", { name: "Agents" }));
     expect(await screen.findByRole("button", { name: "Create rule file" })).toBeInTheDocument();
   });
 
@@ -2742,10 +2742,10 @@ describe("RulesModule managed state", () => {
     render(RulesModule, { props: { onRefresh } });
     const empty = (await screen.findByText("Rule file location unknown")).parentElement;
     expect(screen.getAllByText(/couldn’t confirm the WorkBuddy AI account/)).toHaveLength(1);
-    expect(screen.queryByText("This tool does not support Rules management")).not.toBeInTheDocument();
+    expect(screen.queryByText("This agent does not support Rules management")).not.toBeInTheDocument();
     await user.click(within(empty).getByRole("button", { name: "Refresh" }));
     expect(onRefresh).toHaveBeenCalledOnce();
-    await user.click(within(empty).getByRole("button", { name: "Open tool settings" }));
+    await user.click(within(empty).getByRole("button", { name: "Open agent settings" }));
     expect(get(toolStores.activeView)).toBe("settings");
     expect(get(focusedSettingsToolId)).toBe("workbuddy-ai");
     focusedSettingsToolId.set(null);
@@ -2760,7 +2760,7 @@ describe("RulesModule managed state", () => {
     toolStores.tools.set([{ id: "custom", name: "Custom", detected: true, rule_sources: [] }]);
     render(RulesModule);
     expect(await screen.findByText("No rule file selected")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open tool settings" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open agent settings" })).toBeInTheDocument();
   });
 
   it("hides creation when only a different tool can create", async () => {
@@ -2807,7 +2807,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(await screen.findByText("This agent does not support Rules management")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New rule" })).not.toBeInTheDocument();
   });
@@ -2905,7 +2905,7 @@ describe("RulesModule managed state", () => {
     expect(within(dialog).getByText("/codex/AGENTS.md")).toBeInTheDocument();
     expect(within(dialog).queryByRole("textbox", { name: "File name" })).not.toBeInTheDocument();
 
-    expect(within(dialog).queryByRole("combobox", { name: "Tool" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox", { name: "Agent" })).not.toBeInTheDocument();
     toolStores.activeToolId.set("claude_code");
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     expect(rulesApiMocks.createRuleFile).not.toHaveBeenCalled();
@@ -3372,7 +3372,7 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     expect(await screen.findByText("No rule files yet")).toBeInTheDocument();
-    expect(screen.queryByText("1 tool needs a rule update")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 agent needs a rule update")).not.toBeInTheDocument();
     expect(screen.queryByText("Managed block drifted")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create rule file" })).toBeInTheDocument();
   });
@@ -3579,7 +3579,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(await screen.findByText("This agent does not support Rules management")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
     expect(document.querySelector(".tool-rule-tree")).toBeNull();
     expect(screen.queryByText("Project Rules")).not.toBeInTheDocument();
@@ -3612,7 +3612,7 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    expect(await screen.findByText("This tool does not support Rules management")).toBeInTheDocument();
+    expect(await screen.findByText("This agent does not support Rules management")).toBeInTheDocument();
     expect(screen.queryByText("Rule management is not confirmed for this tool")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
   });
@@ -4004,7 +4004,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(screen.getAllByText("1 tool needs a rule update")).toHaveLength(1);
+      expect(screen.getAllByText("1 agent needs a rule update")).toHaveLength(1);
       expect(screen.getByRole("button", { name: "Inject" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Later" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();
@@ -4023,13 +4023,13 @@ describe("RulesModule managed state", () => {
     render(RulesModule);
 
     await waitFor(() => {
-      expect(screen.getByText("1 tool needs a rule update")).toBeInTheDocument();
+      expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Later" })).not.toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    await user.click(within(modal).getByRole("button", { name: "Inject 1 tool" }));
+    await user.click(within(modal).getByRole("button", { name: "Inject 1 agent" }));
 
     await waitFor(() => {
       expect(rulesApiMocks.injectDefaultRules).toHaveBeenCalledWith("codex", "/codex/AGENTS.md", "rev");
@@ -4116,7 +4116,7 @@ describe("RulesModule managed state", () => {
 
     await user.click(await screen.findByRole("button", { name: "Inject" }));
     const modal = (await screen.findByText("Inject Rules")).closest(".modal");
-    expect(screen.getByText("Cannot inject 1 tool")).toBeInTheDocument();
+    expect(screen.getByText("Cannot inject 1 agent")).toBeInTheDocument();
     expect(screen.getByText("Cannot write")).toBeInTheDocument();
     expect(within(modal).getByText("/codex/AGENTS.md")).not.toHaveAttribute("title");
     const injectButton = within(modal).getByRole("button", { name: "Inject" });

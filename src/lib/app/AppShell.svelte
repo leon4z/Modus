@@ -8,6 +8,7 @@
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
 
   import Dashboard from "$lib/features/dashboard/components/Dashboard.svelte";
+  import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
   import SkillsModule from "$lib/features/skills/components/SkillsModule.svelte";
   import ConfigPanel from "$lib/features/config/components/ConfigPanel.svelte";
   import McpPanel from "$lib/features/mcp/components/McpPanel.svelte";
@@ -36,6 +37,8 @@
 
   /** @type {any} */
   let dashboardRef = $state(null);
+  /** @type {any} */
+  let agentsModuleRef = $state(null);
   /** @type {any} */
   let rulesModuleRef = $state(null);
   /** @type {any} */
@@ -456,6 +459,8 @@
     switch (currentView) {
       case "dashboard":
         return dashboardRef;
+      case "agents":
+        return agentsModuleRef;
       case "rules":
         return rulesModuleRef;
       case "skills":
@@ -670,6 +675,9 @@
       {#if currentView === "dashboard"}
         <Dashboard bind:this={dashboardRef} />
 
+      <!-- Agents View -->
+      {:else if currentView === "agents"}
+        <AgentsModule bind:this={agentsModuleRef} />
 
       <!-- Rules View -->
       {:else if currentView === "rules"}

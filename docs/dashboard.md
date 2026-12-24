@@ -1,45 +1,21 @@
-# Dashboard
+# Home
 
-Dashboard is the home view for Modus. It gives the user a quick answer to one question: which local AI coding tools are being managed, and what can Modus do with them right now?
+Home shows the agents Modus manages and anything that needs your attention.
 
-The page is designed for orientation rather than editing. It collects the most important local counts and states so the user can decide where to go next.
+## Needs attention
 
-## Product Functions
+This list appears only when Modus finds a definite problem. Home never changes a file. Each button opens the page where you can fix it.
 
-- Shows the local tools that are currently enabled for Modus management.
-- Displays each tool with its product icon and display name.
-- Summarizes how many Rules, Skills, configuration files, and MCP entries Modus can see for each tool.
-- Shows abnormal primary configuration states when a tool's expected local configuration path is missing or unreadable.
-- Lets the user refresh the overview after installing a tool or changing local files.
-- Routes directly to Rules, Skills, Config, MCP, or Settings for the selected tool.
+| Problem | What the button does |
+| --- | --- |
+| A Skill's symlink is broken | Opens the Skill so you can remove the broken link. |
+| Skills with the same name have different content | Compares the copies. Choose **Ignore** to hide it until one of them changes. |
+| Global rules are out of sync or were changed elsewhere | Opens Rules, where you can review the differences first. |
+| An agent's configuration folder is missing or cannot be read | Opens that agent in Settings. |
+| A configuration or MCP file cannot be read | Opens the file in Config or MCP. |
 
-## Typical Workflow
+## Agent cards
 
-1. Open Dashboard after launching Modus.
-2. Review which tools are detected and enabled.
-3. Check the Rules, Skills, Config, and MCP counts for each tool.
-4. Use a module tile to jump into the area that needs work.
-5. If a configuration warning appears, open the tool in Settings and correct the path or management state.
+Each card counts the rule files, Skills, MCP servers and configuration files Modus found for that agent. Select a number to open that page. For Claude Code and Codex, select the card title to see [what the agent can use](./agents.md).
 
-## What The Counts Mean
-
-Dashboard counts are local Modus observations. A count means Modus found supported local sources for that tool and module.
-
-- Rules count means Modus found global or tool-native rule sources.
-- Skills count means Modus found local Skill sources.
-- Config count means Modus found ordinary configuration files.
-- MCP count means Modus found parseable MCP configuration entries.
-
-A zero count does not necessarily mean the external tool has no such feature. It means Modus does not currently have a supported local source for that feature in the managed scope.
-
-## Scope
-
-Dashboard does not edit tool files directly. It does not inject rules, install Skills, save configuration files, save MCP entries, or change which tools are managed.
-
-Those actions stay in the owning modules:
-
-- Rules owns rule editing and injection.
-- Skills owns Skill install, copy, uninstall, edit, and delete.
-- Config owns ordinary configuration viewing and saving.
-- MCP owns MCP configuration viewing and saving.
-- Settings owns tool management, paths, preferences, logs, and updates.
+A zero means Modus found no supported file on this Mac. The agent itself may still have the feature.

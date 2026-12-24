@@ -1,0 +1,456 @@
+// Purpose: Apply Codex's own loading rules to the files on disk.
+//! Checked against codex-cli 0.179.0 with an isolated home. Codex stops at the repository root
+//! and lists same-name skills side by side.
+
+use super::projects::Project;
+use super::sources::{self, document, entries, item, link_target, real, tokens, toml_file};
+use super::{
+    AgentContext, ContextItem, LoadState, Origin, Reason, Section, UnknownReason, UnknownSource,
+};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use toml::Value;
+
+const DOC_LIMIT: usize = 32 * 1024;
+/// Codex gives the list about 2% of the context window. It stopped near this many characters.
+const LIST_LIMIT: usize = 21_000;
+const SKILL_DEPTH: usize = 6;
+const MANAGED_DIR: &str = "/etc/codex";
+const REMOTE_PLUGINS: &str = "openai-curated-remote";
+
+pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> AgentContext {
+    let mut context = AgentContext::default();
+    let config_path = home.join(".codex/config.toml");
+    let config = toml_file(&config_path).unwrap_or_else(|()| {
+        for section in [Section::Rules, Section::Skills, Section::Mcp] {
+            unreadable(&mut context, section, &config_path);
+        }
+        None
+    });
+    let config = config.unwrap_or(Value::Table(Default::default()));
+    rules(home, project, &config, &mut context);
+    let plugins = plugins(home, &config);
+    skills(home, shared, project, &config, &plugins, &mut context);
+    mcp(home, project, &config, &config_path, &plugins, &mut context);
+    if Path::new(MANAGED_DIR).exists() {
+        for section in [Section::Rules, Section::Skills, Section::Mcp] {
+            context.unsure(section, UnknownReason::ManagedSettings);
+        }
+    }
+    context
+}
+
+fn unreadable(context: &mut AgentContext, section: Section, path: &Path) {
+    context.unknown.push(UnknownSource {
+        section,
+        reason: UnknownReason::ConfigUnreadable,
+        count: None,
+        path: Some(path.to_string_lossy().to_string()),
+    });
+}
+
+fn at<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter().try_fold(value, |value, key| value.get(key))
+}
+
+fn is(value: &Value, keys: &[&str], expected: bool) -> bool {
+    at(value, keys).and_then(Value::as_bool) == Some(expected)
+}
+
+// ── Rules ──────────────────────────────────────────────────────────
+
+fn rules(home: &Path, project: Option<&Project>, config: &Value, context: &mut AgentContext) {
+    let filled = |path: &Path| sources::text(path).filter(|text| !text.trim().is_empty());
+    let mut used = false;
+    for name in ["AGENTS.override.md", "AGENTS.md"] {
+        let path = home.join(".codex").join(name);
+        let Some(text) = filled(&path) else { continue };
+        let mut entry = item(name, &path, Origin::Personal);
+        entry.link_target = link_target(&path);
+        if used {
+            entry = entry.blocked(Reason::OverridePresent);
+        } else {
+            entry.tokens = Some(tokens(&text));
+        }
+        used = true;
+        context.rules.push(entry);
+    }
+
+    let Some(project) = project else { return };
+    if let Some(root) = &project.git_root {
+        let mut above: Vec<&Path> = root
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| *dir != home && dir.parent().is_some())
+            .collect();
+        above.reverse();
+        for dir in above {
+            let path = dir.join("AGENTS.md");
+            if filled(&path).is_some() {
+                context.rules.push(
+                    item("AGENTS.md", &path, Origin::Parent).blocked(Reason::AboveRepository),
+                );
+            }
+        }
+    }
+
+    let mut names = vec!["AGENTS.override.md".to_string(), "AGENTS.md".to_string()];
+    names.extend(
+        at(config, &["project_doc_fallback_filenames"])
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_string)),
+    );
+    let mut left = at(config, &["project_doc_max_bytes"])
+        .and_then(Value::as_integer)
+        .map_or(DOC_LIMIT, |limit| limit.max(0) as usize);
+    let mut folders = project.in_repository();
+    folders.reverse();
+    for dir in folders {
+        // The first file that exists speaks for the folder, even when it is empty.
+        let mut found = names
+            .iter()
+            .map(|name| (name, dir.join(name)))
+            .filter(|(_, path)| path.is_file());
+        let Some((name, path)) = found.next() else {
+            continue;
+        };
+        if let Some(text) = filled(&path) {
+            let mut entry = item(name, &path, Origin::Project);
+            entry.link_target = link_target(&path);
+            if left == 0 {
+                entry = entry.blocked(Reason::SizeLimit);
+            } else if text.len() > left {
+                entry.reason = Some(Reason::Truncated);
+                entry.tokens = Some(tokens(&String::from_utf8_lossy(&text.as_bytes()[..left])));
+                left = 0;
+            } else {
+                entry.tokens = Some(tokens(&text));
+                left -= text.len();
+            }
+            context.rules.push(entry);
+        }
+        if name == "AGENTS.override.md" {
+            for (name, path) in found.filter(|(name, _)| *name == "AGENTS.md") {
+                context
+                    .rules
+                    .push(item(name, &path, Origin::Project).blocked(Reason::OverridePresent));
+            }
+        }
+    }
+}
+
+// ── Plugins ────────────────────────────────────────────────────────
+
+struct Plugin {
+    name: String,
+    root: PathBuf,
+    manifest: serde_json::Value,
+}
+
+fn plugins(home: &Path, config: &Value) -> Vec<Plugin> {
+    let cache = home.join(".codex/plugins/cache");
+    at(config, &["plugins"])
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter(|(_, plugin)| !is(plugin, &["enabled"], false))
+        .filter_map(|(id, _)| {
+            let (name, market) = id.rsplit_once('@')?;
+            let root = entries(&cache.join(market).join(name))
+                .into_iter()
+                .filter(|(version, path)| !version.starts_with('.') && path.is_dir())
+                .max_by_key(|(_, path)| fs::metadata(path).and_then(|meta| meta.modified()).ok())?
+                .1;
+            let manifest = sources::json(&root.join(".codex-plugin/plugin.json"))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            Some(Plugin {
+                name: name.to_string(),
+                root,
+                manifest,
+            })
+        })
+        .collect()
+}
+
+// ── Skills ─────────────────────────────────────────────────────────
+
+struct Skills<'a> {
+    switches: Vec<(Option<PathBuf>, Option<String>, bool)>,
+    with_descriptions: bool,
+    seen: HashSet<PathBuf>,
+    characters: usize,
+    items: &'a mut Vec<ContextItem>,
+}
+
+impl Skills<'_> {
+    fn add_directory(&mut self, dir: &Path, origin: Origin, plugin: Option<&str>, depth: usize) {
+        for (name, path) in entries(dir) {
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_symlink() && !path.exists() {
+                self.items
+                    .push(item(name, &path, origin).blocked(Reason::BrokenLink));
+                continue;
+            }
+            if !path.is_dir() {
+                continue;
+            }
+            self.add(&name, &path, origin, plugin);
+            // Codex keeps looking below a folder that is itself a skill.
+            if depth > 0 {
+                self.add_directory(&path, origin, plugin, depth - 1);
+            }
+        }
+    }
+
+    fn add(&mut self, folder: &str, dir: &Path, origin: Origin, plugin: Option<&str>) {
+        let file = dir.join("SKILL.md");
+        let Some(text) = sources::text(&file) else {
+            return;
+        };
+        if !self.seen.insert(real(&file)) {
+            return;
+        }
+        let parsed = document(&text);
+        let name = parsed.text("name");
+        let mut entry = item(if name.is_empty() { folder } else { &name }, &file, origin);
+        entry.description = parsed.text("description");
+        entry.link_target = link_target(dir);
+        entry.plugin = plugin.map(str::to_string);
+        if entry.description.is_empty() {
+            self.items.push(entry.blocked(Reason::MissingHeader));
+            return;
+        }
+        if self.turned_off(&file, &entry.name) {
+            self.items.push(entry.blocked(Reason::TurnedOff));
+            return;
+        }
+        if manual(dir) {
+            entry.state = LoadState::Manual;
+        } else {
+            let prefix = plugin.map(|name| format!("{name}:")).unwrap_or_default();
+            let mut line = format!("- {prefix}{}: (file: {})\n", entry.name, entry.path);
+            if self.with_descriptions {
+                line.push_str(&entry.description);
+            }
+            self.characters += line.chars().count();
+            entry.tokens = Some(tokens(&line));
+        }
+        self.items.push(entry);
+    }
+
+    /// The last matching entry wins, by file or by name.
+    fn turned_off(&self, file: &Path, name: &str) -> bool {
+        self.switches
+            .iter()
+            .rev()
+            .find(|(path, by_name, _)| {
+                path.as_deref()
+                    .is_some_and(|path| path == file || real(path) == real(file))
+                    || by_name.as_deref() == Some(name)
+            })
+            .is_some_and(|(_, _, enabled)| !enabled)
+    }
+}
+
+fn manual(dir: &Path) -> bool {
+    sources::text(&dir.join("agents/openai.yaml"))
+        .and_then(|text| serde_yaml::from_str::<serde_yaml::Value>(&text).ok())
+        .and_then(|value| {
+            value
+                .get("policy")?
+                .get("allow_implicit_invocation")?
+                .as_bool()
+        })
+        == Some(false)
+}
+
+fn skills(
+    home: &Path,
+    shared: &Path,
+    project: Option<&Project>,
+    config: &Value,
+    plugins: &[Plugin],
+    context: &mut AgentContext,
+) {
+    let switches = at(config, &["skills", "config"])
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            Some((
+                at(entry, &["path"])
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from),
+                at(entry, &["name"])
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                at(entry, &["enabled"])?.as_bool()?,
+            ))
+        })
+        .collect();
+    let mut items = Vec::new();
+    let mut skills = Skills {
+        switches,
+        with_descriptions: is(config, &["features", "omit_skill_descriptions"], false),
+        seen: HashSet::new(),
+        characters: 0,
+        items: &mut items,
+    };
+    if let Some(project) = project {
+        for dir in project
+            .in_repository()
+            .into_iter()
+            .filter(|dir| *dir != home)
+        {
+            for name in [".agents/skills", ".codex/skills"] {
+                skills.add_directory(&dir.join(name), project.origin(dir), None, SKILL_DEPTH);
+            }
+        }
+    }
+    let own = home.join(".codex/skills");
+    skills.add_directory(shared, Origin::Shared, None, SKILL_DEPTH);
+    skills.add_directory(&own, Origin::Personal, None, SKILL_DEPTH);
+    for plugin in plugins {
+        let dir = plugin
+            .manifest
+            .get("skills")
+            .and_then(|value| value.as_str())
+            .unwrap_or("skills");
+        skills.add_directory(
+            &plugin.root.join(dir),
+            Origin::Plugin,
+            Some(&plugin.name),
+            SKILL_DEPTH,
+        );
+    }
+    if !is(config, &["skills", "bundled", "enabled"], false) {
+        skills.add_directory(&own.join(".system"), Origin::Builtin, None, SKILL_DEPTH);
+    }
+    context.skill_list_full = skills.characters > LIST_LIMIT;
+    context.skills = items;
+
+    let remote = entries(&home.join(".codex/plugins/cache").join(REMOTE_PLUGINS))
+        .into_iter()
+        .filter(|(name, path)| !name.starts_with('.') && path.is_dir())
+        .count();
+    if remote > 0 {
+        context.unknown.push(UnknownSource {
+            section: Section::Skills,
+            reason: UnknownReason::AccountPlugins,
+            count: Some(remote),
+            path: None,
+        });
+    }
+}
+
+// ── MCP ────────────────────────────────────────────────────────────
+
+fn mcp(
+    home: &Path,
+    project: Option<&Project>,
+    config: &Value,
+    config_path: &Path,
+    plugins: &[Plugin],
+    context: &mut AgentContext,
+) {
+    struct Server {
+        path: PathBuf,
+        origin: Origin,
+        plugin: Option<String>,
+        enabled: bool,
+    }
+    let mut found: BTreeMap<String, Server> = BTreeMap::new();
+    for plugin in plugins {
+        let declared = plugin.manifest.get("mcpServers");
+        let path = plugin.root.join(
+            declared
+                .and_then(|value| value.as_str())
+                .unwrap_or(".mcp.json"),
+        );
+        let file = sources::json(&path).ok().flatten().unwrap_or_default();
+        let servers = declared
+            .and_then(|value| value.as_object())
+            .or_else(|| file.get("mcpServers").unwrap_or(&file).as_object());
+        for name in servers.into_iter().flat_map(|servers| servers.keys()) {
+            found.entry(name.clone()).or_insert(Server {
+                path: path.clone(),
+                origin: Origin::Plugin,
+                plugin: Some(plugin.name.clone()),
+                enabled: true,
+            });
+        }
+    }
+
+    // Nearer files change single fields, so a later layer only takes over what it sets.
+    let mut layer = |config: &Value, path: &Path, origin: Origin| {
+        let servers = at(config, &["mcp_servers"]).and_then(Value::as_table);
+        for (name, server) in servers.into_iter().flatten() {
+            let enabled = at(server, &["enabled"]).and_then(Value::as_bool);
+            let defines = server.get("command").is_some() || server.get("url").is_some();
+            match found.get_mut(name) {
+                Some(known) if !defines => known.enabled = enabled.unwrap_or(known.enabled),
+                _ => {
+                    let before = found
+                        .get(name)
+                        .filter(|known| known.plugin.is_none())
+                        .is_none_or(|known| known.enabled);
+                    found.insert(
+                        name.clone(),
+                        Server {
+                            path: path.to_path_buf(),
+                            origin,
+                            plugin: None,
+                            enabled: enabled.unwrap_or(before),
+                        },
+                    );
+                }
+            }
+        }
+    };
+    layer(config, config_path, Origin::Personal);
+
+    let mut untrusted = Vec::new();
+    if let Some(project) = project {
+        let trusted = project.keys().iter().any(|key| {
+            at(config, &["projects", key, "trust_level"]).and_then(Value::as_str) == Some("trusted")
+        });
+        let mut folders = project.in_repository();
+        folders.reverse();
+        for dir in folders.into_iter().filter(|dir| *dir != home) {
+            let path = dir.join(".codex/config.toml");
+            match toml_file(&path) {
+                Ok(Some(config)) if trusted => layer(&config, &path, Origin::Project),
+                Ok(Some(config)) => {
+                    let servers = at(&config, &["mcp_servers"]).and_then(Value::as_table);
+                    for name in servers.into_iter().flat_map(|servers| servers.keys()) {
+                        untrusted
+                            .push(item(name, &path, Origin::Project).blocked(Reason::Untrusted));
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => unreadable(context, Section::Mcp, &path),
+            }
+        }
+    }
+    context.mcp = found
+        .into_iter()
+        .map(|(name, server)| {
+            let mut entry = item(name, &server.path, server.origin);
+            entry.plugin = server.plugin;
+            if server.enabled {
+                entry
+            } else {
+                entry.blocked(Reason::TurnedOff)
+            }
+        })
+        .chain(untrusted)
+        .collect();
+    context.unsure(Section::Mcp, UnknownReason::AccountMcp);
+}

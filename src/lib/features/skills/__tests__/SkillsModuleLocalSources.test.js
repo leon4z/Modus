@@ -140,7 +140,7 @@ describe("SkillsModule local-source behavior", () => {
     skillApiMocks.listSkills.mockResolvedValue([{ name: "demo", tool_id: "codex", path: local.path }]);
     render(SkillsModule);
     await screen.findByRole("button", { name: /demo/ });
-    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     const card = await screen.findByRole("button", { name: /demo Installed separately · Reads shared folder/ });
     expect([...card.querySelectorAll("[data-mode]")].map(node => node.dataset.mode)).toEqual(["local", "direct"]);
   });
@@ -161,7 +161,7 @@ describe("SkillsModule local-source behavior", () => {
     const unused = await screen.findByRole("button", { name: /apple.*Unused/ });
     const used = screen.getByRole("button", { name: /zebra/ });
     expect(unused.compareDocumentPosition(used)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(used.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^1 tools · 1 reading shared folder · 0 symlinked\n/);
+    expect(used.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^1 agents · 1 reading shared folder · 0 symlinked\n/);
   });
 
   it("keeps differences next to the title and the description below the tool icons", async () => {
@@ -177,7 +177,7 @@ describe("SkillsModule local-source behavior", () => {
     const heading = card.querySelector(".card-heading");
     expect(heading.querySelector('[data-mode="different"]')).toBeInTheDocument();
     expect(heading.querySelector(".card-indicators [data-mode]")).toBeNull();
-    expect(heading.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^2 sources · 1 tools\n/);
+    expect(heading.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^2 sources · 1 agents\n/);
     expect(heading.nextElementSibling).toHaveTextContent("Full width description");
   });
 
@@ -254,9 +254,9 @@ describe("SkillsModule local-source behavior", () => {
         }),
       }));
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     await waitFor(() => {
-      expect(panel).toHaveTextContent("Skills · Tools");
+      expect(panel).toHaveTextContent("Skills · Agents");
       expect(panel).not.toHaveTextContent("tool-list");
     });
     expect(skillApiMocks.listGenericSkills).not.toHaveBeenCalled();
@@ -419,12 +419,12 @@ describe("SkillsModule local-source behavior", () => {
     await screen.findByText("Demo Skill");
     await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     expect(screen.getByRole("button", { name: "All", pressed: true })).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Tool only", pressed: false }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agent only", pressed: false }));
 
-    const active = screen.getByRole("button", { name: "Filter: Tool only" });
+    const active = screen.getByRole("button", { name: "Filter: Agent only" });
     expect(active).toHaveTextContent("");
     await fireEvent.click(active);
-    expect(screen.getAllByRole("button", { pressed: true }).map((item) => item.textContent.trim())).toEqual(["Tool only"]);
+    expect(screen.getAllByRole("button", { pressed: true }).map((item) => item.textContent.trim())).toEqual(["Agent only"]);
     await fireEvent.click(screen.getByRole("button", { name: "All", pressed: false }));
     expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
   });
@@ -716,13 +716,13 @@ describe("SkillsModule local-source behavior", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Drifted Skill/ })).toBeInTheDocument();
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Drifted Skill/ })).toBeInTheDocument();
     });
     expect(screen.getByRole("button", {
-      name: "This tool's skill content and metadata are inconsistent. Click for details.",
+      name: "This agent's skill content and metadata are inconsistent. Click for details.",
     })).toBeInTheDocument();
   });
 
@@ -765,11 +765,11 @@ describe("SkillsModule local-source behavior", () => {
     expect(screen.queryByRole("button", { name: /Broken Skill|broken-skill/i })).not.toBeInTheDocument();
     expect(screen.getByText("No shared Skills")).toBeInTheDocument();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
 
     expect(await screen.findByRole("button", { name: /Broken Skill|broken-skill/i })).toBeInTheDocument();
     expect(screen.getByRole("button", {
-      name: "This tool's symlink for this skill is broken. Click for details.",
+      name: "This agent's symlink for this skill is broken. Click for details.",
     })).toBeInTheDocument();
     expect(screen.queryByText("Shared Directory")).not.toBeInTheDocument();
   });
@@ -790,7 +790,7 @@ describe("SkillsModule local-source behavior", () => {
       { name: "generic", path: "/home/.agents/skills/generic", tool_id: "generic" },
     ]);
     render(SkillsModule);
-    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     expect(await screen.findAllByRole("button", { name: "helper" })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "shell" })).toBeVisible();
     expect(screen.getByRole("button", { name: "generic Reads shared folder" })).toBeVisible();
@@ -852,14 +852,14 @@ describe("SkillsModule local-source behavior", () => {
 
     render(SkillsModule);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
 
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: /Executing Plans/ })).toHaveLength(1);
     });
     await waitFor(() => {
       expect(screen.getByRole("button", {
-        name: "Multiple same-name sources exist under this tool. Click for details.",
+        name: "Multiple same-name sources exist under this agent. Click for details.",
       })).toBeInTheDocument();
     });
   });

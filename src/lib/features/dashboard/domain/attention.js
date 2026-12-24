@@ -1,0 +1,103 @@
+// Purpose: Collect the certain problems the home page can send the user to fix.
+import { classifyRuleIssues } from "$lib/features/rules/index.js";
+import { entryMode, sharedEntries, skillEntries } from "$lib/features/skills/index.js";
+
+const IGNORED_KEY = "modus.home.ignored";
+
+/** @param {any} status */
+function toolId(status) {
+  return status.tool_id || status.toolId;
+}
+
+/** @param {any} skill */
+function allEntries(skill) {
+  const own = (skill.tool_statuses || skill.toolStatuses || []).flatMap((/** @type {any} */ status) =>
+    skillEntries(status).map((/** @type {any} */ entry) => ({ entry, toolId: toolId(status) })));
+  return [...sharedEntries(skill).map((/** @type {any} */ entry) => ({ entry, toolId: "" })), ...own];
+}
+
+/** @param {any} skill */
+function skillProblems(skill) {
+  const problems = [];
+  const broken = allEntries(skill).filter(({ entry }) => entryMode(entry) === "broken");
+  if (broken.length) {
+    problems.push({
+      kind: "broken_link",
+      key: `broken:${skill.name}`,
+      skill: skill.name,
+      name: skill.display_name || skill.name,
+      path: broken[0].entry.path,
+      toolIds: [...new Set(broken.map((item) => item.toolId).filter(Boolean))],
+    });
+  }
+  const copies = new Map();
+  for (const { entry, toolId: id } of allEntries(skill)) {
+    const hash = entry.contentHash || entry.content_hash;
+    if (!hash || !["direct", "link", "local"].includes(entryMode(entry))) continue;
+    copies.set(hash, [...(copies.get(hash) || []), id]);
+  }
+  if (copies.size > 1) {
+    problems.push({
+      kind: "different_copies",
+      key: `different:${skill.name}:${[...copies.keys()].sort().join(",")}`,
+      skill: skill.name,
+      name: skill.display_name || skill.name,
+      path: "",
+      count: copies.size,
+      toolIds: [...new Set([...copies.values()].flat().filter(Boolean))],
+    });
+  }
+  return problems;
+}
+
+/** @param {any} tool */
+function toolProblems(tool) {
+  const problems = [];
+  if (["missing", "unreadable"].includes(tool.primary_config_health)) {
+    problems.push({ kind: `config_${tool.primary_config_health}`, key: `config:${tool.tool_id}`, toolIds: [tool.tool_id] });
+  }
+  for (const file of tool.unreadable_files || []) {
+    problems.push({ kind: "unreadable_file", key: `file:${file.path}`, toolIds: [tool.tool_id], path: file.path, view: file.view });
+  }
+  return problems;
+}
+
+/**
+ * Rule targets that need a manual decision stay on the Rules page, where they can be dismissed.
+ * @param {{ tools: any[], skills: any[], ruleTargets: any[] }} state
+ * @returns {any[]}
+ */
+export function collectProblems({ tools, skills, ruleTargets }) {
+  const { changes, creates } = classifyRuleIssues(ruleTargets);
+  const rules = [...changes, ...creates];
+  return [
+    ...tools.filter((tool) => tool.detected).flatMap(toolProblems),
+    ...(rules.length ? [{ kind: "rules", key: "rules", toolIds: rules.map((target) => target.tool_id) }] : []),
+    ...skills.flatMap(skillProblems),
+  ];
+}
+
+/** @returns {string[]} */
+export function ignoredProblems() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(IGNORED_KEY) || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The key holds the content hashes, so a changed copy is reported again.
+ * @param {string} key @param {any[]} problems
+ */
+export function ignoreProblem(key, problems) {
+  const current = new Set(problems.map((problem) => problem.key));
+  const next = [...new Set([...ignoredProblems().filter((item) => current.has(item)), key])];
+  try {
+    localStorage.setItem(IGNORED_KEY, JSON.stringify(next));
+  } catch {
+    /* The reminder comes back next time. */
+  }
+  return next;
+}

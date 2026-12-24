@@ -1141,7 +1141,7 @@ mod file_write_tests {
             false,
         )
         .unwrap_err();
-        assert!(err.contains("没有可卸载的工具目录链接"));
+        assert!(err.contains("没有可卸载的智能体目录链接"));
     }
 
     #[test]
@@ -2570,7 +2570,7 @@ pub(crate) fn uninstall_skill_v2_domain(
             "direct_shared_reader_without_tool_link".to_string(),
         );
     } else {
-        preview.message = Some("目标工具未安装该 skill".to_string());
+        preview.message = Some("目标智能体未安装该 skill".to_string());
     }
 
     if !dry_run && target_is_symlink {
@@ -2663,7 +2663,7 @@ fn delete_skill_from_tool_with_generic_dir(
     if runtime_status.path_origin == "generic" || resolves_into_shared_folder(&target_path, generic_dir) {
         let reason = reject_reason(
             REASON_POLICY_MISMATCH,
-            "当前工具正在直接使用共享目录，请在共享入口或全局删除里处理",
+            "当前智能体正在直接使用共享目录，请在共享入口或全局删除里处理",
             Some("shared_source_tool_delete_not_allowed".to_string()),
         );
         if dry_run {
@@ -2674,12 +2674,12 @@ fn delete_skill_from_tool_with_generic_dir(
                 reason,
             ));
         }
-        return Err("当前工具正在直接使用共享目录，请在共享入口或全局删除里处理".to_string());
+        return Err("当前智能体正在直接使用共享目录，请在共享入口或全局删除里处理".to_string());
     }
     if runtime_status.status == SkillStatus::VariantDrifted {
         let reason = reject_reason(
             REASON_POLICY_MISMATCH,
-            "Skill 内容与元数据不一致，请先在工具内修复后再删除",
+            "Skill 内容与元数据不一致，请先在智能体内修复后再删除",
             Some("metadata_drift_delete_not_allowed".to_string()),
         );
         if dry_run {
@@ -2690,7 +2690,7 @@ fn delete_skill_from_tool_with_generic_dir(
                 reason,
             ));
         }
-        return Err("Skill 内容与元数据不一致，请先在工具内修复后再删除".to_string());
+        return Err("Skill 内容与元数据不一致，请先在智能体内修复后再删除".to_string());
     }
 
     let mut preview = OperationPreview::default();
@@ -2705,7 +2705,7 @@ fn delete_skill_from_tool_with_generic_dir(
             Some(preview_entry_kind_for_existing_path(&target_path)),
         );
     } else {
-        preview.message = Some("目标工具未检测到可删除副本".to_string());
+        preview.message = Some("目标智能体未检测到可删除副本".to_string());
     }
 
     if !dry_run && (target_path.exists() || target_path.is_symlink()) {
@@ -3023,7 +3023,7 @@ pub(crate) fn delete_skill_v2_domain(
             if runtime_status.status == SkillStatus::VariantDrifted {
                 let reason = reject_reason(
                     REASON_POLICY_MISMATCH,
-                    "Skill 内容与元数据不一致，请先在工具内修复后再删除",
+                    "Skill 内容与元数据不一致，请先在智能体内修复后再删除",
                     Some("metadata_drift_delete_not_allowed".to_string()),
                 );
                 push_preview_blocked(
@@ -3072,7 +3072,7 @@ pub(crate) fn delete_skill_v2_domain(
             delete_paths.insert(generic_path.clone());
             if !generic_reader_tool_ids.is_empty() {
                 preview.message = Some(format!(
-                    "删除共享目录会影响这些工具：{}",
+                    "删除共享目录会影响这些智能体：{}",
                     generic_reader_tool_ids.join("、")
                 ));
             }

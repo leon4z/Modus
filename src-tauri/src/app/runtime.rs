@@ -114,6 +114,8 @@ pub fn run() {
             commands::app_updates::install_app_update,
             commands::app_updates::skip_app_update,
             commands::app_updates::restart_app_for_update,
+            commands::agents::list_agent_projects,
+            commands::agents::get_agent_context,
             commands::tools::list_tools,
             commands::tools::refresh_tool,
             commands::rules::preview_rule_change,

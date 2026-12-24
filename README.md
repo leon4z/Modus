@@ -124,7 +124,8 @@ No. Modus does not proxy model requests or manage model accounts and subscriptio
 ## Documentation
 
 - [Public docs](docs/README.md)
-- [Dashboard](docs/dashboard.md)
+- [Home](docs/dashboard.md)
+- [Agents](docs/agents.md)
 - [Rules](docs/rules.md)
 - [Skills](docs/skills.md)
 - [Config](docs/config.md)

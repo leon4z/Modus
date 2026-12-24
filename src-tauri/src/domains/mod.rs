@@ -1,5 +1,6 @@
 // Purpose: Product-domain modules for backend behavior.
 
+pub mod agents;
 pub mod app_updates;
 pub mod logging;
 pub mod mcp;

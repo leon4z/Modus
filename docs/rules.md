@@ -32,7 +32,7 @@ This lets the user keep one shared instruction baseline while still inspecting a
 
 ## Choose a file for global rules
 
-Open **Rules → Tools** to browse each tool’s files and folders. The **Injection target** label marks the file Modus will update. Each tool has one file list for the current version, with no client or version selector. When clients use different files, the tree shows [client labels](./settings.md#tool-management) alongside the file names. A shared file appears once.
+Open **Rules → Agents** to browse each tool’s files and folders. The **Injection target** label marks the file Modus will update. Each tool has one file list for the current version, with no client or version selector. When clients use different files, the tree shows [client labels](./settings.md#tool-management) alongside the file names. A shared file appears once.
 
 Modus uses a verified default file when available. To choose another file, set **Global Rule File** in the tool’s settings or right-click an eligible file and choose **Set as Global Rule file**. This saves the path for the next injection. It leaves the file and the tool’s own settings unchanged.
 

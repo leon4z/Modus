@@ -124,7 +124,8 @@
 ## 文档
 
 - [公开文档](docs/README.md)
-- [仪表盘](docs/dashboard.md)
+- [首页](docs/dashboard.md)
+- [智能体](docs/agents.md)
 - [规则](docs/rules.md)
 - [技能](docs/skills.md)
 - [配置](docs/config.md)

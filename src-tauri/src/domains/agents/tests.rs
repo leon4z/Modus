@@ -1,0 +1,377 @@
+// Purpose: Pin each agent's loading rules against small folder trees.
+
+use super::projects::Project;
+use super::{
+    claude_code, codex, AgentContext, ContextItem, LoadState, Origin, Reason, UnknownReason,
+};
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+struct Home {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Home {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap().join("home");
+        fs::create_dir_all(&root).unwrap();
+        Self { _dir: dir, root }
+    }
+
+    fn write(&self, path: &str, text: &str) -> &Self {
+        let path = self.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        self
+    }
+
+    fn skill(&self, dir: &str) -> &Self {
+        let name = Path::new(dir).file_name().unwrap().to_string_lossy();
+        let text = format!("---\nname: {name}\ndescription: Does {name}\n---\nBody\n");
+        self.write(&format!("{dir}/SKILL.md"), &text)
+    }
+
+    fn link(&self, target: &str, path: &str) -> &Self {
+        let path = self.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        symlink(self.root.join(target), path).unwrap();
+        self
+    }
+
+    fn repository(&self, path: &str) -> &Self {
+        fs::create_dir_all(self.root.join(path).join(".git")).unwrap();
+        self
+    }
+
+    fn project(&self, path: Option<&str>) -> Option<Project> {
+        path.map(|path| Project::open(&self.root.join(path)).unwrap())
+    }
+
+    fn claude(&self, project: Option<&str>) -> AgentContext {
+        let shared = self.root.join(".agents/skills");
+        claude_code::inspect(&self.root, &shared, self.project(project).as_ref())
+    }
+
+    fn codex(&self, project: Option<&str>) -> AgentContext {
+        let shared = self.root.join(".agents/skills");
+        codex::inspect(&self.root, &shared, self.project(project).as_ref())
+    }
+
+    /// `path` relative to the home folder, state and reason of every item.
+    fn seen<'a>(&self, items: &'a [ContextItem]) -> Vec<(&'a str, LoadState, Option<Reason>)> {
+        let prefix = format!("{}/", self.root.display());
+        items
+            .iter()
+            .map(|item| {
+                let path = item.path.strip_prefix(&prefix).unwrap_or(&item.path);
+                (path, item.state, item.reason)
+            })
+            .collect()
+    }
+}
+
+const ON: (LoadState, Option<Reason>) = (LoadState::Active, None);
+
+fn names(items: &[ContextItem]) -> Vec<(&str, LoadState, Option<Reason>)> {
+    items
+        .iter()
+        .map(|item| (item.name.as_str(), item.state, item.reason))
+        .collect()
+}
+
+fn off(reason: Reason) -> (LoadState, Option<Reason>) {
+    (LoadState::Blocked, Some(reason))
+}
+
+fn is(
+    name: &str,
+    (state, reason): (LoadState, Option<Reason>),
+) -> (&str, LoadState, Option<Reason>) {
+    (name, state, reason)
+}
+
+#[test]
+fn claude_reads_agents_md_in_every_folder_above_until_a_claude_md_appears() {
+    let home = Home::new();
+    home.repository("work/app")
+        .write(".claude/CLAUDE.md", "me")
+        .write("work/AGENTS.md", "work")
+        .write("work/app/AGENTS.md", "app");
+    assert_eq!(
+        home.seen(&home.claude(Some("work/app")).rules),
+        [
+            is(".claude/CLAUDE.md", ON),
+            is("work/AGENTS.md", ON),
+            is("work/app/AGENTS.md", ON),
+        ]
+    );
+
+    home.write("work/CLAUDE.md", "one file is enough");
+    assert_eq!(
+        home.seen(&home.claude(Some("work/app")).rules),
+        [
+            is(".claude/CLAUDE.md", ON),
+            is("work/CLAUDE.md", ON),
+            is("work/AGENTS.md", off(Reason::ClaudeMdPresent)),
+            is("work/app/AGENTS.md", off(Reason::ClaudeMdPresent)),
+        ]
+    );
+
+    home.write(
+        ".claude/settings.json",
+        r#"{"enabledPlugins":{"cc-plugin-agents-md@builtin":false}}"#,
+    );
+    fs::remove_file(home.root.join("work/CLAUDE.md")).unwrap();
+    assert_eq!(
+        home.claude(Some("work/app")).rules[1].reason,
+        Some(Reason::AgentsMdOff)
+    );
+}
+
+#[test]
+fn claude_follows_imports_and_holds_back_files_from_outside_the_project() {
+    let home = Home::new();
+    home.write(
+        "app/CLAUDE.md",
+        "See @docs/a.md and `@docs/code.md`\n```\n@docs/code.md\n```\n@../outside.md",
+    )
+    .write("app/docs/a.md", "a @b.md")
+    .write("app/docs/b.md", "b")
+    .write("app/docs/code.md", "not imported")
+    .write("outside.md", "outside")
+    .write("app/.claude/rules/web.md", "---\npaths: \"*.ts\"\n---\nweb");
+    assert_eq!(
+        home.seen(&home.claude(Some("app")).rules),
+        [
+            is("app/CLAUDE.md", ON),
+            is("app/docs/a.md", ON),
+            is("app/docs/b.md", ON),
+            is("outside.md", off(Reason::NeedsApproval)),
+            is("app/.claude/rules/web.md", (LoadState::Conditional, None)),
+        ]
+    );
+}
+
+#[test]
+fn claude_skills_match_by_folder_name_and_personal_ones_win() {
+    let home = Home::new();
+    home.repository("app")
+        .skill(".agents/skills/linked")
+        .skill(".agents/skills/unread")
+        .link(".agents/skills/linked", ".claude/skills/linked")
+        .link(".agents/skills/gone", ".claude/skills/gone")
+        .skill(".claude/skills/same")
+        .skill(".claude/skills/group/inner")
+        .skill(".claude/skills/synced/id/cloud")
+        .skill("app/.claude/skills/same")
+        .skill("app/.claude/skills/quiet")
+        .skill("app/.claude/skills/off")
+        .write("app/.claude/commands/ops/ship.md", "Ship it")
+        .write(
+            "app/.claude/settings.json",
+            r#"{"skillOverrides":{"off":"off","quiet":"user-invocable-only"}}"#,
+        );
+    let context = home.claude(Some("app"));
+    assert_eq!(
+        names(&context.skills),
+        [
+            is("gone", off(Reason::BrokenLink)),
+            is("inner", off(Reason::Nested)),
+            is("linked", ON),
+            is("same", ON),
+            is("off", off(Reason::TurnedOff)),
+            is("quiet", (LoadState::Manual, None)),
+            is("same", off(Reason::Overridden)),
+            is("ops:ship", ON),
+            is("unread", off(Reason::SharedNotRead)),
+        ]
+    );
+    assert!(context.skills[2].link_target.is_some());
+    let synced = &context.unknown[0];
+    assert_eq!(
+        (synced.reason, synced.count),
+        (UnknownReason::AccountSkills, Some(1))
+    );
+}
+
+#[test]
+fn claude_plugins_bring_their_own_skills_and_servers() {
+    let home = Home::new();
+    let root = home.root.join("plugin");
+    home.write(
+        ".claude/settings.json",
+        r#"{"enabledPlugins":{"kit@market":true}}"#,
+    )
+    .write(
+        ".claude/plugins/installed_plugins.json",
+        &format!(
+            r#"{{"version":2,"plugins":{{"kit@market":[{{"scope":"user","installPath":"{}"}}]}}}}"#,
+            root.display()
+        ),
+    )
+    .write("plugin/.claude-plugin/plugin.json", r#"{"name":"kit"}"#)
+    .write(
+        "plugin/.mcp.json",
+        r#"{"mcpServers":{"docs":{"url":"https://a.test/"},"own":{"url":"https://b.test"}}}"#,
+    )
+    .skill("plugin/skills/build")
+    .write(
+        ".claude.json",
+        r#"{"mcpServers":{"mine":{"url":"https://a.test"}}}"#,
+    );
+    let context = home.claude(None);
+    assert_eq!(context.skills[0].plugin.as_deref(), Some("kit"));
+    assert_eq!(context.skills[0].origin, Origin::Plugin);
+    assert_eq!(
+        names(&context.mcp),
+        [
+            is("mine", ON),
+            is("docs", off(Reason::SameServer)),
+            is("own", ON),
+        ]
+    );
+}
+
+#[test]
+fn claude_project_servers_wait_for_approval_and_never_leak_their_settings() {
+    let home = Home::new();
+    home.write(
+        "app/.mcp.json",
+        r#"{"mcpServers":{"new":{"command":"x","env":{"K":"secret"}},"ok":{"command":"y"},"no":{"command":"z"}}}"#,
+    )
+    .write(
+        ".claude/settings.json",
+        r#"{"enabledMcpjsonServers":["ok"],"disabledMcpjsonServers":["no"]}"#,
+    )
+    .write("app/.claude/settings.json", r#"{"enableAllProjectMcpServers":true}"#)
+    .write(".claude.json", r#"{"mcpServers":{"ok":{"command":"mine"}}}"#);
+    let context = home.claude(Some("app"));
+    assert_eq!(
+        names(&context.mcp),
+        [
+            is("new", off(Reason::NeedsApproval)),
+            is("no", off(Reason::Rejected)),
+            is("ok", ON),
+            is("ok", off(Reason::Overridden)),
+        ]
+    );
+    assert!(!serde_json::to_string(&context).unwrap().contains("secret"));
+}
+
+#[test]
+fn codex_reads_one_rule_file_per_folder_inside_the_repository() {
+    let home = Home::new();
+    home.repository("work/app")
+        .write(".codex/AGENTS.md", "me")
+        .write("work/AGENTS.md", "above")
+        .write("work/app/AGENTS.md", &"a".repeat(32 * 1024 - 2))
+        .write("work/app/web/AGENTS.override.md", "override")
+        .write("work/app/web/AGENTS.md", "hidden")
+        .write("work/app/web/src/AGENTS.md", "late");
+    assert_eq!(
+        home.seen(&home.codex(Some("work/app/web/src")).rules),
+        [
+            is(".codex/AGENTS.md", ON),
+            is("work/AGENTS.md", off(Reason::AboveRepository)),
+            is("work/app/AGENTS.md", ON),
+            is(
+                "work/app/web/AGENTS.override.md",
+                (LoadState::Active, Some(Reason::Truncated))
+            ),
+            is("work/app/web/AGENTS.md", off(Reason::OverridePresent)),
+            is("work/app/web/src/AGENTS.md", off(Reason::SizeLimit)),
+        ]
+    );
+}
+
+#[test]
+fn codex_lists_same_name_skills_side_by_side_and_honours_its_switches() {
+    let home = Home::new();
+    home.repository("app")
+        .skill(".agents/skills/same")
+        .skill(".agents/skills/group/inner")
+        .skill(".agents/skills/off")
+        .skill(".codex/skills/same")
+        .skill(".codex/skills/.system/builtin")
+        .link(".agents/skills/off", ".codex/skills/off")
+        .write(".codex/skills/plain/SKILL.md", "no header")
+        .skill("app/.agents/skills/quiet")
+        .write(
+            "app/.agents/skills/quiet/agents/openai.yaml",
+            "policy:\n  allow_implicit_invocation: false\n",
+        )
+        .write(
+            ".codex/config.toml",
+            &format!(
+                "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
+                home.root.join(".codex/skills/off/SKILL.md").display()
+            ),
+        );
+    assert_eq!(
+        names(&home.codex(Some("app")).skills),
+        [
+            is("quiet", (LoadState::Manual, None)),
+            is("inner", ON),
+            is("off", off(Reason::TurnedOff)),
+            is("same", ON),
+            is("plain", off(Reason::MissingHeader)),
+            is("same", ON),
+            is("builtin", ON),
+        ]
+    );
+}
+
+#[test]
+fn codex_project_servers_need_a_trusted_project_and_override_single_fields() {
+    let home = Home::new();
+    let project = home.root.join("app");
+    let user =
+        "[mcp_servers.a]\ncommand = \"a\"\n[mcp_servers.b]\ncommand = \"b\"\nenabled = false\n";
+    home.repository("app")
+        .write(".codex/config.toml", user)
+        .write(
+            "app/.codex/config.toml",
+            "[mcp_servers.a]\nenabled = false\n[mcp_servers.c]\nurl = \"https://c.test\"\n",
+        );
+    assert_eq!(
+        names(&home.codex(Some("app")).mcp),
+        [
+            is("a", ON),
+            is("b", off(Reason::TurnedOff)),
+            is("a", off(Reason::Untrusted)),
+            is("c", off(Reason::Untrusted)),
+        ]
+    );
+
+    home.write(
+        ".codex/config.toml",
+        &format!(
+            "{user}[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+            project.display()
+        ),
+    );
+    assert_eq!(
+        names(&home.codex(Some("app")).mcp),
+        [
+            is("a", off(Reason::TurnedOff)),
+            is("b", off(Reason::TurnedOff)),
+            is("c", ON),
+        ]
+    );
+}
+
+#[test]
+fn unreadable_settings_are_reported_instead_of_counted_as_empty() {
+    let home = Home::new();
+    home.write(".claude/settings.json", "{ broken")
+        .write(".codex/config.toml", "= broken");
+    for context in [home.claude(None), home.codex(None)] {
+        assert!(context
+            .unknown
+            .iter()
+            .any(|source| source.reason == UnknownReason::ConfigUnreadable));
+    }
+}

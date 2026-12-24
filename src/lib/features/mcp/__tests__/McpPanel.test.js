@@ -140,7 +140,7 @@ describe("McpPanel configuration sources", () => {
       await replaceSourceEditorText(user, '{"from":"edited"}');
       const ask = vi.fn().mockResolvedValue(false);
       setDiscardPrompt(ask);
-      for (const name of ["Claude Code", "Tools", "Back to MCP entries"]) await user.click(screen.getByRole("button", { name }));
+      for (const name of ["Claude Code", "Agents", "Back to MCP entries"]) await user.click(screen.getByRole("button", { name }));
       setDiscardPrompt(null);
       expect(ask).toHaveBeenCalledTimes(3);
       expect(screen.getByRole("textbox")).toHaveTextContent("edited");
@@ -197,7 +197,7 @@ describe("McpPanel configuration sources", () => {
       pendingSubTab.set("tool");
       render(McpPanel);
       await screen.findByText(/Source: MCP configuration/);
-      expect(screen.getByRole("button", { name: "Tools" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-current", "page");
       expect(get(pendingSubTab)).toBeNull();
     });
   });
@@ -349,8 +349,8 @@ describe("McpPanel configuration sources", () => {
     ["empty", "No MCP services detected"],
     ["unreadable", "MCP configuration file is unreadable"],
     ["malformed", "MCP configuration is malformed"],
-    ["unknown", "This tool does not support MCP configuration"],
-    ["unsupported", "This tool does not support MCP configuration"],
+    ["unknown", "This agent does not support MCP configuration"],
+    ["unsupported", "This agent does not support MCP configuration"],
     ["error", "MCP configuration file is unreadable"],
   ])("shows the %s source state as an informational empty state", async (state, message) => {
     apiMocks.listMcpConfigSources.mockResolvedValue([
@@ -821,7 +821,7 @@ describe("McpPanel configuration sources", () => {
     render(McpPanel, { view: "tool" });
 
     await screen.findByRole("button", { name: /Dev Tool/ });
-    await screen.findByText("This tool does not support MCP configuration");
+    await screen.findByText("This agent does not support MCP configuration");
     expect(apiMocks.listMcpConfigSources).toHaveBeenCalledWith("dev_tool");
   });
 

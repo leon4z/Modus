@@ -53,9 +53,9 @@ describe("SkillChangeConfirmationPreview", () => {
     expect(screen.getByText("共享目录需要先解除只读状态")).toBeInTheDocument();
     expect(screen.getByText("demo 将覆盖已有共享目录")).toBeInTheDocument();
     expect(screen.getByText("变更概览")).toBeInTheDocument();
-    expect(screen.getByText("工具目录")).toBeInTheDocument();
+    expect(screen.getByText("智能体目录")).toBeInTheDocument();
     expect(screen.getByText("覆盖 2 项")).toBeInTheDocument();
-    expect(screen.getByText("覆盖 · 工具目录")).toBeInTheDocument();
+    expect(screen.getByText("覆盖 · 智能体目录")).toBeInTheDocument();
     expect(screen.getByText("Dev Tool 2")).toBeInTheDocument();
     expect(screen.getByText("/tmp/dev-tool2/skills/demo")).toBeInTheDocument();
     expect(screen.getByText("软链接")).toBeVisible();
@@ -81,7 +81,7 @@ describe("SkillChangeConfirmationPreview", () => {
       },
     });
 
-    expect(screen.getByText("覆盖 · 工具目录")).toBeInTheDocument();
+    expect(screen.getByText("覆盖 · 智能体目录")).toBeInTheDocument();
     expect(screen.getByText("dev-tool3")).toBeInTheDocument();
     expect(screen.getByText("/tmp/dev-tool3/skills/demo")).toBeInTheDocument();
     expect(screen.getByText("软链接")).toBeVisible();

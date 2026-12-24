@@ -507,6 +507,27 @@ pub(crate) fn list_mcp_config_sources_domain(
     list_mcp_config_sources_for_config_domain(registry, tool_id, &config)
 }
 
+/// MCP files that exist but cannot be understood. Files with only ambiguous entries are left out.
+pub(crate) fn unreadable_mcp_files(
+    registry: &ToolRegistry,
+    tool_id: &str,
+    config: &app_config::AppConfig,
+) -> Vec<String> {
+    list_mcp_config_sources_for_config_domain(registry, tool_id.to_string(), config)
+        .into_iter()
+        .filter(|source| {
+            !source.has_warnings
+                && matches!(
+                    source.state,
+                    McpDiagnosticState::Unreadable
+                        | McpDiagnosticState::Malformed
+                        | McpDiagnosticState::Error
+                )
+        })
+        .filter_map(|source| source.path)
+        .collect()
+}
+
 fn list_mcp_config_sources_for_config_domain(
     registry: &ToolRegistry,
     tool_id: String,

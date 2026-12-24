@@ -55,12 +55,12 @@ describe("ProtectedToolSelector", () => {
       props: {
         tools,
         activeToolId: "codex",
-        ariaLabel: "Tools",
+        ariaLabel: "Agents",
         onSelect,
       },
     });
 
-    const group = screen.getByRole("group", { name: "Tools" });
+    const group = screen.getByRole("group", { name: "Agents" });
     expect(group).toHaveAttribute("data-mode", "full");
     expect(observedElements).toContain(group);
     expect(observedElements).toContain(group.parentElement);
@@ -81,11 +81,11 @@ describe("ProtectedToolSelector", () => {
       props: {
         tools,
         activeToolId: "codex",
-        ariaLabel: "Tools",
+        ariaLabel: "Agents",
       },
     });
 
-    const group = screen.getByRole("group", { name: "Tools" });
+    const group = screen.getByRole("group", { name: "Agents" });
     const measure = /** @type {HTMLElement} */ (container.querySelector(".tool-selector-capsule__measure"));
     Object.defineProperty(group, "clientWidth", { configurable: true, value: 120 });
     Object.defineProperty(measure, "scrollWidth", { configurable: true, value: 320 });
@@ -113,11 +113,11 @@ describe("ProtectedToolSelector", () => {
       props: {
         tools,
         activeToolId: "codex",
-        ariaLabel: "Tools",
+        ariaLabel: "Agents",
       },
     });
 
-    const group = screen.getByRole("group", { name: "Tools" });
+    const group = screen.getByRole("group", { name: "Agents" });
     const parent = /** @type {HTMLElement} */ (group.parentElement);
     const measure = /** @type {HTMLElement} */ (container.querySelector(".tool-selector-capsule__measure"));
     parent.style.paddingLeft = "20px";
@@ -135,8 +135,8 @@ describe("ProtectedToolSelector", () => {
 
   it("narrows icon buttons so every tool stays inside a small window", async () => {
     const many = Array.from({ length: 21 }, (_, i) => ({ id: `tool-${i}`, name: `Tool ${i}` }));
-    const { container } = render(ProtectedToolSelector, { props: { tools: many, activeToolId: "tool-0", ariaLabel: "Tools" } });
-    const group = screen.getByRole("group", { name: "Tools" });
+    const { container } = render(ProtectedToolSelector, { props: { tools: many, activeToolId: "tool-0", ariaLabel: "Agents" } });
+    const group = screen.getByRole("group", { name: "Agents" });
     const measure = /** @type {HTMLElement} */ (container.querySelector(".tool-selector-capsule__measure"));
     Object.defineProperty(group.parentElement, "clientWidth", { configurable: true, value: 740 });
     Object.defineProperty(measure, "scrollWidth", { configurable: true, value: 2400 });
@@ -152,11 +152,11 @@ describe("ProtectedToolSelector", () => {
       props: {
         tools,
         activeToolId: "openclaw",
-        ariaLabel: "Tools",
+        ariaLabel: "Agents",
       },
     });
 
-    const group = screen.getByRole("group", { name: "Tools" });
+    const group = screen.getByRole("group", { name: "Agents" });
     const measure = /** @type {HTMLElement} */ (container.querySelector(".tool-selector-capsule__measure"));
     Object.defineProperty(group, "clientWidth", { configurable: true, value: 100 });
     Object.defineProperty(measure, "scrollWidth", { configurable: true, value: 260 });

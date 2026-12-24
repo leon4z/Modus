@@ -2,6 +2,7 @@
 
 export const VISUAL_VERIFICATION_VIEWS = [
   "dashboard",
+  "agents",
   "rules",
   "skills",
   "mcp",
@@ -840,7 +841,49 @@ function dashboardFixture() {
       skill_count: index === 2 ? 0 : 1,
       mcp_count: index === 0 ? 2 : 0,
       config_count: index === 2 ? 0 : 2,
+      unreadable_files: getVisualVerificationState() === "home-problems" && index === 0
+        ? [{ path: "/Users/visual/.codex/config.toml", view: "config" }] : [],
     })),
+  };
+}
+
+/** @param {string} toolId @param {string | null} project */
+function agentContextFixture(toolId, project) {
+  const home = "/Users/visual";
+  /** @param {string} name @param {string} path @param {string} origin @param {any} [more] */
+  const entry = (name, path, origin, more = {}) => ({ name, description: "", path, origin, state: "active", ...more });
+  /** @param {string} name @param {string} dir @param {string} origin @param {any} [more] */
+  const skill = (name, dir, origin, more = {}) => entry(name, `${dir}/${name}/SKILL.md`, origin, {
+    description: `Use when working on ${name.replaceAll("-", " ")} tasks.`, tokens: 120, ...more,
+  });
+  if (toolId === "codex") {
+    return {
+      rules: [entry("AGENTS.md", `${home}/.codex/AGENTS.md`, "personal", { tokens: 640 }),
+        ...(project ? [entry("AGENTS.md", `${project}/AGENTS.md`, "project", { tokens: 7800, reason: "truncated" }),
+          entry("AGENTS.md", `${home}/work/AGENTS.md`, "parent", { state: "blocked", reason: "above_repository" })] : [])],
+      skills: [skill("shared-design", `${home}/.agents/skills`, "shared", { tokens: 20 }),
+        skill("skill-creator", `${home}/.codex/skills/.system`, "builtin", { state: "manual", tokens: undefined })],
+      mcp: [entry("browser-tools", `${home}/.codex/config.toml`, "personal")],
+      unknown: [{ section: "skills", reason: "account_plugins", count: 18 }, { section: "mcp", reason: "account_mcp" }],
+      skillListFull: false,
+    };
+  }
+  return {
+    rules: [entry("CLAUDE.md", `${home}/.claude/CLAUDE.md`, "personal", { tokens: 1820 }),
+      ...(project ? [entry("AGENTS.md", `${home}/work/AGENTS.md`, "parent", { tokens: 2470 }),
+        entry("AGENTS.md", `${project}/AGENTS.md`, "project", { tokens: 2490 }),
+        entry("frontend.md", `${project}/.claude/rules/frontend.md`, "project", { state: "conditional" })] : [])],
+    skills: [skill("visual-review", `${home}/.claude/skills`, "personal"),
+      skill("release-check", `${home}/.claude/skills`, "personal", { state: "manual", tokens: undefined }),
+      ...(project ? [skill("site-copy", `${project}/.claude/skills`, "project")] : []),
+      ...["workers", "queues", "email"].map((name) => skill(name, `${home}/.claude/plugins/cloud/skills`, "plugin", { plugin: "cloud" })),
+      skill("shared-design", `${home}/.agents/skills`, "shared", { state: "blocked", reason: "shared_not_read", tokens: undefined }),
+      entry("old-helper", `${home}/.claude/skills/old-helper`, "personal", { state: "blocked", reason: "broken_link" })],
+    mcp: [entry("browser-tools", `${home}/.claude.json`, "personal"),
+      entry("cloud", `${home}/.claude/plugins/cloud/.mcp.json`, "plugin", { plugin: "cloud" }),
+      ...(project ? [entry("database", `${project}/.mcp.json`, "project", { state: "blocked", reason: "needs_approval" })] : [])],
+    unknown: [{ section: "skills", reason: "account_skills", count: 15 }, { section: "mcp", reason: "account_mcp" }],
+    skillListFull: getVisualVerificationState() === "agent-list-full",
   };
 }
 
@@ -1177,6 +1220,8 @@ const commandFixtures = {
   set_managed_tools: () => true,
   get_handled_new_tool_ids: () => [],
   set_handled_new_tool_ids: () => true,
+  list_agent_projects: () => ["/Users/visual/work/site", "/Users/visual/work/mobile-app"],
+  get_agent_context: ({ toolId, project } = {}) => agentContextFixture(toolId, project),
 	  get_dashboard: () => dashboardFixture(),
 	  list_default_rules: () => clone(defaultRules),
 	  save_default_rule: () => true,

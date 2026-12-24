@@ -347,6 +347,12 @@ export function sharedEntries(entry) {
     .filter((/** @type {any} */ s) => entryMode(s) === "direct");
 }
 
+/** The skill that owns a folder, or the one with the same name. @param {any[]} items @param {string} path @param {string} name */
+export function findSkill(items, path, name) {
+  return items.find((item) => [...sharedEntries(item), ...(item.tool_statuses || item.toolStatuses || []).flatMap(skillEntries)]
+    .some((/** @type {any} */ entry) => entry.path === path)) || items.find((item) => item.name === name);
+}
+
 /** @param {any} item @param {string} [toolId] */
 export function skillSummary(item, toolId = "") {
   const shared = sharedEntries(item);
