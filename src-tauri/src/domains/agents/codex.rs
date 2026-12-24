@@ -5,7 +5,8 @@
 use super::projects::Project;
 use super::sources::{self, document, entries, item, link_target, real, tokens, toml_file};
 use super::{
-    AgentContext, ContextItem, LoadState, Origin, Reason, Section, UnknownReason, UnknownSource,
+    AgentContext, ContextItem, LoadState, Origin, PluginSummary, Reason, Section, UnknownReason,
+    UnknownSource,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -17,7 +18,18 @@ const DOC_LIMIT: usize = 32 * 1024;
 const LIST_LIMIT: usize = 21_000;
 const SKILL_DEPTH: usize = 6;
 const MANAGED_DIR: &str = "/etc/codex";
-const REMOTE_PLUGINS: &str = "openai-curated-remote";
+/// Plugins installed in the ChatGPT account. Codex keeps the installed ones here and removes the
+/// rest, but loads them only while signed in.
+const REMOTE_MARKETS: [&str; 6] = [
+    "openai-curated-remote",
+    "created-by-me-remote",
+    "workspace-directory",
+    "workspace-shared-with-me",
+    "workspace-shared-with-me-private",
+    "workspace-shared-with-me-unlisted",
+];
+/// Bundled plugins Codex leaves out when the account has its own copy.
+const REPLACED_BY_REMOTE: [&str; 2] = ["sites", "visualize"];
 
 pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> AgentContext {
     let mut context = AgentContext::default();
@@ -30,7 +42,7 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     });
     let config = config.unwrap_or(Value::Table(Default::default()));
     rules(home, project, &config, &mut context);
-    let plugins = plugins(home, &config);
+    let plugins = plugins(home, &config, &mut context);
     skills(home, shared, project, &config, &plugins, &mut context);
     mcp(home, project, &config, &config_path, &plugins, &mut context);
     if Path::new(MANAGED_DIR).exists() {
@@ -46,6 +58,7 @@ fn unreadable(context: &mut AgentContext, section: Section, path: &Path) {
         section,
         reason: UnknownReason::ConfigUnreadable,
         count: None,
+        names: Vec::new(),
         path: Some(path.to_string_lossy().to_string()),
     });
 }
@@ -145,36 +158,107 @@ fn rules(home: &Path, project: Option<&Project>, config: &Value, context: &mut A
 // ── Plugins ────────────────────────────────────────────────────────
 
 struct Plugin {
+    /// Codex puts this in front of each skill's name.
+    id: String,
     name: String,
     root: PathBuf,
     manifest: serde_json::Value,
 }
 
-fn plugins(home: &Path, config: &Value) -> Vec<Plugin> {
+impl Plugin {
+    /// Reads the newest version in the plugin's cache folder.
+    fn open(id: &str, folder: &Path) -> Option<Self> {
+        let root = entries(folder)
+            .into_iter()
+            .filter(|(version, path)| !version.starts_with('.') && path.is_dir())
+            .max_by_key(|(_, path)| fs::metadata(path).and_then(|meta| meta.modified()).ok())?
+            .1;
+        let manifest = sources::json(&root.join(".codex-plugin/plugin.json"))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let name = manifest
+            .get("interface")
+            .and_then(|interface| interface.get("displayName")?.as_str())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(id)
+            .to_string();
+        Some(Self {
+            id: id.to_string(),
+            name,
+            root,
+            manifest,
+        })
+    }
+
+    fn summary(&self, enabled: bool) -> PluginSummary {
+        let apps = self
+            .manifest
+            .get("apps")
+            .and_then(|path| sources::json(&self.root.join(path.as_str()?)).ok()?)
+            .and_then(|file| Some(file.get("apps")?.as_object()?.len()));
+        PluginSummary {
+            name: self.name.clone(),
+            path: self.root.to_string_lossy().to_string(),
+            enabled,
+            apps: apps.unwrap_or(0),
+        }
+    }
+}
+
+fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugin> {
     let cache = home.join(".codex/plugins/cache");
-    at(config, &["plugins"])
+    let remote: Vec<Plugin> = REMOTE_MARKETS
+        .iter()
+        .flat_map(|market| entries(&cache.join(market)))
+        .filter(|(name, _)| !name.starts_with('.'))
+        .filter_map(|(name, folder)| Plugin::open(&name, &folder))
+        .collect();
+    // Only its presence matters. The file holds credentials and is never read.
+    let signed_in = home.join(".codex/auth.json").is_file();
+    let mut plugins = Vec::new();
+    for (id, plugin) in at(config, &["plugins"])
         .and_then(Value::as_table)
         .into_iter()
         .flatten()
-        .filter(|(_, plugin)| !is(plugin, &["enabled"], false))
-        .filter_map(|(id, _)| {
-            let (name, market) = id.rsplit_once('@')?;
-            let root = entries(&cache.join(market).join(name))
-                .into_iter()
-                .filter(|(version, path)| !version.starts_with('.') && path.is_dir())
-                .max_by_key(|(_, path)| fs::metadata(path).and_then(|meta| meta.modified()).ok())?
-                .1;
-            let manifest = sources::json(&root.join(".codex-plugin/plugin.json"))
-                .ok()
-                .flatten()
-                .unwrap_or_default();
-            Some(Plugin {
-                name: name.to_string(),
-                root,
-                manifest,
-            })
-        })
-        .collect()
+    {
+        let Some((name, market)) = id.rsplit_once('@') else {
+            continue;
+        };
+        let replaced = signed_in
+            && market == "openai-bundled"
+            && REPLACED_BY_REMOTE.contains(&name)
+            && remote.iter().any(|plugin| plugin.id == name);
+        if replaced || REMOTE_MARKETS.contains(&market) {
+            continue;
+        }
+        let Some(found) = Plugin::open(name, &cache.join(market).join(name)) else {
+            continue;
+        };
+        let enabled = !is(plugin, &["enabled"], false);
+        context.plugins.push(found.summary(enabled));
+        if enabled {
+            plugins.push(found);
+        }
+    }
+    if signed_in {
+        context
+            .plugins
+            .extend(remote.iter().map(|plugin| plugin.summary(true)));
+        plugins.extend(remote);
+    } else if !remote.is_empty() {
+        context.unknown.push(UnknownSource {
+            section: Section::Plugins,
+            reason: UnknownReason::AccountPlugins,
+            count: Some(remote.len()),
+            names: remote.into_iter().map(|plugin| plugin.name).collect(),
+            path: None,
+        });
+    }
+    context
+        .plugins
+        .sort_by_key(|plugin| plugin.name.to_lowercase());
+    plugins
 }
 
 // ── Skills ─────────────────────────────────────────────────────────
@@ -188,7 +272,7 @@ struct Skills<'a> {
 }
 
 impl Skills<'_> {
-    fn add_directory(&mut self, dir: &Path, origin: Origin, plugin: Option<&str>, depth: usize) {
+    fn add_directory(&mut self, dir: &Path, origin: Origin, plugin: Option<&Plugin>, depth: usize) {
         for (name, path) in entries(dir) {
             if name.starts_with('.') {
                 continue;
@@ -209,7 +293,7 @@ impl Skills<'_> {
         }
     }
 
-    fn add(&mut self, folder: &str, dir: &Path, origin: Origin, plugin: Option<&str>) {
+    fn add(&mut self, folder: &str, dir: &Path, origin: Origin, plugin: Option<&Plugin>) {
         let file = dir.join("SKILL.md");
         let Some(text) = sources::text(&file) else {
             return;
@@ -222,7 +306,7 @@ impl Skills<'_> {
         let mut entry = item(if name.is_empty() { folder } else { &name }, &file, origin);
         entry.description = parsed.text("description");
         entry.link_target = link_target(dir);
-        entry.plugin = plugin.map(str::to_string);
+        entry.plugin = plugin.map(|plugin| plugin.name.clone());
         if entry.description.is_empty() {
             self.items.push(entry.blocked(Reason::MissingHeader));
             return;
@@ -234,7 +318,9 @@ impl Skills<'_> {
         if manual(dir) {
             entry.state = LoadState::Manual;
         } else {
-            let prefix = plugin.map(|name| format!("{name}:")).unwrap_or_default();
+            let prefix = plugin
+                .map(|plugin| format!("{}:", plugin.id))
+                .unwrap_or_default();
             let mut line = format!("- {prefix}{}: (file: {})\n", entry.name, entry.path);
             if self.with_descriptions {
                 line.push_str(&entry.description);
@@ -326,7 +412,7 @@ fn skills(
         skills.add_directory(
             &plugin.root.join(dir),
             Origin::Plugin,
-            Some(&plugin.name),
+            Some(plugin),
             SKILL_DEPTH,
         );
     }
@@ -335,19 +421,6 @@ fn skills(
     }
     context.skill_list_full = skills.characters > LIST_LIMIT;
     context.skills = items;
-
-    let remote = entries(&home.join(".codex/plugins/cache").join(REMOTE_PLUGINS))
-        .into_iter()
-        .filter(|(name, path)| !name.starts_with('.') && path.is_dir())
-        .count();
-    if remote > 0 {
-        context.unknown.push(UnknownSource {
-            section: Section::Skills,
-            reason: UnknownReason::AccountPlugins,
-            count: Some(remote),
-            path: None,
-        });
-    }
 }
 
 // ── MCP ────────────────────────────────────────────────────────────
@@ -452,5 +525,5 @@ fn mcp(
         })
         .chain(untrusted)
         .collect();
-    context.unsure(Section::Mcp, UnknownReason::AccountMcp);
+    context.unsure(Section::Mcp, UnknownReason::AccountApps);
 }

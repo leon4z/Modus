@@ -4,7 +4,7 @@ Home shows the agents Modus manages and anything that needs your attention.
 
 ## Needs attention
 
-This list appears only when Modus finds a definite problem. Home never changes a file. Each button opens the page where you can fix it.
+This list appears only when Modus finds a definite problem. Home never changes a file. Each button opens the page where you can fix it. Problems of the same kind share one row, which you can expand.
 
 | Problem | What the button does |
 | --- | --- |
@@ -14,8 +14,8 @@ This list appears only when Modus finds a definite problem. Home never changes a
 | An agent's configuration folder is missing or cannot be read | Opens that agent in Settings. |
 | A configuration or MCP file cannot be read | Opens the file in Config or MCP. |
 
-## Agent cards
+## Agents
 
-Each card counts the rule files, Skills, MCP servers and configuration files Modus found for that agent. Select a number to open that page. For Claude Code and Codex, select the card title to see [what the agent can use](./agents.md).
+The table counts the rule files, Skills, MCP servers and configuration files Modus found for each agent. Select a number to open that page. For Claude Code and Codex, select the rest of the row to see [what the agent can use](./agents.md).
 
 A zero means Modus found no supported file on this Mac. The agent itself may still have the feature.

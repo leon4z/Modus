@@ -1,11 +1,10 @@
 <script>
   // Purpose: One kind of content: what works, what does not and why, and what cannot be checked.
   import { ChevronRight } from "lucide-svelte";
-  import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
-  import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import { t } from "$lib/shared/i18n/index.js";
   import ContextRow from "./ContextRow.svelte";
+  import UnknownRow from "./UnknownRow.svelte";
   import { formatTokens, groupBySource, splitItems, totalTokens } from "../domain/agentContext.js";
 
   /**
@@ -39,7 +38,8 @@
     const tokens = totalTokens(split.usable);
     const parts = [$t(`agents.${kind}.count`, { count })];
     if (tokens) parts.push($t("agents.tokens", { count: formatTokens(tokens) }));
-    return parts.join(" · ") + (kind === "skills" && hidesBuiltin && count ? $t("agents.skills.without_builtin") : "");
+    if (kind === "skills" && hidesBuiltin && count) parts.push($t("agents.skills.without_builtin"));
+    return parts.join(" · ");
   });
 
   /** @param {any} item */
@@ -61,7 +61,7 @@
 
   /** @param {any} group */
   function groupTitle(group) {
-    return $t(`agents.group.${group.origin}`, { count: group.items.length, plugin: group.plugin, project: projectName, agent });
+    return $t(`agents.group.${group.origin}`, { plugin: group.plugin, project: projectName });
   }
 </script>
 
@@ -74,13 +74,8 @@
         {#each groups as group (group.key)}
           <div class="group">
             <button type="button" aria-expanded={isOpen(group.key)} onclick={() => toggle(group.key)}>
-              <ChevronRight size={14} strokeWidth={1.8} />{groupTitle(group)}
+              <ChevronRight size={14} strokeWidth={1.8} />{groupTitle(group)} <span class="count">{group.items.length}</span>
             </button>
-            {#if group.plugin && onPlugin}
-              <Tooltip label={$t("agents.plugin.show", { name: group.plugin })} placement="left">
-                <button type="button" class="tag" onclick={() => onPlugin?.(group.plugin)}>{$t("agents.origin.plugin")}</button>
-              </Tooltip>
-            {/if}
             {#if group.tokens}<span class="tokens">{$t("agents.tokens_short", { count: formatTokens(group.tokens) })}</span>{/if}
           </div>
           {#if isOpen(group.key)}
@@ -97,7 +92,7 @@
       {#if split.blocked.length}
         <div class="group">
           <button type="button" aria-expanded={isOpen("blocked")} onclick={() => toggle("blocked")}>
-            <ChevronRight size={14} strokeWidth={1.8} />{$t("agents.blocked", { count: split.blocked.length })}
+            <ChevronRight size={14} strokeWidth={1.8} />{$t("agents.blocked")} <span class="count">{split.blocked.length}</span>
           </button>
         </div>
         {#if isOpen("blocked")}
@@ -107,14 +102,7 @@
         {/if}
       {/if}
       {#each unknown as source (`${source.reason}:${source.path || ""}`)}
-        <div class="unknown">
-          <div>
-            <span>{$t(`agents.unknown.${source.reason}`, { agent, count: source.count, path: formatPath(source.path || "") })}</span>
-            <small>{$t(`agents.unknown.${source.reason}_hint`, { agent, count: source.count })}</small>
-          </div>
-          <span class="tag">{$t("agents.unknown.tag")}</span>
-          {#if source.path}<FileLocationMenu path={source.path} />{/if}
-        </div>
+        <UnknownRow {source} {agent} />
       {/each}
     </div>
   {:else}
@@ -137,11 +125,6 @@
   .group > button :global(svg) { flex: none; color: var(--color-text-muted); transition: transform 0.15s ease; }
   .group > button[aria-expanded="true"] :global(svg) { transform: rotate(90deg); }
   .tokens { min-width: 56px; text-align: right; font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-  .unknown { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; box-sizing: border-box; }
-  .unknown > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
-  .unknown small { font-size: 11px; color: var(--color-text-muted); }
-  .tag { flex: none; padding: 2px 8px; border: 0; border-radius: 999px; background: var(--bg-subtle); color: var(--color-text-muted); font: inherit; font-size: 11px; white-space: nowrap; }
-  button.tag { cursor: pointer; }
-  button.tag:hover { background: var(--bg-active); color: var(--color-text-main); }
+  .count { color: var(--color-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   @media (prefers-reduced-motion: reduce) { .group > button :global(svg) { transition: none; } }
 </style>

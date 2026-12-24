@@ -1,4 +1,5 @@
 // Purpose: Arrange what an agent loads for display, without deciding what loads.
+import { formatPath } from "$lib/shared/utils/utils.js";
 
 /** Agents whose loading rules have been checked. */
 export const SUPPORTED_AGENT_IDS = ["claude-code", "codex"];
@@ -64,19 +65,61 @@ export function skillFolder(item) {
   return item.path.replace(/\/SKILL\.md$/, "");
 }
 
-/** @typedef {{ path: string, agents: string[] }} RecordedProject */
+/** Folders macOS shows under another name, by their path below the home folder. */
+const NAMED_FOLDERS = /** @type {const} */ ([
+  ["~/Library/Mobile Documents/com~apple~CloudDocs", "icloud"],
+  ["~/Documents", "documents"],
+  ["~/Desktop", "desktop"],
+  ["~/Downloads", "downloads"],
+]);
 
 /**
- * Recent choices first, then what the current agent has recorded, then the rest.
- * @param {RecordedProject[]} recorded @param {string[]} recent @param {string} agentId
+ * Splits a project path into the folder that groups it and what lies between that folder and the project.
+ * @param {string} path
  */
-export function groupProjects(recorded, recent, agentId) {
-  const rest = recorded.filter((project) => !recent.includes(project.path));
-  /** @param {boolean} own */
-  const paths = (own) => rest.filter((project) => project.agents.includes(agentId) === own).map((project) => project.path);
+function placeOf(path) {
+  const parent = formatPath(path).replace(/\/[^/]*$/, "") || "/";
+  const named = NAMED_FOLDERS.find(([folder]) => parent === folder || parent.startsWith(`${folder}/`));
+  if (named) return { named: named[1], folder: "", between: parent.slice(named[0].length + 1) };
+  const [, folder = "", between = ""] = parent.match(/^(~\/[^/]+)(?:\/(.*))?$/) || [];
+  return { named: "", folder, between: folder ? between : parent };
+}
+
+/** @typedef {{ path: string, name: string, named: string, hint: string }} ProjectOption */
+
+/**
+ * Recent choices first, then one group per folder that holds several projects, then the rest.
+ * @param {string[]} recorded @param {string[]} recent @param {string} [query]
+ * @returns {{ key: string, options: ProjectOption[] }[]}
+ */
+export function groupProjects(recorded, recent, query = "") {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // Match what the menu shows, not the hidden folders behind names such as iCloud Drive.
+  /** @param {string} path */
+  const matches = (path) => {
+    const { named, folder, between } = placeOf(path);
+    const text = [named, folder, between, folderName(path)].join("/").toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+  /** @param {string} path @param {boolean} [inFolder] */
+  const option = (path, inFolder = false) => {
+    const { named, folder, between } = placeOf(path);
+    const hint = inFolder ? between : [folder, between].filter(Boolean).join("/");
+    return { path, name: folderName(path), named, hint };
+  };
+  /** @type {Map<string, string[]>} */
+  const folders = new Map();
+  // Groups come from the whole list, so they stay put while the user types.
+  for (const path of recorded.filter((item) => !recent.includes(item))) {
+    const { folder } = placeOf(path);
+    folders.set(folder, [...(folders.get(folder) || []), path]);
+  }
+  const groups = [...folders].filter(([folder, paths]) => folder && paths.length > 1).sort((a, b) => b[1].length - a[1].length);
+  const grouped = new Set(groups.map(([folder]) => folder));
+  const others = [...folders].filter(([folder]) => !grouped.has(folder)).sort((a, b) => Number(!a[0]) - Number(!b[0])).flatMap(([, paths]) => paths);
   return [
-    { key: "recent", paths: recent },
-    { key: "agent", paths: paths(true) },
-    { key: "other", paths: paths(false) },
-  ].filter((group) => group.paths.length);
+    { key: "recent", options: recent.filter(matches).map((path) => option(path)) },
+    ...groups.map(([folder, paths]) => ({ key: folder, options: paths.filter(matches).map((path) => option(path, true)) })),
+    { key: "other", options: others.filter(matches).map((path) => option(path)) },
+  ].filter((group) => group.options.length);
 }

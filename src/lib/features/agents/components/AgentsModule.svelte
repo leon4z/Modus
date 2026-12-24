@@ -8,9 +8,10 @@
   import { requestedSkill } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import ContextSection from "./ContextSection.svelte";
+  import PluginSection from "./PluginSection.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
-  import { folderName, groupProjects, hasAgentPage, skillFolder } from "../domain/agentContext.js";
+  import { folderName, hasAgentPage, skillFolder } from "../domain/agentContext.js";
   import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
 
   let agents = $derived($managedTools.filter((tool) => hasAgentPage(tool.id)));
@@ -23,8 +24,7 @@
   let error = $state("");
   let refreshing = $state(false);
   let plugin = $state("");
-  let projects = $state(/** @type {import("../domain/agentContext.js").RecordedProject[]} */ ([]));
-  let projectGroups = $derived(groupProjects(projects, $recentProjects, agentId));
+  let projects = $state(/** @type {string[]} */ ([]));
   let request = 0;
 
   /** @param {string} toolId @param {string | null} project */
@@ -119,6 +119,13 @@
   function showPlugin(name) {
     plugin = name;
   }
+
+  /** @param {string} name */
+  function pluginContent(name) {
+    /** @param {any[]} items */
+    const count = (items) => items.filter((item) => item.plugin === name).length;
+    return { skills: count(context.skills), mcp: count(context.mcp) };
+  }
 </script>
 
 <div class="view-panel">
@@ -136,13 +143,15 @@
   {#if agent}
     <div class="view-pinned-toolbar">
       <div class="context-bar">
-        <ProtectedToolSelector
-          tools={agents}
-          activeToolId={agentId}
-          ariaLabel={$t("sidebar.agents")}
-          onSelect={(/** @type {string} */ id) => activeToolId.set(id)}
-        />
-        <ProjectPicker groups={projectGroups} agent={agent.name} value={$agentProject} onSelect={(path) => agentProject.set(path)} />
+        <div class="agent-choice">
+          <ProtectedToolSelector
+            tools={agents}
+            activeToolId={agentId}
+            ariaLabel={$t("sidebar.agents")}
+            onSelect={(/** @type {string} */ id) => activeToolId.set(id)}
+          />
+        </div>
+        <ProjectPicker {projects} recent={$recentProjects} value={$agentProject} onSelect={(path) => agentProject.set(path)} />
       </div>
     </div>
   {/if}
@@ -175,6 +184,9 @@
           kind="mcp" items={shown(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName}
           onOpen={openerFor} onPlugin={plugin ? null : showPlugin}
         />
+        {#if !plugin}
+          <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={showPlugin} />
+        {/if}
       {/key}
       <p class="footnote">{$t("agents.footnote", { agent: agent.name })}</p>
     {/if}
@@ -182,7 +194,8 @@
 </div>
 
 <style>
-  .context-bar { display: flex; align-items: center; gap: 12px; }
+  .context-bar { display: flex; align-items: flex-start; gap: 12px; }
+  .agent-choice { flex: 1; min-width: 0; }
   .plugin-filter { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-size: 13px; }
   .footnote { margin: 0 2px; font-size: 11px; color: var(--color-text-muted); }
 </style>

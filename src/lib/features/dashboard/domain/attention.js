@@ -77,6 +77,25 @@ export function collectProblems({ tools, skills, ruleTargets }) {
   ];
 }
 
+const GROUPED_KINDS = ["broken_link", "different_copies"];
+
+/**
+ * Problems of the same kind share one row, placed where the first of them was.
+ * @param {any[]} problems
+ * @returns {{ kind: string, grouped: boolean, problems: any[] }[]}
+ */
+export function groupProblems(problems) {
+  /** @type {{ kind: string, grouped: boolean, problems: any[] }[]} */
+  const groups = [];
+  for (const problem of problems) {
+    const grouped = GROUPED_KINDS.includes(problem.kind);
+    const group = grouped && groups.find((item) => item.kind === problem.kind);
+    if (group) group.problems.push(problem);
+    else groups.push({ kind: problem.kind, grouped, problems: [problem] });
+  }
+  return groups;
+}
+
 /** @returns {string[]} */
 export function ignoredProblems() {
   try {

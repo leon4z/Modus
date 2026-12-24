@@ -1,13 +1,13 @@
 // Purpose: Tauri command adapters for the read-only agent view.
 
-use super::{claude_code, codex, projects, AgentContext, RecordedProject};
+use super::{claude_code, codex, projects, AgentContext};
 use crate::platform::env;
 use std::path::Path;
 
 /// Lists recorded paths without opening them, so projects the user has not picked never raise
 /// a macOS permission prompt.
 #[tauri::command(async)]
-pub fn list_agent_projects() -> Vec<RecordedProject> {
+pub fn list_agent_projects() -> Vec<String> {
     projects::recorded(&env::home_dir())
 }
 

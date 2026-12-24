@@ -1600,6 +1600,10 @@ mod tests {
     #[test]
     fn unsupported_shared_skill_direct_read_still_allows_tool_directory_deploy() {
         let tmp = tempfile::tempdir().unwrap();
+        // An older engine never reads the shared folder, whether or not kiro-cli is installed here.
+        let settings = tmp.path().join(".kiro/settings/cli.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, r#"{"chat.agentEngine":"v2"}"#).unwrap();
         let adapter = crate::adapters::kiro::create(tmp.path());
 
         assert!(!adapter_can_read_shared_skills(&*adapter));

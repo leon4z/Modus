@@ -120,12 +120,12 @@ describe("Dashboard", () => {
 
     render(Dashboard);
 
-    expect(await screen.findByText("Managing 1")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Agents 1" })).toBeInTheDocument();
     expect(screen.queryByText(/93/)).not.toBeInTheDocument();
     expect(screen.queryByText(/28/)).not.toBeInTheDocument();
   });
 
-  it("renders dashboard cards alphabetically by tool name", async () => {
+  it("lists agents alphabetically", async () => {
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue(dashboardData(["openclaw", "codex", "claude-code"]));
 
@@ -136,7 +136,7 @@ describe("Dashboard", () => {
     expect(names).toEqual(["Claude Code", "Codex", "OpenClaw"]);
   });
 
-  it("keeps cards overview-only when capability remediation exists", async () => {
+  it("keeps rows overview-only when capability remediation exists", async () => {
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue(dashboardData(["codex"]));
     tools.set([
@@ -181,12 +181,12 @@ describe("Dashboard", () => {
     expect(screen.queryByText("Custom")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
 
-    expect(screen.getByRole("button", { name: /1\s+Rules/i })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /2\s+Skills/i })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /3\s+MCP/i })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /1\s+Config/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Codex: Rules 1" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Codex: Skills 2" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Codex: MCP 3" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Codex: Config 1" })).toBeEnabled();
 
-    await fireEvent.click(screen.getByRole("button", { name: /2\s+Skills/i }));
+    await fireEvent.click(screen.getByRole("button", { name: "Codex: Skills 2" }));
 
     expect(get(activeView)).toBe("skills");
     expect(get(activeToolId)).toBe("codex");
@@ -218,7 +218,7 @@ describe("Dashboard", () => {
     await waitFor(() => expect(toolApiMocks.listTools).toHaveBeenCalled());
   });
 
-  it("opens the agent page from a card title only where that page exists", async () => {
+  it("opens the agent page from a row only where that page exists", async () => {
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue(dashboardData(["codex", "openclaw"]));
 
@@ -235,18 +235,32 @@ describe("Dashboard", () => {
     invalidateSkillInventory();
     render(Dashboard);
 
-    expect(await screen.findByText("tidy has 2 different versions")).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(await screen.findByText("Skills with different versions: 1")).toBeInTheDocument();
+    expect(screen.getByText("tidy · 2 versions · Used by Codex, claude-code")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Compare tidy" }));
     expect(get(activeView)).toBe("skills");
     expect(get(requestedSkill)).toMatchObject({ name: "tidy", action: "compare" });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Ignore tidy" }));
     expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
     cleanup();
 
     skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "c")] });
     invalidateSkillInventory();
     render(Dashboard);
-    expect(await screen.findByText("tidy has 2 different versions")).toBeInTheDocument();
+    expect(await screen.findByText("Skills with different versions: 1")).toBeInTheDocument();
+  });
+
+  it("folds problems of the same kind into one row", async () => {
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b"), { ...differentSkill("a", "b"), name: "other" }] });
+    invalidateSkillInventory();
+    render(Dashboard);
+
+    const row = await screen.findByRole("button", { name: "Skills with different versions: 2" });
+    expect(screen.queryByText("other")).not.toBeInTheDocument();
+    await fireEvent.click(row);
+    expect(screen.getByText("other")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Compare other" }));
+    expect(get(requestedSkill)).toMatchObject({ name: "other", action: "compare" });
   });
 });

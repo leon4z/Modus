@@ -5,7 +5,8 @@
 use super::projects::Project;
 use super::sources::{self, document, entries, files_below, item, json, link_target, real, tokens};
 use super::{
-    AgentContext, ContextItem, LoadState, Origin, Reason, Section, UnknownReason, UnknownSource,
+    AgentContext, ContextItem, LoadState, Origin, PluginSummary, Reason, Section, UnknownReason,
+    UnknownSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,7 +23,8 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     let mut context = AgentContext::default();
     let settings = Settings::load(home, project, &mut context);
     rules(home, project, &settings, &mut context);
-    let plugins = plugins(home, project, &settings);
+    let (plugins, summaries) = plugins(home, project, &settings);
+    context.plugins = summaries;
     skills(home, shared, project, &settings, &plugins, &mut context);
     mcp(home, project, &settings, &plugins, &mut context);
     if Path::new(MANAGED_DIR).exists() {
@@ -52,6 +54,7 @@ impl Settings {
                         section: *section,
                         reason: UnknownReason::ConfigUnreadable,
                         count: None,
+                        names: Vec::new(),
                         path: Some(path.to_string_lossy().to_string()),
                     });
                 }
@@ -347,22 +350,26 @@ struct Plugin {
     manifest: Value,
 }
 
-fn plugins(home: &Path, project: Option<&Project>, settings: &Settings) -> Vec<Plugin> {
+fn plugins(
+    home: &Path,
+    project: Option<&Project>,
+    settings: &Settings,
+) -> (Vec<Plugin>, Vec<PluginSummary>) {
     let installed = json(&home.join(".claude/plugins/installed_plugins.json"))
         .ok()
         .flatten()
         .unwrap_or(Value::Null);
     let keys = project.map(Project::keys).unwrap_or_default();
-    let mut enabled: Vec<String> = settings
+    let mut chosen: Vec<(String, bool)> = settings
         .merged("enabledPlugins")
         .into_iter()
-        .filter(|(_, on)| on.as_bool() == Some(true))
-        .map(|(id, _)| id)
+        .filter_map(|(id, on)| Some((id, on.as_bool()?)))
         .collect();
-    enabled.sort();
-    enabled
+    chosen.sort();
+    let mut summaries = Vec::new();
+    let plugins = chosen
         .into_iter()
-        .filter_map(|id| {
+        .filter_map(|(id, enabled)| {
             let installs = installed.get("plugins")?.get(&id)?.as_array()?;
             let root = installs.iter().find_map(|install| {
                 let applies = match install.get("projectPath").and_then(Value::as_str) {
@@ -371,18 +378,29 @@ fn plugins(home: &Path, project: Option<&Project>, settings: &Settings) -> Vec<P
                 };
                 applies.then(|| install.get("installPath")?.as_str())?
             })?;
+            let name = id.split('@').next().unwrap_or(&id).to_string();
+            summaries.push(PluginSummary {
+                name: name.clone(),
+                path: root.to_string(),
+                enabled,
+                apps: 0,
+            });
+            if !enabled {
+                return None;
+            }
             let root = PathBuf::from(root);
             let manifest = json(&root.join(".claude-plugin/plugin.json"))
                 .ok()
                 .flatten()
                 .unwrap_or(Value::Null);
             Some(Plugin {
-                name: id.split('@').next().unwrap_or(&id).to_string(),
+                name,
                 root,
                 manifest,
             })
         })
-        .collect()
+        .collect();
+    (plugins, summaries)
 }
 
 // ── Skills ─────────────────────────────────────────────────────────
@@ -598,6 +616,7 @@ fn skills(
             section: Section::Skills,
             reason: UnknownReason::AccountSkills,
             count: Some(synced),
+            names: Vec::new(),
             path: None,
         });
     }
@@ -664,6 +683,7 @@ fn mcp(
                         section: Section::Mcp,
                         reason: UnknownReason::ConfigUnreadable,
                         count: None,
+                        names: Vec::new(),
                         path: Some(path.to_string_lossy().to_string()),
                     });
                     continue;

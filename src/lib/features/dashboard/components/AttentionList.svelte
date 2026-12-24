@@ -1,39 +1,73 @@
 <script>
   // Purpose: List problems with a way to each fix. Shows nothing when there are none.
-  import { TriangleAlert } from "lucide-svelte";
+  import { ChevronRight, TriangleAlert } from "lucide-svelte";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { groupProblems } from "../domain/attention.js";
 
   /** @type {{ problems: any[], toolName: (id: string) => string, onOpen: (problem: any) => void, onIgnore: (problem: any) => void }} */
   let { problems, toolName, onOpen, onIgnore } = $props();
 
+  let groups = $derived(groupProblems(problems));
+  let expanded = $state(/** @type {Record<string, boolean>} */ ({}));
+
+  // Long lists of names push everything else away, so more than two become a number.
+  /** @param {string[]} toolIds */
+  function agents(toolIds) {
+    return toolIds.length > 2
+      ? $t("home.agent_count", { count: toolIds.length })
+      : toolIds.map(toolName).join($t("home.problem.separator"));
+  }
+
   /** @param {any} problem */
-  function values(problem) {
-    return {
-      name: problem.name || "",
-      count: problem.count ?? problem.toolIds.length,
-      agents: problem.toolIds.map(toolName).join($t("home.problem.separator")),
-      path: formatPath(problem.path || ""),
-    };
+  function detail(problem) {
+    const key = problem.toolIds.length ? `home.problem.${problem.kind}_detail` : "home.problem.shared_detail";
+    const versions = problem.count ? [$t("home.versions", { count: problem.count })] : [];
+    return [...versions, $t(key, { agents: agents(problem.toolIds), path: formatPath(problem.path || "") })].join(" · ");
   }
 </script>
 
+{#snippet actions(/** @type {any} */ problem)}
+  {#if problem.kind === "different_copies"}
+    <button type="button" class="ignore" aria-label={$t("home.action_for", { action: $t("home.action.ignore"), name: problem.name })} onclick={() => onIgnore(problem)}>{$t("home.action.ignore")}</button>
+  {/if}
+  <button
+    type="button" class="file-viewer-btn"
+    aria-label={problem.name ? $t("home.action_for", { action: $t(`home.action.${problem.kind}`), name: problem.name }) : undefined}
+    onclick={() => onOpen(problem)}
+  >{$t(`home.action.${problem.kind}`)}</button>
+{/snippet}
+
 {#if problems.length}
   <section aria-labelledby="home-problems">
-    <h3 id="home-problems">{$t("home.problems")} <span>{$t("home.problem_count", { count: problems.length })}</span></h3>
+    <h3 id="home-problems">{$t("home.problems")} <span>{problems.length}</span></h3>
     <div class="item-list">
-      {#each problems as problem (problem.key)}
-        <div class="problem">
-          <TriangleAlert size={15} strokeWidth={1.8} />
-          <div class="text">
-            <span>{$t(`home.problem.${problem.kind}`, values(problem))}</span>
-            <small>{$t(problem.toolIds.length ? `home.problem.${problem.kind}_detail` : "home.problem.shared_detail", values(problem))}</small>
-          </div>
-          {#if problem.kind === "different_copies"}
-            <button type="button" class="ignore" onclick={() => onIgnore(problem)}>{$t("home.action.ignore")}</button>
+      {#each groups as group (group.problems[0].key)}
+        {@const [first] = group.problems}
+        {#if group.problems.length > 1}
+          <button type="button" class="problem toggle" aria-expanded={Boolean(expanded[group.kind])} onclick={() => (expanded[group.kind] = !expanded[group.kind])}>
+            <TriangleAlert size={15} strokeWidth={1.8} />
+            <span class="text">{$t(`home.group.${group.kind}`, { count: group.problems.length })}</span>
+            <ChevronRight size={14} strokeWidth={1.8} class="chevron" />
+          </button>
+          {#if expanded[group.kind]}
+            {#each group.problems as problem (problem.key)}
+              <div class="problem nested">
+                <div class="text"><span>{problem.name}</span> <small>{detail(problem)}</small></div>
+                {@render actions(problem)}
+              </div>
+            {/each}
           {/if}
-          <button type="button" class="file-viewer-btn" onclick={() => onOpen(problem)}>{$t(`home.action.${problem.kind}`)}</button>
-        </div>
+        {:else}
+          <div class="problem">
+            <TriangleAlert size={15} strokeWidth={1.8} />
+            <div class="text">
+              <span>{group.grouped ? $t(`home.group.${group.kind}`, { count: 1 }) : $t(`home.problem.${group.kind}`, { agents: agents(first.toolIds) })}</span>
+              <small>{group.grouped ? `${first.name} · ${detail(first)}` : detail(first)}</small>
+            </div>
+            {@render actions(first)}
+          </div>
+        {/if}
       {/each}
     </div>
   </section>
@@ -43,11 +77,16 @@
   section { margin-bottom: 20px; }
   h3 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   h3 span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
-  .problem { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 14px; box-sizing: border-box; }
+  .problem { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 14px; box-sizing: border-box; }
   .problem > :global(svg) { flex: none; color: var(--color-warning); }
-  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
-  .text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .text small { font-size: 11px; color: var(--color-text-muted); }
+  .toggle { width: 100%; border: 0; background: transparent; color: var(--color-text-main); font: inherit; text-align: left; cursor: pointer; }
+  .toggle:hover { background: var(--bg-hover); }
+  .toggle > :global(.chevron) { color: var(--color-text-muted); transition: transform 0.15s ease; }
+  .toggle[aria-expanded="true"] > :global(.chevron) { transform: rotate(90deg); }
+  .nested { padding-left: 39px; }
+  .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .text small { margin-left: 8px; font-size: 12px; color: var(--color-text-muted); }
   .ignore { padding: 0 8px; min-height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
   .ignore:hover { background: var(--bg-hover); color: var(--color-text-main); }
+  @media (prefers-reduced-motion: reduce) { .toggle > :global(.chevron) { transition: none; } }
 </style>

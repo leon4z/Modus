@@ -1,9 +1,9 @@
 <script>
-  import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
-  import { ChevronRight, RefreshCw } from "lucide-svelte";
+  import { RefreshCw } from "lucide-svelte";
   import { onMount } from "svelte";
   import { getDashboard } from "$lib/features/dashboard/api/dashboard.js";
+  import AgentTable from "./AgentTable.svelte";
   import AttentionList from "./AttentionList.svelte";
   import { collectProblems, ignoreProblem, ignoredProblems } from "../domain/attention.js";
   import { hasAgentPage } from "$lib/features/agents/index.js";
@@ -47,7 +47,7 @@
   let problems = $derived(allProblems.filter((problem) => !ignored.includes(problem.key)));
   let problemRequest = 0;
 
-  // The cards do not wait for these scans. A failed scan reports nothing rather than guessing.
+  // The table does not wait for these scans. A failed scan reports nothing rather than guessing.
   /** @param {boolean} force */
   async function loadProblems(force) {
     const request = ++problemRequest;
@@ -196,52 +196,12 @@
         <div class="loading">{$t('common.loading')}</div>
       {:else if data}
         <AttentionList {problems} {toolName} onOpen={openProblem} onIgnore={ignore} />
-        <h3 class="cards-title">{$t("sidebar.agents")} <span>{$t("dashboard.summary", { tools: visibleTools.length })}</span></h3>
-        <div class="bento-grid">
-          {#each visibleTools as tool}
-            <div class="bento-card">
-              <div class="card-header">
-                {#if hasAgentPage(tool.tool_id)}
-                  <button type="button" class="tool-brand openable" onclick={() => goToView("agents", tool.tool_id)}>
-                    <span class="tool-icon"><ToolIcon toolId={tool.tool_id} size={32} /></span>
-                    <span class="tool-name">{tool.tool_name}</span>
-                    <ChevronRight size={14} strokeWidth={1.8} />
-                  </button>
-                {:else}
-                  <div class="tool-brand">
-                    <span class="tool-icon"><ToolIcon toolId={tool.tool_id} size={32} /></span>
-                    <span class="tool-name">{tool.tool_name}</span>
-                  </div>
-                {/if}
-              </div>
-
-              <div class="metrics-grid">
-                <button class="metric" disabled={tool.rule_count === 0} onclick={() => goToView("rules", tool.tool_id)}>
-                  <div class="metric-val">{tool.rule_count}</div>
-                  <div class="metric-lbl">{$t('dashboard.metrics.rules')}</div>
-                </button>
-
-                <button class="metric" disabled={tool.skill_count === 0} onclick={() => goToView("skills", tool.tool_id)}>
-                  <div class="metric-val">{tool.skill_count}</div>
-                  <div class="metric-lbl">{$t('dashboard.metrics.skills')}</div>
-                </button>
-
-                <button class="metric" disabled={tool.mcp_count === 0} onclick={() => goToView("mcp", tool.tool_id)}>
-                  <div class="metric-val">{tool.mcp_count}</div>
-                  <div class="metric-lbl">{$t('dashboard.metrics.mcp')}</div>
-                </button>
-
-                <button class="metric" disabled={tool.config_count === 0} onclick={() => goToView("config", tool.tool_id)}>
-                  <div class="metric-val">{tool.config_count}</div>
-                  <div class="metric-lbl">{$t('dashboard.metrics.configs')}</div>
-                </button>
-              </div>
-            </div>
-          {/each}
-          {#if visibleTools.length === 0}
-            <div class="no-tools-tip">{$t('dashboard.no_tools')}</div>
-          {/if}
-        </div>
+        <h3 class="agents-title">{$t("sidebar.agents")} <span>{visibleTools.length}</span></h3>
+        {#if visibleTools.length}
+          <AgentTable tools={visibleTools} hasPage={hasAgentPage} onOpen={goToView} />
+        {:else}
+          <div class="no-tools-tip">{$t("dashboard.no_tools")}</div>
+        {/if}
       {:else}
         <div class="loading">{$t('common.error_loading')}</div>
       {/if}
@@ -255,82 +215,9 @@
     height: 100%;
   }
 
-  .cards-title { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
-  .cards-title span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
-
-  /* Bento Grid */
-  .bento-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-    gap: 16px;
-  }
-
-  /* Bento Card */
-  .bento-card {
-    background: var(--bg-group);
-    border-radius: var(--radius-panel);
-    padding: 12px 12px 4px;
-  }
-  .no-tools-tip {
-    grid-column: 1 / -1;
-    text-align: center;
-    padding: 60px 24px;
-    font-size: 13px;
-    color: var(--color-text-muted);
-    opacity: 0.7;
-  }
-
-  /* Card Header */
-  .card-header {
-    display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 10px;
-  }
-  .tool-brand {
-    display: flex; align-items: center; gap: 12px;
-  }
-  .tool-brand.openable {
-    flex: 1; margin: -4px; padding: 4px; border: 0; border-radius: 8px; background: transparent;
-    color: var(--color-text-muted); font: inherit; text-align: left; cursor: pointer;
-  }
-  .tool-brand.openable:hover { background: var(--bg-hover); }
-  .tool-brand.openable .tool-name { flex: 1; }
-  .tool-icon {
-    display: flex; align-items: center; justify-content: center;
-    /* Removed background/border-radius to prevent double-box effect for icons */
-  }
-  .tool-name { font-size: 15px; font-weight: 600; color: var(--color-text-main); letter-spacing: -0.01em; }
-
-  /* One row of counts, each opening its page */
-  .metrics-grid {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 0;
-    border-top: 1px solid var(--border-color);
-    padding: 4px 0;
-  }
-  .metric {
-    background: transparent;
-    border-radius: 8px;
-    padding: 8px 4px;
-    text-align: center;
-    border: none;
-    color: var(--color-text-main);
-    cursor: pointer;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-    transition: background 0.15s ease;
-  }
-  .metric:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-    pointer-events: none;
-  }
-
-  .metric-val { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .metric-lbl { font-size: 11px; color: var(--color-text-muted); }
-
-
-  .metric:hover {
-    background: var(--bg-hover);
-  }
-  .metric:active:not(:disabled) { background: var(--bg-active); }
+  .agents-title { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
+  .agents-title span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
+  .no-tools-tip { text-align: center; padding: 60px 24px; font-size: 13px; color: var(--color-text-muted); opacity: 0.7; }
 
   .loading { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.6; font-size: 13px; }
 

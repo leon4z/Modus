@@ -1,38 +1,33 @@
 // Purpose: Find the projects agents already know, and the folders each one searches for a project.
 
 use super::sources::{json, toml_file};
-use super::{Origin, RecordedProject};
-use std::collections::BTreeMap;
+use super::Origin;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Every project recorded by an agent, in path order, with the agents that recorded it.
-pub(super) fn recorded(home: &Path) -> Vec<RecordedProject> {
-    let mut found: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
+/// Every project recorded by an agent, in path order.
+pub(super) fn recorded(home: &Path) -> Vec<String> {
+    let mut found = BTreeSet::new();
     if let Ok(Some(config)) = json(&home.join(".claude.json")) {
         if let Some(projects) = config.get("projects").and_then(|value| value.as_object()) {
-            for path in projects.keys() {
-                found.entry(path.clone()).or_default().push("claude-code");
-            }
+            found.extend(projects.keys().cloned());
         }
     }
     if let Ok(Some(config)) = toml_file(&home.join(".codex/config.toml")) {
         if let Some(projects) = config.get("projects").and_then(|value| value.as_table()) {
-            for path in projects.keys() {
-                found.entry(path.clone()).or_default().push("codex");
-            }
+            found.extend(projects.keys().cloned());
         }
     }
     found
         .into_iter()
-        .filter(|(path, _)| {
+        .filter(|path| {
             let path = Path::new(path);
             path.is_absolute()
                 && path != home
                 && path.parent().is_some()
                 && !known_missing(home, path)
         })
-        .map(|(path, agents)| RecordedProject { path, agents })
         .collect()
 }
 

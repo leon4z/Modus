@@ -2,13 +2,6 @@
 
 use serde::Serialize;
 
-/// A project folder found in the agents' own settings.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct RecordedProject {
-    pub path: String,
-    pub agents: Vec<&'static str>,
-}
-
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
@@ -74,12 +67,23 @@ pub struct ContextItem {
     pub tokens: Option<usize>,
 }
 
+/// An installed plugin. `name` matches `ContextItem::plugin` on everything it brings.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PluginSummary {
+    pub name: String,
+    pub path: String,
+    pub enabled: bool,
+    /// App connections, which live in the user's account rather than in files.
+    pub apps: usize,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     Rules,
     Skills,
     Mcp,
+    Plugins,
 }
 
 /// Something the files on this Mac cannot settle.
@@ -89,6 +93,7 @@ pub enum UnknownReason {
     AccountSkills,
     AccountPlugins,
     AccountMcp,
+    AccountApps,
     ManagedSettings,
     ConfigUnreadable,
 }
@@ -100,6 +105,8 @@ pub struct UnknownSource {
     pub reason: UnknownReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
 }
@@ -110,6 +117,7 @@ pub struct AgentContext {
     pub rules: Vec<ContextItem>,
     pub skills: Vec<ContextItem>,
     pub mcp: Vec<ContextItem>,
+    pub plugins: Vec<PluginSummary>,
     pub unknown: Vec<UnknownSource>,
     /// The skill list is long enough for the agent to start shortening it.
     pub skill_list_full: bool,
@@ -121,6 +129,7 @@ impl AgentContext {
             section,
             reason,
             count: None,
+            names: Vec::new(),
             path: None,
         });
     }

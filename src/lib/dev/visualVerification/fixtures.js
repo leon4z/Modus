@@ -862,9 +862,13 @@ function agentContextFixture(toolId, project) {
         ...(project ? [entry("AGENTS.md", `${project}/AGENTS.md`, "project", { tokens: 7800, reason: "truncated" }),
           entry("AGENTS.md", `${home}/work/AGENTS.md`, "parent", { state: "blocked", reason: "above_repository" })] : [])],
       skills: [skill("shared-design", `${home}/.agents/skills`, "shared", { tokens: 20 }),
+        skill("design-to-code", `${home}/.codex/plugins/cache/remote/figma/1/skills`, "plugin", { plugin: "Figma" }),
         skill("skill-creator", `${home}/.codex/skills/.system`, "builtin", { state: "manual", tokens: undefined })],
       mcp: [entry("browser-tools", `${home}/.codex/config.toml`, "personal")],
-      unknown: [{ section: "skills", reason: "account_plugins", count: 18 }, { section: "mcp", reason: "account_mcp" }],
+      plugins: [{ name: "Figma", path: `${home}/.codex/plugins/cache/remote/figma/1`, enabled: true, apps: 1 },
+        { name: "GitHub", path: `${home}/.codex/plugins/cache/remote/github/1`, enabled: true, apps: 1 }],
+      unknown: [{ section: "mcp", reason: "account_apps" },
+        ...(getVisualVerificationState() === "agent-signed-out" ? [{ section: "plugins", reason: "account_plugins", count: 2, names: ["Figma", "GitHub"] }] : [])],
       skillListFull: false,
     };
   }
@@ -882,6 +886,8 @@ function agentContextFixture(toolId, project) {
     mcp: [entry("browser-tools", `${home}/.claude.json`, "personal"),
       entry("cloud", `${home}/.claude/plugins/cloud/.mcp.json`, "plugin", { plugin: "cloud" }),
       ...(project ? [entry("database", `${project}/.mcp.json`, "project", { state: "blocked", reason: "needs_approval" })] : [])],
+    plugins: [{ name: "cloud", path: `${home}/.claude/plugins/cloud`, enabled: true, apps: 0 },
+      { name: "code-review", path: `${home}/.claude/plugins/code-review`, enabled: false, apps: 0 }],
     unknown: [{ section: "skills", reason: "account_skills", count: 15 }, { section: "mcp", reason: "account_mcp" }],
     skillListFull: getVisualVerificationState() === "agent-list-full",
   };
@@ -1207,11 +1213,11 @@ const commandFixtures = {
     return tools;
   },
   is_initialized: () => !isFirstRunOnboardingState(),
-  get_language: () => "en",
+  get_language: () => browserSearchParams().get("lang") || "en",
   get_ui_scale: () => "standard",
   set_ui_scale: () => null,
   open_in_text_editor: () => null,
-  get_theme: () => isFirstRunOnboardingState() ? "dark" : "light",
+  get_theme: () => isFirstRunOnboardingState() || browserSearchParams().get("theme") === "dark" ? "dark" : "light",
   get_managed_tools: () => isFirstRunOnboardingState()
     ? []
     : usesExtendedToolSet()
@@ -1221,8 +1227,11 @@ const commandFixtures = {
   get_handled_new_tool_ids: () => [],
   set_handled_new_tool_ids: () => true,
   list_agent_projects: () => [
-    { path: "/Users/visual/work/mobile-app", agents: ["codex"] },
-    { path: "/Users/visual/work/site", agents: ["claude-code", "codex"] },
+    "/Users/visual/Documents/voice-notes",
+    "/Users/visual/Library/Mobile Documents/com~apple~CloudDocs/reading-list",
+    "/Users/visual/labs/weather",
+    "/Users/visual/work/clients/mobile-app",
+    "/Users/visual/work/site",
   ],
   get_agent_context: ({ toolId, project } = {}) => agentContextFixture(toolId, project),
 	  get_dashboard: () => dashboardFixture(),

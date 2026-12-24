@@ -30,6 +30,7 @@ function context(more = {}) {
     rules: [{ name: "CLAUDE.md", description: "", path: "/home/.claude/CLAUDE.md", origin: "personal", state: "active", tokens: 1800 }],
     skills: [personal, plugin, shared],
     mcp: [{ name: "docs", description: "", path: "/plugins/cloud/.mcp.json", origin: "plugin", plugin: "cloud", state: "active" }],
+    plugins: [{ name: "cloud", path: "/plugins/cloud", enabled: true, apps: 1 }, { name: "old", path: "/plugins/old", enabled: false, apps: 0 }],
     unknown: [{ section: "skills", reason: "account_skills", count: 15 }],
     skillListFull: false,
     ...more,
@@ -48,7 +49,7 @@ describe("AgentsModule", () => {
     recentProjects.set([]);
     agentProject.set(null);
     requestedSkill.set(null);
-    api.listAgentProjects.mockResolvedValue([{ path: "/work/app", agents: ["claude-code"] }]);
+    api.listAgentProjects.mockResolvedValue(["/work/app"]);
     api.getAgentContext.mockResolvedValue(context());
   });
   afterEach(cleanup);
@@ -56,10 +57,10 @@ describe("AgentsModule", () => {
   it("starts without a project and offers only agents with checked rules", async () => {
     render(AgentsModule);
 
-    expect(await screen.findByText(/Likely available: 2 · about 400 tokens/)).toBeInTheDocument();
+    expect(await screen.findByText(/2 available · about 400 tokens · built-in not included/)).toBeInTheDocument();
     expect(api.getAgentContext).toHaveBeenCalledWith("claude-code", null);
     expect(screen.queryByRole("button", { name: "Kiro" })).not.toBeInTheDocument();
-    expect(screen.getByText("Skills synced from claude.ai")).toBeInTheDocument();
+    expect(screen.getByText("Skills in your claude.ai account")).toBeInTheDocument();
   });
 
   it("keeps the chosen project when switching agents and can clear it", async () => {
@@ -80,8 +81,8 @@ describe("AgentsModule", () => {
     agentProject.set("/work/app");
     render(AgentsModule);
 
-    await fireEvent.click(await screen.findByRole("button", { name: "From app (1)" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Personal (1)" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Project app 1" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Personal 1" }));
     expect(screen.queryByRole("button", { name: /^site/ })).not.toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: /^tidy/ }));
     expect(get(activeView)).toBe("skills");
@@ -90,16 +91,18 @@ describe("AgentsModule", () => {
 
   it("explains what is not available and offers the existing add flow", async () => {
     render(AgentsModule);
-    await fireEvent.click(await screen.findByRole("button", { name: "1 not available" }));
-    expect(screen.getByText(/Only in a shared folder that Claude Code does not read/)).toBeInTheDocument();
+    await fireEvent.click(await screen.findByRole("button", { name: "Not available 1" }));
+    expect(screen.getByText(/Only in the shared folder, which Claude Code does not read/)).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(get(requestedSkill)).toMatchObject({ name: "shared-one", tab: "install", action: "add:claude-code" });
   });
 
   it("shows everything one plugin adds", async () => {
     render(AgentsModule);
-    await fireEvent.click((await screen.findAllByRole("button", { name: "Plugin" }))[0]);
-    expect(screen.getByText("Showing only what the cloud plugin adds")).toBeInTheDocument();
+    expect(await screen.findByText("Skills 1 · MCP 1 · Apps 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^old/ })).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /^cloud/ }));
+    expect(screen.getByRole("button", { name: "Show all" })).toBeInTheDocument();
     expect(screen.getByText("workers")).toBeInTheDocument();
     expect(screen.getByText("docs")).toBeInTheDocument();
     expect(screen.queryByText("CLAUDE.md")).not.toBeInTheDocument();
@@ -123,28 +126,43 @@ describe("AgentsModule", () => {
     expect(get(recentProjects)).toEqual(["/work/app"]);
   });
 
-  it("saves an opened project as recent and lists it first", async () => {
-    api.listAgentProjects.mockResolvedValue([{ path: "/a/first", agents: ["claude-code"] }, { path: "/work/app", agents: ["codex"] }]);
+  it("saves an opened project as recent, lists it first and finds others by path", async () => {
+    api.listAgentProjects.mockResolvedValue(["/Users/me/studio/first", "/Users/me/studio/second", "/work/app"]);
     agentProject.set("/work/app");
     render(AgentsModule);
     await waitFor(() => expect(JSON.parse(localStorage.getItem("modus.agents.recentProjects") || "[]")).toEqual(["/work/app"]));
     await fireEvent.click(screen.getByRole("button", { name: "Project: app" }));
-    expect(await screen.findByRole("group", { name: "Claude Code projects" })).toHaveTextContent("first");
+    expect(await screen.findByRole("group", { name: "~/studio" })).toHaveTextContent("first");
     expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent?.trim())).toEqual([
-      "No project", expect.stringContaining("app"), expect.stringContaining("first"),
+      "No project", expect.stringContaining("app"), expect.stringContaining("first"), expect.stringContaining("second"),
     ]);
+
+    const search = screen.getByRole("textbox", { name: "Search projects" });
+    await fireEvent.input(search, { target: { value: "none" } });
+    expect(screen.getByText("No matching projects")).toBeInTheDocument();
+    await fireEvent.input(search, { target: { value: "sec" } });
+    await fireEvent.submit(/** @type {HTMLFormElement} */ (search.closest("form")));
+    await waitFor(() => expect(api.getAgentContext).toHaveBeenLastCalledWith("claude-code", "/Users/me/studio/second"));
   });
 });
 
 describe("agent context display", () => {
-  it("orders projects by recent use, then by agent", () => {
+  it("groups projects by the folder they share and keeps the rest last", () => {
+    const home = "/Users/me";
     const recorded = [
-      { path: "/a", agents: ["codex"] }, { path: "/b", agents: ["claude-code"] }, { path: "/c", agents: ["claude-code", "codex"] },
+      `${home}/Documents/a/voice`, `${home}/Library/Mobile Documents/com~apple~CloudDocs/z`, `${home}/lone/one`,
+      `${home}/work/app`, `${home}/work/group/nested`, `${home}/work/used`, "/opt/tool", `${home}/direct`,
     ];
-    expect(groupProjects(recorded, ["/c", "/picked"], "claude-code")).toEqual([
-      { key: "recent", paths: ["/c", "/picked"] }, { key: "agent", paths: ["/b"] }, { key: "other", paths: ["/a"] },
+    const groups = groupProjects(recorded, [`${home}/work/used`]);
+    expect(groups.map((group) => [group.key, group.options.map(({ name, named, hint }) => [name, named, hint])])).toEqual([
+      ["recent", [["used", "", "~/work"]]],
+      ["~/work", [["app", "", ""], ["nested", "", "group"]]],
+      ["other", [["one", "", "~/lone"], ["voice", "documents", "a"], ["z", "icloud", ""], ["tool", "", "/opt"], ["direct", "", "~"]]],
     ]);
-    expect(groupProjects([], [], "codex")).toEqual([]);
+    expect(groupProjects(recorded, [], "work nest").map((group) => group.key)).toEqual(["~/work"]);
+    expect(groupProjects(recorded, [], "mobile")).toEqual([]);
+    expect(groupProjects(recorded, [], "icloud").flatMap((group) => group.options.map(({ name }) => name))).toEqual(["z"]);
+    expect(groupProjects([], [])).toEqual([]);
   });
 
   it("puts project content first, then the largest source", () => {

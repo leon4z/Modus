@@ -1,12 +1,10 @@
 <script>
+  // Purpose: Choose one agent. Only the selected one shows its name; the others are icons with a tooltip.
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { onDestroy, onMount, tick } from "svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
-  import {
-    resolveToolSelectorMode,
-    toolSelectorIconWidth,
-  } from "$lib/shared/utils/toolSelectorCapsule.js";
+  import { toolSelectorIconWidth } from "$lib/shared/utils/toolSelectorCapsule.js";
 
   // An item may carry its own `id` plus a `toolId` for the icon, when one tool appears more than once.
   let {
@@ -23,12 +21,10 @@
   let rootElement = null;
   /** @type {HTMLDivElement | null} */
   let measureElement = null;
-  /** @type {"full" | "icon"} */
-  let mode = $state("full");
   let resizeObserver = /** @type {ResizeObserver | null} */ (null);
   let measureFrame = /** @type {number | null} */ (null);
 
-  let iconWidth = $state(toolSelectorIconWidth(0, 0));
+  let iconWidth = $state(toolSelectorIconWidth(0, 0, 0));
 
   /** @param {HTMLElement | null} element */
   function contentBoxWidth(element) {
@@ -47,9 +43,9 @@
 
     const parentWidth = contentBoxWidth(rootElement.parentElement);
     const availableWidth = parentWidth || rootElement.clientWidth || rootElement.getBoundingClientRect().width;
-    const fullWidth = measureElement.scrollWidth || measureElement.getBoundingClientRect().width;
-    iconWidth = toolSelectorIconWidth(availableWidth, tools.length);
-    mode = resolveToolSelectorMode({ availableWidth, fullWidth, currentMode: mode });
+    // Reserve the longest name, so icons keep their width when the selection changes.
+    const longest = Math.max(0, ...Array.from(measureElement.children, (child) => /** @type {HTMLElement} */ (child).offsetWidth));
+    iconWidth = toolSelectorIconWidth(availableWidth, tools.length, longest);
   }
 
   function scheduleMeasurement() {
@@ -81,7 +77,6 @@
 
   $effect(() => {
     tools;
-    activeToolId;
     void tick().then(scheduleMeasurement);
   });
 </script>
@@ -90,7 +85,6 @@
   bind:this={rootElement}
   use:slidingPill
   class="tool-selector-capsule {className}"
-  data-mode={mode}
   role="group"
   aria-label={ariaLabel}
   style:--tool-icon-width={`${iconWidth}px`}
@@ -110,7 +104,7 @@
   </div>
 
   {#each tools as tool (tool.id)}
-    <Tooltip label={mode === "icon" ? tool.name : ""} placement="bottom">
+    <Tooltip label={activeToolId === tool.id ? "" : tool.name} placement="bottom">
       <button
         type="button"
         class="tool-selector-capsule__segment"
@@ -121,7 +115,7 @@
         onclick={() => onSelect(tool.id)}
       >
         <ToolIcon toolId={tool.toolId || tool.id} size={16} />
-        {#if mode === "full"}
+        {#if activeToolId === tool.id}
           <span class="tool-selector-capsule__label">{tool.name}</span>
         {/if}
       </button>
@@ -137,21 +131,17 @@
     gap: 2px;
     width: max-content;
     max-width: 100%;
+    flex-wrap: wrap;
     min-height: var(--header-ghost-control-size, 32px);
     padding: 2px;
     color: var(--color-text-muted);
     background: var(--toolbar-pill-bg);
-    border-radius: 999px;
+    border-radius: 16px;
     box-sizing: border-box;
     overflow: visible;
     flex: 0 0 auto;
     -webkit-app-region: no-drag;
     box-shadow: var(--toolbar-pill-shadow);
-  }
-
-  .tool-selector-capsule[data-mode="icon"] {
-    flex-wrap: wrap;
-    border-radius: 16px;
   }
 
   .tool-selector-capsule__measure {
@@ -169,9 +159,9 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-width: 36px;
+    width: var(--tool-icon-width);
     height: 28px;
-    padding: 0 10px;
+    padding: 0;
     color: var(--color-text-main);
     background: transparent;
     border: 0;
@@ -186,13 +176,8 @@
     flex: 0 0 auto;
   }
 
-  .tool-selector-capsule[data-mode="icon"] .tool-selector-capsule__segment {
-    width: var(--tool-icon-width);
-    min-width: 0;
-    padding: 0;
-  }
-
-  .tool-selector-capsule[data-mode="icon"] .tool-selector-capsule__measure .tool-selector-capsule__segment {
+  .tool-selector-capsule__segment.is-active,
+  .tool-selector-capsule__segment--measure {
     width: auto;
     padding: 0 10px;
   }

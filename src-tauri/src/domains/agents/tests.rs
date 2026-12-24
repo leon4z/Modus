@@ -93,6 +93,14 @@ fn is(
     (name, state, reason)
 }
 
+fn plugins(context: &AgentContext) -> Vec<(&str, bool, usize)> {
+    context
+        .plugins
+        .iter()
+        .map(|plugin| (plugin.name.as_str(), plugin.enabled, plugin.apps))
+        .collect()
+}
+
 #[test]
 fn claude_reads_agents_md_in_every_folder_above_until_a_claude_md_appears() {
     let home = Home::new();
@@ -203,12 +211,12 @@ fn claude_plugins_bring_their_own_skills_and_servers() {
     let root = home.root.join("plugin");
     home.write(
         ".claude/settings.json",
-        r#"{"enabledPlugins":{"kit@market":true}}"#,
+        r#"{"enabledPlugins":{"kit@market":true,"off@market":false}}"#,
     )
     .write(
         ".claude/plugins/installed_plugins.json",
         &format!(
-            r#"{{"version":2,"plugins":{{"kit@market":[{{"scope":"user","installPath":"{}"}}]}}}}"#,
+            r#"{{"version":2,"plugins":{{"kit@market":[{{"scope":"user","installPath":"{0}"}}],"off@market":[{{"scope":"user","installPath":"{0}"}}]}}}}"#,
             root.display()
         ),
     )
@@ -225,6 +233,7 @@ fn claude_plugins_bring_their_own_skills_and_servers() {
     let context = home.claude(None);
     assert_eq!(context.skills[0].plugin.as_deref(), Some("kit"));
     assert_eq!(context.skills[0].origin, Origin::Plugin);
+    assert_eq!(plugins(&context), [("kit", true, 0), ("off", false, 0)]);
     assert_eq!(
         names(&context.mcp),
         [
@@ -325,6 +334,54 @@ fn codex_lists_same_name_skills_side_by_side_and_honours_its_switches() {
 }
 
 #[test]
+fn codex_account_plugins_work_only_while_signed_in() {
+    let home = Home::new();
+    let remote = ".codex/plugins/cache/openai-curated-remote";
+    let bundled = ".codex/plugins/cache/openai-bundled/visualize/1.0.0";
+    home.write(
+        ".codex/config.toml",
+        "[plugins.\"visualize@openai-bundled\"]\nenabled = true\n",
+    )
+    .write(&format!("{bundled}/.codex-plugin/plugin.json"), "{}")
+    .skill(&format!("{bundled}/skills/chart"))
+    .write(
+        &format!("{remote}/visualize/1.1.1/.codex-plugin/plugin.json"),
+        r#"{"skills":"./skills","interface":{"displayName":"Visualize"}}"#,
+    )
+    .skill(&format!("{remote}/visualize/1.1.1/skills/chart"))
+    .write(
+        &format!("{remote}/github/0.1.0/.codex-plugin/plugin.json"),
+        r#"{"apps":"./.app.json","interface":{"displayName":"GitHub"}}"#,
+    )
+    .write(
+        &format!("{remote}/github/0.1.0/.app.json"),
+        r#"{"apps":{"github":{"id":"c"}}}"#,
+    );
+
+    let context = home.codex(None);
+    assert_eq!(plugins(&context), [("visualize", true, 0)]);
+    let unknown = context
+        .unknown
+        .iter()
+        .find(|source| source.reason == UnknownReason::AccountPlugins)
+        .unwrap();
+    assert_eq!(unknown.names, ["GitHub", "Visualize"]);
+
+    home.write(".codex/auth.json", "not read");
+    let context = home.codex(None);
+    assert_eq!(
+        plugins(&context),
+        [("GitHub", true, 1), ("Visualize", true, 0)]
+    );
+    assert_eq!(context.skills.len(), 1);
+    assert_eq!(context.skills[0].plugin.as_deref(), Some("Visualize"));
+    assert!(context
+        .unknown
+        .iter()
+        .all(|source| source.reason != UnknownReason::AccountPlugins));
+}
+
+#[test]
 fn codex_project_servers_need_a_trusted_project_and_override_single_fields() {
     let home = Home::new();
     let project = home.root.join("app");
@@ -377,7 +434,7 @@ fn unreadable_settings_are_reported_instead_of_counted_as_empty() {
 }
 
 #[test]
-fn recorded_projects_name_their_agents_and_skip_deleted_folders() {
+fn recorded_projects_are_listed_once_and_skip_deleted_folders() {
     let home = Home::new();
     home.repository("both").repository("claude");
     let at = |path: &str| home.root.join(path).display().to_string();
@@ -392,17 +449,9 @@ fn recorded_projects_name_their_agents_and_skip_deleted_folders() {
         ".codex/config.toml",
         &format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", at("both")),
     );
-    let found: Vec<_> = recorded(&home.root)
-        .into_iter()
-        .map(|project| (project.path, project.agents))
-        .collect();
     assert_eq!(
-        found,
-        [
-            // Guarded by macOS, so a missing folder is not checked here.
-            (at("Documents/unknown"), vec!["claude-code"]),
-            (at("both"), vec!["claude-code", "codex"]),
-            (at("claude"), vec!["claude-code"]),
-        ]
+        recorded(&home.root),
+        // Documents is guarded by macOS, so a missing folder there is not checked.
+        [at("Documents/unknown"), at("both"), at("claude")]
     );
 }
