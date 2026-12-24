@@ -27,7 +27,10 @@ fn builtins(h: &Path) -> Vec<Box<dyn ToolAdapter>> {
         github_copilot::create(h),
         cursor::create(h),
         hermes_agent::create(h),
+        kimi_code::create(h),
         kiro::create(h),
+        minimax_code::create(h),
+        zcode::create(h),
         Box::new(openclaw::OpenClawAdapter::new(h.into())),
         opencode::create(h),
         pi_agent::create(h),
@@ -41,7 +44,7 @@ fn builtins(h: &Path) -> Vec<Box<dyn ToolAdapter>> {
 }
 
 #[test]
-fn all_18_tools_list_native_files_and_prefer_an_explicit_target() {
+fn all_tools_list_native_files_and_prefer_an_explicit_target() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     let cases = [
@@ -54,6 +57,9 @@ fn all_18_tools_list_native_files_and_prefer_an_explicit_target() {
         ("cursor", ".cursor/rules/AGENTS.mdc"),
         ("hermes-agent", ".hermes/SOUL.md"),
         ("kiro", ".kiro/steering/AGENTS.md"),
+        ("kimi-code", ".kimi-code/AGENTS.md"),
+        ("minimax-code", ".minimax/AGENTS.md"),
+        ("zcode", ".zcode/AGENTS.md"),
         ("openclaw", ".openclaw/workspace/AGENTS.md"),
         ("opencode", ".config/opencode/AGENTS.md"),
         ("pi-agent", ".pi/agent/AGENTS.md"),

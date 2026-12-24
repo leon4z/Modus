@@ -1639,6 +1639,45 @@ mod tests {
     }
 
     #[test]
+    fn kimi_minimax_and_zcode_save_one_entry_and_keep_the_rest_of_the_file() {
+        use crate::adapters::{kimi_code, minimax_code, zcode};
+        let entry = r#"{"command":"node","env":{"API_KEY":"secret"}}"#;
+        let flat = format!(r#"{{"mcpServers": {{"demo": {entry}, "other": {{"url":"https://example.com/mcp"}}}}, "keep": 1.50}}"#);
+        let nested = format!(r#"{{"plugins": {{"a": true}}, "mcp": {{"servers": {{"demo": {entry}, "other": {{"type":"http","url":"https://example.com/mcp"}}}}}}}}"#);
+        type Create = fn(&Path) -> Box<dyn crate::adapters::ToolAdapter>;
+        let cases: [(&str, Create, &str, &String); 3] = [
+            ("kimi-code", kimi_code::create, ".kimi-code/mcp.json", &flat),
+            ("minimax-code", minimax_code::create, ".minimax/mcp.json", &flat),
+            ("zcode", zcode::create, ".zcode/cli/config.json", &nested),
+        ];
+        for (id, create, file, before) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, before).unwrap();
+            let registry = ToolRegistry::for_config_test(create(tmp.path()), true);
+            let mut config = app_config::default_config();
+            config.initialized = true;
+            config.managed_tools = vec![id.into()];
+            let sources = list_mcp_config_sources_for_config_domain(&registry, id.into(), &config);
+            assert_eq!(sources.len(), 1, "{id}");
+            assert!(sources[0].editable, "{id}");
+            assert_eq!(sources[0].server_count, Some(2), "{id}");
+            assert!(!format!("{sources:?}").contains("secret"), "{id}");
+            let opened = read_mcp_server_config_fragment_for_config_domain(
+                &registry, id.into(), "mcp-config".into(), "demo".into(), &config,
+            ).unwrap();
+            assert_eq!(opened.content, entry, "{id}");
+            let next = r#"{"command":"deno"}"#;
+            save_mcp_server_config_fragment_domain(
+                &registry, id.into(), "mcp-config".into(), "demo".into(),
+                next.into(), opened.revision, &config,
+            ).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), before.replace(entry, next), "{id}");
+        }
+    }
+
+    #[test]
     fn config_sources_hide_project_scope_sources_for_now() {
         let tmp = tempfile::tempdir().unwrap();
         let global_config = tmp.path().join("global-mcp.json");

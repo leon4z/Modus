@@ -25,6 +25,10 @@ pub mod goose;
 pub mod hermes_agent;
 #[path = "adapters/kiro.rs"]
 pub mod kiro;
+#[path = "adapters/kimi_code.rs"]
+pub mod kimi_code;
+#[path = "adapters/minimax_code.rs"]
+pub mod minimax_code;
 #[path = "adapters/opencode.rs"]
 pub mod opencode;
 #[path = "adapters/openhands.rs"]
@@ -45,6 +49,8 @@ pub mod windsurf;
 pub mod workbuddy;
 #[path = "adapters/workbuddy_ai.rs"]
 pub mod workbuddy_ai;
+#[path = "adapters/zcode.rs"]
+pub mod zcode;
 
 // Compatibility exports keep existing domain imports stable during the shared
 // support migration. Remove them once consumers import the platform/scenario
@@ -276,6 +282,9 @@ fn declared_market_adapters(home: &std::path::Path) -> Vec<Box<dyn ToolAdapter>>
         workbuddy_ai::create(home),
         hermes_agent::create(home),
         kiro::create(home),
+        kimi_code::create(home),
+        minimax_code::create(home),
+        zcode::create(home),
         pi_agent::create(home),
         github_copilot::create(home),
         windsurf::create(home),
@@ -1434,6 +1443,7 @@ mod tests {
             ("Qoder CN.app", "com.qodercn.installer"),
             ("CodeBuddy CN.app", "com.tencent.codebuddycn"),
             ("WorkBuddy AI.app", "com.example.workbuddy-ai"),
+            ("MiniMax Code.app", "com.minimax.agent.staging"),
             ("OpenCode.app", "ai.opencode.desktop.beta"),
             ("OpenCode Dev.app", "ai.opencode.desktop.dev"),
             ("OpenClaw.app", "ai.openclaw.mac.debug"),
@@ -1476,6 +1486,10 @@ mod tests {
             ("qoder", user_apps.join("Qoder IDE.app"), "com.qoder.ide", "1.45.0"),
             ("qoder-cn", system_apps.join("Qoder CN.app"), "com.qodercn.app", "0.6.11"),
             ("qoder-cn", user_apps.join("Qoder CN IDE.app"), "com.aliyun.lingma.ide", "1.45.0"),
+            ("kimi-code", system_apps.join("Kimi Code.app"), "com.kimi.code.desktop", "1.8.0"),
+            ("minimax-code", system_apps.join("MiniMax Code.app"), "com.minimax.agent.cn", "3.1.29"),
+            ("minimax-code", user_apps.join("MiniMax Code.app"), "com.minimax.agent", "3.1.29"),
+            ("zcode", system_apps.join("ZCode.app"), "dev.zcode.app", "4.2.1"),
             ("kiro", user_apps.join("Kiro Renamed.APP"), "dev.kiro.desktop", "0.12.263"),
             (
                 "antigravity-2",
@@ -2266,7 +2280,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 18);
+        assert_eq!(count, 21);
         assert!(missing.is_empty(), "{missing:?}");
     }
 

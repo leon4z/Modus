@@ -198,6 +198,30 @@ where
         .any(|path| is_executable_file(&path.join(command)))
 }
 
+/// Match a command by where it lives, for names that other programs also use. Accepts the vendor
+/// installer's directory under the home folder or a link into the named npm package.
+pub(crate) fn official_cli_exists(command: &str, home_bin: &str, package: &str) -> bool {
+    let own = dirs::home_dir().map(|home| home.join(home_bin));
+    official_cli_in(command, own.as_deref(), package, command_search_paths())
+}
+
+fn official_cli_in(
+    command: &str,
+    own_bin: Option<&Path>,
+    package: &str,
+    mut paths: impl Iterator<Item = PathBuf>,
+) -> bool {
+    own_bin.is_some_and(|bin| is_executable_file(&bin.join(command)))
+        || paths.any(|dir| {
+            let path = dir.join(command);
+            is_executable_file(&path)
+                && path.canonicalize().is_ok_and(|real| {
+                    real.to_string_lossy()
+                        .contains(&format!("/node_modules/{package}/"))
+                })
+        })
+}
+
 pub(crate) fn command_search_paths() -> impl Iterator<Item = PathBuf> {
     unique_command_paths(path_env_command_dirs().chain(fallback_command_dirs()))
 }
@@ -277,6 +301,32 @@ mod tests {
             1
         );
         assert!(paths.iter().any(|path| path == Path::new("/usr/local/bin")));
+    }
+
+    #[test]
+    fn official_cli_ignores_another_program_with_the_same_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let put = |path: PathBuf| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let bin = tmp.path().join("bin");
+        let own = tmp.path().join(".kimi-code/bin");
+        let found = || {
+            official_cli_in("kimi", Some(own.as_path()), "@moonshot-ai/kimi-code", [bin.clone()].into_iter())
+        };
+        assert!(!found());
+        let legacy = put(bin.join("kimi"));
+        assert!(!found());
+        fs::remove_file(&legacy).unwrap();
+        let package = put(tmp.path().join("lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs"));
+        std::os::unix::fs::symlink(package, &legacy).unwrap();
+        assert!(found());
+        fs::remove_file(&legacy).unwrap();
+        put(own.join("kimi"));
+        assert!(found());
     }
 
     #[test]

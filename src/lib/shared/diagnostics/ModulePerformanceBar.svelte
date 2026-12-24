@@ -53,6 +53,8 @@
       workbuddy: "WorkBuddy",
       "workbuddy-ai": "WorkBuddy AI",
       opencode: "OpenCode",
+      "minimax-code": "MiniMax Code",
+      zcode: "ZCode",
       windsurf: "Windsurf",
       "github-copilot": "GitHub Copilot",
       trae: "TRAE",

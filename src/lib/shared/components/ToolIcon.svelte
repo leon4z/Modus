@@ -13,7 +13,9 @@
   import githubCopilotIconLight from '$lib/shared/assets/icons/github-copilot-light.svg';
   import hermesAgentIconDark from '$lib/shared/assets/icons/hermes-agent-dark.svg';
   import hermesAgentIconLight from '$lib/shared/assets/icons/hermes-agent-light.svg';
+  import kimiCodeIcon from '$lib/shared/assets/icons/kimi-code-color.png';
   import kiroIcon from '$lib/shared/assets/icons/kiro-color.png';
+  import miniMaxCodeIcon from '$lib/shared/assets/icons/minimax-code-color.png';
   import opencodeIconDark from '$lib/shared/assets/icons/opencode-dark.svg';
   import opencodeIconLight from '$lib/shared/assets/icons/opencode-light.svg';
   import piAgentIcon from '$lib/shared/assets/icons/pi-agent-color.svg';
@@ -23,6 +25,7 @@
   import windsurfIconDark from '$lib/shared/assets/icons/windsurf-dark.svg';
   import windsurfIconLight from '$lib/shared/assets/icons/windsurf-light.svg';
   import workBuddyIcon from '$lib/shared/assets/icons/workbuddy-color.png';
+  import zcodeIcon from '$lib/shared/assets/icons/zcode-color.png';
 
   let { toolId, size = 16, strokeWidth = 1.8, class: className = "", style = "", shadow = false } = $props();
   let fallbackGlyphSize = $derived(Math.max(10, Math.round(size * 0.62)));
@@ -30,13 +33,15 @@
   /**
    * Theme-sensitive assets need explicit pairs because SVGs loaded as images
    * cannot inherit the app's currentColor.
-   * @type {Record<string, { src?: string, light?: string, dark?: string, alt: string, variant: "color" | "theme-pair", opticalScale?: number }>}
+   * opticalScale offsets the transparent margin in macOS app icons.
+   * darkOutline keeps black tiles visible on the dark theme.
+   * @type {Record<string, { src?: string, light?: string, dark?: string, alt: string, variant: "color" | "theme-pair", opticalScale?: number, darkOutline?: boolean }>}
    */
   const brandIcons = {
     openclaw: { src: openclawIcon, alt: "OpenClaw Logo", variant: "color" },
     codex: { src: codexIcon, alt: "Codex Logo", variant: "color" },
     "antigravity-2": { src: antigravityIcon, alt: "Antigravity Logo", variant: "color" },
-    "deepseek-harness": { src: deepSeekHarnessIcon, alt: "DeepSeek Harness Logo", variant: "color" },
+    "deepseek-harness": { src: deepSeekHarnessIcon, alt: "DeepSeek Harness Logo", variant: "color", opticalScale: 1.24 },
     cursor: {
       light: cursorIconLight,
       dark: cursorIconDark,
@@ -73,8 +78,11 @@
       alt: "Hermes Agent Logo",
       variant: "theme-pair",
     },
+    "kimi-code": { src: kimiCodeIcon, alt: "Kimi Code Logo", variant: "color", opticalScale: 1.24 },
+    "minimax-code": { src: miniMaxCodeIcon, alt: "MiniMax Code Logo", variant: "color", opticalScale: 1.24 },
+    zcode: { src: zcodeIcon, alt: "ZCode Logo", variant: "color", opticalScale: 1.24, darkOutline: true },
     kiro: { src: kiroIcon, alt: "Kiro Logo", variant: "color" },
-    "pi-agent": { src: piAgentIcon, alt: "Pi Agent Logo", variant: "color" },
+    "pi-agent": { src: piAgentIcon, alt: "Pi Agent Logo", variant: "color", darkOutline: true },
     windsurf: {
       light: windsurfIconLight,
       dark: windsurfIconDark,
@@ -93,7 +101,7 @@
       <img class="brand-icon brand-icon--light" src={brandIcon.light} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" />
       <img class="brand-icon brand-icon--dark" src={brandIcon.dark} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" />
     {:else}
-      <img class="brand-icon brand-icon--single" src={brandIcon.src} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" style:transform={brandIcon.opticalScale ? `scale(${brandIcon.opticalScale})` : undefined} />
+      <img class="brand-icon brand-icon--single" class:brand-icon--dark-outline={brandIcon.darkOutline} src={brandIcon.src} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" style:transform={brandIcon.opticalScale ? `scale(${brandIcon.opticalScale})` : undefined} />
     {/if}
   {:else}
     <!-- Fallback default tool icon -->
@@ -119,6 +127,9 @@
   }
   :global([data-theme="dark"]) .brand-icon--dark {
     display: block;
+  }
+  :global([data-theme="dark"]) .brand-icon--dark-outline {
+    filter: drop-shadow(0 0 0.5px rgba(255, 255, 255, 0.7)) drop-shadow(0 0 0.5px rgba(255, 255, 255, 0.7));
   }
   .unknown-tool-icon {
     display: flex;

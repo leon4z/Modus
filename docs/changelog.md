@@ -1,5 +1,11 @@
 # Modus Changelog
 
+## 1.0.17 - Unreleased
+
+- Added Kimi Code, MiniMax Code and ZCode. Manage their global rules, Skills, MCP and config files, with separate APP and CLI badges. For ZCode, the command-line version is recognized in its default install location.
+- Tool icons are easier to tell apart. DeepSeek Harness now matches the size of the others, and Pi has a light outline on the dark theme.
+- If you added a custom tool named "Kimi Code", "MiniMax Code" or "ZCode", the built-in tool may replace it, and its custom paths are not kept. Note them down before updating. The tool's own files are not affected.
+
 ## 1.0.16 - 2026-12-23
 
 - When you update your global rules, Modus now selects every tool whose copy has not been changed elsewhere. Tools with rules edited outside Modus stay unselected so you can review the difference first. Tools that were already behind before you installed this version also need to be selected once.

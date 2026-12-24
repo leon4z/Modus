@@ -88,6 +88,9 @@ describe("ToolIcon", () => {
     ["workbuddy", "WorkBuddy Logo"],
     ["workbuddy-ai", "WorkBuddy Logo"],
     ["kiro", "Kiro Logo"],
+    ["kimi-code", "Kimi Code Logo"],
+    ["minimax-code", "MiniMax Code Logo"],
+    ["zcode", "ZCode Logo"],
   ])("renders %s with its original brand asset and no decorative wrapper", (toolId, alt) => {
     const { container } = render(ToolIcon, {
       props: {
@@ -132,6 +135,23 @@ describe("ToolIcon", () => {
     expectThemeSwitchContract(icons[0], icons[1]);
     expect(container.querySelector(".unknown-tool-icon")).not.toBeInTheDocument();
     expect(container.querySelector(".synthetic-box")).not.toBeInTheDocument();
+  });
+
+  it.each(["deepseek-harness", "kimi-code", "minimax-code", "workbuddy", "zcode"])(
+    "enlarges the %s app icon to offset its transparent margin",
+    (toolId) => {
+      const { container } = render(ToolIcon, { props: { toolId, size: 18 } });
+      expect(container.querySelector("img")).toHaveStyle({ transform: "scale(1.24)" });
+    },
+  );
+
+  it("outlines only black tiles on the dark theme", () => {
+    const outlined = ["pi-agent", "zcode", "deepseek-harness", "kimi-code"].filter((toolId) => {
+      const { container } = render(ToolIcon, { props: { toolId, size: 18 } });
+      return container.querySelector(".brand-icon--dark-outline");
+    });
+    expect(outlined).toEqual(["pi-agent", "zcode"]);
+    expect(toolIconSource).toContain(':global([data-theme="dark"]) .brand-icon--dark-outline');
   });
 
   it("uses the neutral unknown-tool fallback for unrecognized tools", () => {

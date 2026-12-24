@@ -6,7 +6,7 @@
 
 **One place to manage how you work with AI**
 
-Rules, Skills, MCP and configs for Claude Code, Codex, Cursor and 15 more tools, all here.
+Rules, Skills, MCP and configs for Claude Code, Codex, Cursor and 18 more tools, all here.
 
 [![version](https://img.shields.io/github/v/release/leon4z/Modus?label=version&color=blue)](https://github.com/leon4z/Modus/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
@@ -67,7 +67,9 @@ See which tools have each MCP server configured, or browse tool by tool. When so
 | GitHub Copilot | ✓ | ✓ | ✓ | ✓ |
 | Grok Build (formerly Cursor) | ✓ | ✓ | ✓ | ✓ |
 | Hermes Agent | ✓ | ✓ | ✓ | ✓ |
+| Kimi Code | ✓ | ✓ | ✓ | ✓ |
 | Kiro | ✓ | ✓ | ✓ | ✓ |
+| MiniMax Code | ✓ | ✓ | ✓ | ✓ |
 | OpenClaw | ✓ | ✓ | ✓ | ✓ |
 | OpenCode | ✓ | ✓ | ✓ | ✓ |
 | Pi Agent | ✓ | ✓ | ✓ | ✓ |
@@ -77,8 +79,10 @@ See which tools have each MCP server configured, or browse tool by tool. When so
 | TRAE CN | ✓ | ✓ | ✓ | ✓ |
 | WorkBuddy | ✓ | ✓ | ✓ | ✓ |
 | WorkBuddy AI | ✓ | ✓ | ✓ | ✓ |
+| ZCode | ✓ | ✓ | ✓ | ✓ |
 
 - **Rules** means the tool can receive your global rules. **MCP** and **Configs** mean you can view and edit existing entries or files. For DeepSeek Harness, this covers the static MCP entries Modus can locate. WorkBuddy and WorkBuddy AI store rules per account, so choose a file in Settings if Modus cannot identify the current one.
+- Kimi Code, MiniMax Code and ZCode are currently available only in [Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test).
 - You can add other tools by path in Settings. Windsurf and Devin Desktop are not supported at the moment.
 
 Support is based on each tool's official documentation and testing on macOS.

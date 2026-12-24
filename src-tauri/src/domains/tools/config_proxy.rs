@@ -368,7 +368,7 @@ pub(crate) fn save_config_file_domain(
         }
     } else if matches!(
         tool_id.as_str(),
-        "cursor" | "kiro" | "qoder" | "qoder-cn" | "codebuddy" | "antigravity-2" | "opencode"
+        "cursor" | "kiro" | "qoder" | "qoder-cn" | "codebuddy" | "antigravity-2" | "opencode" | "zcode"
     ) && matches!(
         capability.format,
         ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc
