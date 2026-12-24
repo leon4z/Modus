@@ -1,4 +1,4 @@
-// System translation needs a visible SwiftUI host for Apple's language download permission sheet.
+// System translation needs a SwiftUI host. It stays hidden unless Apple's language download permission sheet needs a window.
 import AppKit
 import SwiftUI
 import Translation
@@ -90,7 +90,14 @@ private final class TranslationWindow: NSObject, NSWindowDelegate, ObservableObj
     }
 
     static func start(_ parts: [String], _ intoChinese: Bool, _ zh: Bool, _ id: UInt64, _ reply: @escaping Reply) {
-        guard active == nil else { reply(id, "system_busy"); return }
+        if let current = active {
+            guard !current.panel.isVisible else {
+                current.panel.makeKeyAndOrderFront(nil)
+                return reply(id, "system_busy")
+            }
+            // A hidden run has no window to cancel from, so the latest request replaces it.
+            current.finish("system_cancelled")
+        }
         let owner = TranslationWindow(id, reply)
         active = owner
         let source = intoChinese ? english : chinese
@@ -104,8 +111,6 @@ private final class TranslationWindow: NSObject, NSWindowDelegate, ObservableObj
         owner.panel.isReleasedWhenClosed = false
         owner.panel.delegate = owner
         owner.panel.contentView = NSHostingView(rootView: view)
-        owner.panel.center()
-        owner.panel.makeKeyAndOrderFront(nil)
     }
 
     private func show(_ next: Phase) {
@@ -126,6 +131,8 @@ private final class TranslationWindow: NSObject, NSWindowDelegate, ObservableObj
             case .unsupported: return finish("system_unavailable")
             case .supported:
                 show(.downloading)
+                panel.center()
+                panel.makeKeyAndOrderFront(nil)
                 // Done can dismiss Apple's sheet without installing anything. Calling translations
                 // before both packs are ready would present a second permission sheet.
                 try await session.prepareTranslation()

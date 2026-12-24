@@ -2717,20 +2717,19 @@
                   />
                 {/if}
                 {#if canTranslateCurrentSkillFile}
-                  <Tooltip label={translationLabel} placement="bottom">
+                  <Tooltip label={translatingFile ? $t("skills.viewer.translating") : translationLabel} placement="bottom">
                     <button
                       type="button"
                       class="file-viewer-btn translation-toolbar-btn"
-                      aria-label={translationLabel}
+                      class:translation-toolbar-btn--busy={translatingFile}
+                      aria-label={translatingFile ? $t("skills.viewer.translating") : translationLabel}
+                      aria-busy={translatingFile}
                       onclick={() => translateCurrentFile(translationTarget)}
                       disabled={translatingFile}
                     >
                       <Languages size={14} />
                     </button>
                   </Tooltip>
-                {/if}
-                {#if translatingFile}
-                  <span class="file-viewer-inline-status">{$t("skills.viewer.translating")}</span>
                 {/if}
                 {#if canEditCurrentSkillFile && hasFileTreeNavigation}
                   <button type="button" class="file-viewer-btn" onclick={startEditFile}>
@@ -3398,6 +3397,21 @@
     background: var(--toolbar-control-active);
     color: var(--color-text-main);
     box-shadow: inset 0 0 0 1px var(--toolbar-control-border-active);
+  }
+  :global(.file-viewer-actions .translation-toolbar-btn--busy:disabled) {
+    color: var(--skill-blue);
+    opacity: 1;
+    cursor: progress;
+  }
+  /* The icon draws 文 with its first four paths and A with the last two. They take turns while translating. */
+  :global(.translation-toolbar-btn--busy svg path) { animation: translation-turn 1.4s ease-in-out infinite; }
+  :global(.translation-toolbar-btn--busy svg path:nth-child(n + 5)) { animation-delay: -0.7s; }
+  @keyframes -global-translation-turn {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.15; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.translation-toolbar-btn--busy svg path) { animation: none; }
   }
   .skill-viewer-search-anchor {
     flex: 0 1 260px;
