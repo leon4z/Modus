@@ -82,7 +82,6 @@ See which tools have each MCP server configured, or browse tool by tool. When so
 | ZCode | ✓ | ✓ | ✓ | ✓ |
 
 - **Rules** means the tool can receive your global rules. **MCP** and **Configs** mean you can view and edit existing entries or files. For DeepSeek Harness, this covers the static MCP entries Modus can locate. WorkBuddy and WorkBuddy AI store rules per account, so choose a file in Settings if Modus cannot identify the current one.
-- Kimi Code, MiniMax Code and ZCode are currently available only in [Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test).
 - You can add other tools by path in Settings. Windsurf and Devin Desktop are not supported at the moment.
 
 Support is based on each tool's official documentation and testing on macOS.

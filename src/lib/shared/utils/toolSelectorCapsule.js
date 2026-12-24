@@ -1,4 +1,6 @@
 export const TOOL_SELECTOR_ICON_SEGMENT_WIDTH = 36;
+/** Narrowest icon button: a 16px icon with 4px on each side. */
+export const TOOL_SELECTOR_ICON_SEGMENT_MIN_WIDTH = 24;
 export const TOOL_SELECTOR_TRACK_PADDING_X = 2;
 export const TOOL_SELECTOR_SEGMENT_GAP = 2;
 export const TOOL_SELECTOR_LABEL_HYSTERESIS = 16;
@@ -16,6 +18,19 @@ export function protectedToolSelectorMinWidth(toolCount, options = {}) {
   const trackPaddingX = options.trackPaddingX ?? TOOL_SELECTOR_TRACK_PADDING_X;
   const gap = options.gap ?? TOOL_SELECTOR_SEGMENT_GAP;
   return (trackPaddingX * 2) + (count * segmentWidth) + ((count - 1) * gap);
+}
+
+/**
+ * Width of each icon button so that all of them fit in one row. Below the minimum the capsule wraps.
+ * @param {number} availableWidth
+ * @param {number} toolCount
+ * @returns {number}
+ */
+export function toolSelectorIconWidth(availableWidth, toolCount) {
+  if (!(availableWidth > 0) || !(toolCount > 0)) return TOOL_SELECTOR_ICON_SEGMENT_WIDTH;
+  const inner = availableWidth - (TOOL_SELECTOR_TRACK_PADDING_X * 2) + TOOL_SELECTOR_SEGMENT_GAP;
+  const width = Math.floor(inner / toolCount) - TOOL_SELECTOR_SEGMENT_GAP;
+  return Math.min(TOOL_SELECTOR_ICON_SEGMENT_WIDTH, Math.max(TOOL_SELECTOR_ICON_SEGMENT_MIN_WIDTH, width));
 }
 
 /**

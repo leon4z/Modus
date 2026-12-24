@@ -4,8 +4,8 @@
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import {
-    protectedToolSelectorMinWidth,
     resolveToolSelectorMode,
+    toolSelectorIconWidth,
   } from "$lib/shared/utils/toolSelectorCapsule.js";
 
   // An item may carry its own `id` plus a `toolId` for the icon, when one tool appears more than once.
@@ -28,7 +28,7 @@
   let resizeObserver = /** @type {ResizeObserver | null} */ (null);
   let measureFrame = /** @type {number | null} */ (null);
 
-  let minWidth = $derived(protectedToolSelectorMinWidth(tools.length));
+  let iconWidth = $state(toolSelectorIconWidth(0, 0));
 
   /** @param {HTMLElement | null} element */
   function contentBoxWidth(element) {
@@ -48,6 +48,7 @@
     const parentWidth = contentBoxWidth(rootElement.parentElement);
     const availableWidth = parentWidth || rootElement.clientWidth || rootElement.getBoundingClientRect().width;
     const fullWidth = measureElement.scrollWidth || measureElement.getBoundingClientRect().width;
+    iconWidth = toolSelectorIconWidth(availableWidth, tools.length);
     mode = resolveToolSelectorMode({ availableWidth, fullWidth, currentMode: mode });
   }
 
@@ -92,7 +93,7 @@
   data-mode={mode}
   role="group"
   aria-label={ariaLabel}
-  style:min-width={`${minWidth}px`}
+  style:--tool-icon-width={`${iconWidth}px`}
 >
   <div
     bind:this={measureElement}
@@ -149,7 +150,8 @@
   }
 
   .tool-selector-capsule[data-mode="icon"] {
-    max-width: none;
+    flex-wrap: wrap;
+    border-radius: 16px;
   }
 
   .tool-selector-capsule__measure {
@@ -185,7 +187,8 @@
   }
 
   .tool-selector-capsule[data-mode="icon"] .tool-selector-capsule__segment {
-    width: 36px;
+    width: var(--tool-icon-width);
+    min-width: 0;
     padding: 0;
   }
 

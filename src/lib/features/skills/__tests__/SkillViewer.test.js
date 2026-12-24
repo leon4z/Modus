@@ -2220,6 +2220,14 @@ describe("SkillViewer local-source behavior", () => {
     expect(apiMocks.previewCopySkillToTool).not.toHaveBeenCalled();
   });
 
+  it("shows the full target of a relative link and shortens the home folder", async () => {
+    setToolsForTest([{ id: "cursor", name: "Cursor", detected: true, skills_dir: "/tmp/cursor-skills" }]);
+    const direct = {path:"/Users/me/.agents/skills/old-name",pathOrigin:"generic",status:"direct_read",symlinkTarget:"../skills/new-name"};
+    const skill = createSkill({path:direct.path,sharedSources:[direct],tool_statuses:[{...direct,toolId:"cursor",sources:[direct]}]});
+    render(SkillViewer,{skill,initialTab:"install",onClose:vi.fn()});
+    await screen.findByText("~/.agents/skills/old-name → ~/.agents/skills/new-name");
+  });
+
   it("keeps multiple client links and direct readers distinct from local copies", async () => {
     setToolsForTest([
       { id: "codex", name: "Codex", detected: true, skills_dir: "/tmp/codex-skills/" },

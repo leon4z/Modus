@@ -19,7 +19,7 @@ body:
     attributes:
       label: Modus 版本 / Modus version
       description: 在“设置 → 通用”中查看 / See Settings → General
-      placeholder: "1.0.16"
+      placeholder: "1.0.17"
     validations:
       required: true
   - type: input

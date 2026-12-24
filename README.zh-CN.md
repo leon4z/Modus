@@ -82,7 +82,6 @@ Claude Code、Codex、Cursor 等 21 个工具的规则、技能、MCP 和配置�
 | ZCode | ✓ | ✓ | ✓ | ✓ |
 
 - **规则**指接收全局规则，**MCP** 和**配置**指查看并编辑已有的条目或文件。DeepSeek Harness 只支持 Modus 能定位到的静态 MCP 条目。WorkBuddy 和 WorkBuddy AI 的规则按账户保存，识别不出当前账户时，需要在设置里指定文件。
-- Kimi Code、MiniMax Code 和 ZCode 目前仅 [Modus Preview](https://github.com/leon4z/Modus/releases/tag/modus-test) 提供。
 - 列表以外的工具，可以在设置里按路径添加。Windsurf 和 Devin Desktop 暂不支持。
 
 支持范围依据各工具的官方文档和 macOS 实测整理。

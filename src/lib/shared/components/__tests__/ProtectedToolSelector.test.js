@@ -64,7 +64,6 @@ describe("ProtectedToolSelector", () => {
     expect(group).toHaveAttribute("data-mode", "full");
     expect(observedElements).toContain(group);
     expect(observedElements).toContain(group.parentElement);
-    expect(group).toHaveStyle({ minWidth: "116px" });
     expect(screen.getByRole("button", { name: "Codex" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Claude Code" })).not.toHaveAttribute("title");
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
@@ -132,6 +131,19 @@ describe("ProtectedToolSelector", () => {
     Object.defineProperty(parent, "clientWidth", { configurable: true, value: 376 });
     resizeCallback?.();
     await waitFor(() => expect(group).toHaveAttribute("data-mode", "full"));
+  });
+
+  it("narrows icon buttons so every tool stays inside a small window", async () => {
+    const many = Array.from({ length: 21 }, (_, i) => ({ id: `tool-${i}`, name: `Tool ${i}` }));
+    const { container } = render(ProtectedToolSelector, { props: { tools: many, activeToolId: "tool-0", ariaLabel: "Tools" } });
+    const group = screen.getByRole("group", { name: "Tools" });
+    const measure = /** @type {HTMLElement} */ (container.querySelector(".tool-selector-capsule__measure"));
+    Object.defineProperty(group.parentElement, "clientWidth", { configurable: true, value: 740 });
+    Object.defineProperty(measure, "scrollWidth", { configurable: true, value: 2400 });
+
+    resizeCallback?.();
+    await waitFor(() => expect(group).toHaveAttribute("data-mode", "icon"));
+    expect(group.style.getPropertyValue("--tool-icon-width")).toBe("33px");
   });
 
   it("keeps icon-only buttons focusable and named after resize fallback", async () => {

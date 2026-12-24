@@ -36,7 +36,7 @@
   import { t } from "$lib/shared/i18n/index.js";
   import { buildFileWorkspaceSearchGroups } from "$lib/shared/utils/fileWorkspaceSearch.js";
   import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
-  import { formatFrontmatterForMarkdown } from "$lib/shared/utils/utils.js";
+  import { formatFrontmatterForMarkdown, formatPath } from "$lib/shared/utils/utils.js";
 
   let { skill = null, skillClientLabels = new Map(), initialTab = "content", initialAction = "", onClose, onChanged = () => {} } = $props();
 
@@ -349,6 +349,26 @@
   /** @param {any} source */
   function sourceTargetPath(source) {
     return source?.target_path || source?.targetPath || source?.symlink_target || source?.symlinkTarget || "";
+  }
+
+  /**
+   * A link may store its target relative to its own folder, which says little on screen.
+   * @param {string} linkPath
+   * @param {string} target
+   */
+  function fullLinkTarget(linkPath, target) {
+    if (!target || target.startsWith("/")) return target;
+    const parts = linkPath.split("/").slice(0, -1);
+    for (const part of target.split("/")) {
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    }
+    return parts.join("/");
+  }
+
+  /** @param {any} link */
+  function linkText(link) {
+    return `${formatPath(link.path)} → ${formatPath(fullLinkTarget(link.path, sourceTargetPath(link)))}`;
   }
 
   /** @param {any} source */
@@ -2440,7 +2460,7 @@
               <div class="item-list source-list">
               {#each brokenSharedLinks as link}
                 <div class="source-management">
-                  <div><strong>{$t("skills.viewer.source_shared")} · {$t("skills.ui.broken")}</strong><code>{link.path} → {sourceTargetPath(link)}</code></div>
+                  <div><strong>{$t("skills.viewer.source_shared")} · {$t("skills.ui.broken")}</strong><code>{linkText(link)}</code></div>
                   <button class="btn-action-danger" disabled={loadingInstall} onclick={() => changeSource(link,"remove")}>{$t("skills.ui.unlink")}</button>
                 </div>
               {/each}
@@ -2449,7 +2469,7 @@
                 {@const link = shared && skill.sharedSources?.find((/** @type {any} */ item) => item.path === src.path && sourceTargetPath(item))}
                 {@const canShare = !getSharedInstallSourcePath() && !skill.sharedSources?.length}
                 <div class="source-management">
-                  <div><strong>{src.label}</strong><code>{link ? `${src.path} → ${sourceTargetPath(link)}` : src.path}</code></div>
+                  <div><strong>{src.label}</strong><code>{link ? linkText(link) : formatPath(src.path)}</code></div>
                   <Tooltip class="skill-tip" label={$t("skills.ui.view")} placement="left">
                     <button class="skill-icon" aria-label={$t("skills.ui.view")} onclick={async () => {await switchVariant(src.key); activeTab = "content";}}><Eye size={16}/></button>
                   </Tooltip>
@@ -2583,14 +2603,14 @@
                     {#if toolSources.length}
                       <div class="tool-status-path-list">
                         {#each toolSources as source (sourceKey(source))}
-                          {@const target = source.rawLinkTarget || source.target_path}
+                          {@const target = fullLinkTarget(source.path, source.rawLinkTarget || source.target_path)}
                           {@const client = skillClientLabels.get(ts.tool_id)?.get(source.path)}
                           <div class="tool-status-path-container">
                             {#if client}<span class="path-client">{client}</span>{/if}
-                            <div class="tool-status-path" title={source.path}>{source.path}</div>
+                            <div class="tool-status-path" title={source.path}>{formatPath(source.path)}</div>
                             {#if target}
                               <span class="symlink-arrow">→</span>
-                              <span class="symlink-target-path" title={target}>{target}</span>
+                              <span class="symlink-target-path" title={target}>{formatPath(target)}</span>
                             {/if}
                             {#if canUnlinkSource(source)}
                               <button class="btn-text" disabled={loadingInstall} onclick={() => handleUninstall(ts.tool_id,"uninstall",source.path)}>{$t(entryMode(source) === "broken" ? "skills.ui.cleanup" : "skills.viewer.uninstall")}</button>
@@ -2890,10 +2910,10 @@
                         {/if}
                       </div>
                       <div class="abnormal-source-path">
-                        {source.path}
+                        {formatPath(source.path)}
                         {#if sourceTargetPath(source)}
                           <span class="symlink-arrow">-&gt;</span>
-                          <span class="symlink-target-path">{sourceTargetPath(source)}</span>
+                          <span class="symlink-target-path">{formatPath(fullLinkTarget(source.path, sourceTargetPath(source)))}</span>
                         {/if}
                       </div>
                     </div>
