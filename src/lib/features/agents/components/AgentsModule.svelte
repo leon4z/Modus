@@ -1,6 +1,6 @@
 <script>
   // Purpose: Show what one agent loads, with or without a project, without changing any file.
-  import { RefreshCw, X } from "lucide-svelte";
+  import { RefreshCw } from "lucide-svelte";
   import { onMount } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
@@ -27,7 +27,6 @@
   let context = $state(null);
   let error = $state("");
   let refreshing = $state(false);
-  let plugin = $state("");
   let projects = $state(/** @type {string[]} */ ([]));
   let request = 0;
   /** @type {any} */
@@ -63,7 +62,6 @@
   $effect(() => {
     if (!agentId) return;
     context = null;
-    plugin = "";
     showing = null;
     void load(agentId, $agentProject);
   });
@@ -114,26 +112,26 @@
     return null;
   }
 
+  /** Whether the plugin list shows it. Anything else must stay visible in its own section. @param {any} item */
+  function isListedWithPlugin(item) {
+    return Boolean(item.plugin) && (context.plugins || []).some((/** @type {any} */ plugin) => plugin.name === item.plugin);
+  }
+
   /** @param {any[]} items */
-  function shown(items) {
-    return plugin ? items.filter((item) => item.plugin === plugin) : items;
+  function apart(items) {
+    return { items: items.filter((item) => !isListedWithPlugin(item)), fromPlugins: items.filter(isListedWithPlugin) };
   }
 
   /** @param {string} section */
   function unknownFor(section) {
-    return plugin ? [] : context.unknown.filter((/** @type {any} */ source) => source.section === section);
-  }
-
-  /** @param {string} name */
-  function showPlugin(name) {
-    plugin = name;
+    return context.unknown.filter((/** @type {any} */ source) => source.section === section);
   }
 
   /** @param {string} name */
   function pluginContent(name) {
     /** @param {any[]} items */
-    const count = (items) => items.filter((item) => item.plugin === name).length;
-    return { skills: count(context.skills), mcp: count(context.mcp), hooks: count(context.hooks || []) };
+    const of = (items) => items.filter((item) => item.plugin === name);
+    return { skills: of(context.skills), mcp: of(context.mcp), hooks: of(context.hooks || []) };
   }
 </script>
 
@@ -173,31 +171,19 @@
     {:else if !context}
       <PrimaryState message={$t("common.loading")} />
     {:else}
-      {#key `${agentId}:${$agentProject}:${plugin}`}
-        {#if plugin}
-          <div class="plugin-filter">
-            <span>{$t("agents.plugin.only", { name: plugin })}</span>
-            <button type="button" class="file-viewer-btn" onclick={() => (plugin = "")}>
-              <X size={12} strokeWidth={1.8} />{$t("agents.plugin.all")}
-            </button>
-          </div>
-        {:else}
-          <ContextSection kind="rules" items={context.rules} unknown={unknownFor("rules")} agent={agent.name} {projectName} onOpen={openerFor} />
-        {/if}
+      {#key `${agentId}:${$agentProject}`}
+        <ContextSection kind="rules" items={context.rules} unknown={unknownFor("rules")} agent={agent.name} {projectName} onOpen={openerFor} />
         <ContextSection
-          kind="skills" items={shown(context.skills)} unknown={unknownFor("skills")} agent={agent.name} {projectName}
-          hidesBuiltin={agentId === "claude-code"} listFull={!plugin && context.skillListFull} expandAll={Boolean(plugin)} onOpen={openerFor} actionFor={skillAction}
-          onPlugin={plugin ? null : showPlugin}
+          kind="skills" {...apart(context.skills)} unknown={unknownFor("skills")} agent={agent.name} {projectName}
+          hidesBuiltin={agentId === "claude-code"} listFull={context.skillListFull} onOpen={openerFor} actionFor={skillAction}
         />
-        <ContextSection
-          kind="mcp" items={shown(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName}
-          onOpen={openerFor} onPlugin={plugin ? null : showPlugin}
-        />
-        {#if context.hooks && (!plugin || shown(context.hooks).length)}
-          <HookSection hooks={shown(context.hooks)} unknown={unknownFor("hooks")} agent={agent.name} onPlugin={plugin ? null : showPlugin} />
+        <ContextSection kind="mcp" {...apart(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName} onOpen={openerFor} />
+        {#if context.hooks}
+          {@const { items, fromPlugins } = apart(context.hooks)}
+          <HookSection hooks={items} {fromPlugins} unknown={unknownFor("hooks")} agent={agent.name} />
         {/if}
-        {#if !plugin && context.plugins}
-          <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={showPlugin} />
+        {#if context.plugins}
+          <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} />
         {/if}
       {/key}
       <p class="footnote">{$t("agents.footnote", { agent: agent.name })}</p>
@@ -212,6 +198,5 @@
 <style>
   .context-bar { display: flex; align-items: flex-start; gap: 12px; }
   .agent-choice { flex: 1; min-width: 0; }
-  .plugin-filter { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-size: 13px; }
   .footnote { margin: 0 2px; font-size: 11px; color: var(--color-text-muted); }
 </style>

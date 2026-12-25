@@ -10,10 +10,9 @@
    * @type {{
    *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean,
    *   onOpen?: (() => void) | null, action?: { label: string, run: () => void } | null,
-   *   onPlugin?: ((plugin: string) => void) | null,
    * }}
    */
-  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, onOpen = null, action = null, onPlugin = null } = $props();
+  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, onOpen = null, action = null } = $props();
 </script>
 
 {#snippet text()}
@@ -36,15 +35,7 @@
       <span class="tag warning">{$t(`agents.state.${item.reason}`)}</span>
     </Tooltip>
   {/if}
-  {#if showOrigin}
-    {#if item.plugin && onPlugin}
-      <Tooltip label={$t("agents.plugin.show", { name: item.plugin })} placement="left">
-        <button type="button" class="tag tag-button" onclick={() => onPlugin?.(item.plugin)}>{$t("agents.origin.plugin")}</button>
-      </Tooltip>
-    {:else}
-      <span class="tag">{$t(`agents.origin.${item.origin}`)}</span>
-    {/if}
-  {/if}
+  {#if showOrigin && item.origin !== "personal"}<span class="tag">{$t(`agents.origin.${item.origin}`)}</span>{/if}
   {#if showTokens}<span class="tokens">{item.tokens ? $t("agents.tokens_short", { count: formatTokens(item.tokens) }) : ""}</span>{/if}
   {#if action}
     <button type="button" class="file-viewer-btn" onclick={action.run}>{action.label}</button>
@@ -56,7 +47,7 @@
 
 <style>
   .context-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px 0 14px; }
-  .context-row.nested { padding-left: 32px; }
+  .context-row.nested { padding-left: var(--nested-indent, 32px); }
   .context-row.openable:hover { background: var(--bg-hover); }
   .body {
     flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 0;
@@ -71,8 +62,6 @@
     color: var(--color-text-muted); font: inherit; font-size: 11px; white-space: nowrap;
   }
   .tag.warning { color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 12%, transparent); }
-  .tag-button { cursor: pointer; }
-  .tag-button:hover { background: var(--bg-active); color: var(--color-text-main); }
   .tokens { flex: none; min-width: 56px; text-align: right; font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
   .end { display: inline-flex; justify-content: center; width: 36px; flex: none; }
   .end > :global(svg) { color: var(--color-text-muted); opacity: 0.6; }

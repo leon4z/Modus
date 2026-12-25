@@ -81,11 +81,11 @@
         bind:this={trigger}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={$t("agents.project.label", { name: value ? folderName(value) : $t("agents.project.none") })}
+        aria-label={value ? $t("agents.project.label", { name: folderName(value) }) : $t("agents.project.choose")}
         onclick={toggle}
       >
         <Folder size={14} strokeWidth={1.8} />
-        <span class="trigger-name">{value ? folderName(value) : $t("agents.project.none")}</span>
+        <span class="trigger-name">{value ? folderName(value) : $t("agents.project.choose")}</span>
         <ChevronsUpDown size={12} strokeWidth={1.8} />
       </button>
     </Tooltip>

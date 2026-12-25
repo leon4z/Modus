@@ -69,7 +69,7 @@ describe("AgentsModule", () => {
   it("starts without a project and offers only agents with checked rules", async () => {
     render(AgentsModule);
 
-    expect(await screen.findByText(/2 available · about 400 tokens · built-in not included/)).toBeInTheDocument();
+    expect(await screen.findByText(/2 available · about 400 tokens · 1 from plugins · built-in not included/)).toBeInTheDocument();
     expect(api.getAgentContext).toHaveBeenCalledWith("claude-code", null);
     expect(screen.queryByRole("button", { name: "My Tool" })).not.toBeInTheDocument();
     expect(screen.getByText("Skills in your claude.ai account")).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe("AgentsModule", () => {
 
   it("keeps the chosen project when switching agents and can clear it", async () => {
     render(AgentsModule);
-    await fireEvent.click(await screen.findByRole("button", { name: "Project: No project" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Choose project" }));
     await fireEvent.click(await screen.findByRole("menuitemradio", { name: /app/ }));
     await waitFor(() => expect(api.getAgentContext).toHaveBeenLastCalledWith("claude-code", "/work/app"));
 
@@ -109,17 +109,31 @@ describe("AgentsModule", () => {
     expect(get(requestedSkill)).toMatchObject({ name: "shared-one", tab: "install", action: "add:claude-code" });
   });
 
-  it("shows everything one plugin adds", async () => {
+  it("lists what a plugin brings only with the plugin", async () => {
+    api.getAgentContext.mockResolvedValue(context({
+      plugins: [{ name: "old", path: "/plugins/old", enabled: false, apps: 0 }, { name: "cloud", path: "/plugins/cloud", enabled: true, apps: 1 }],
+    }));
     render(AgentsModule);
-    expect(await screen.findByText("Skills 1 · MCP 1 · Apps 1")).toBeInTheDocument();
+    expect(await screen.findByText("1 available · all from plugins")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Plugin cloud/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("docs")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^old/ })).not.toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: /^cloud/ }));
-    expect(screen.getByRole("button", { name: "Show all" })).toBeInTheDocument();
-    expect(screen.getByText("workers")).toBeInTheDocument();
+    const row = screen.getByRole("button", { name: "cloud Skills 1 · MCP 1 · Apps 1" });
+    expect(row.compareDocumentPosition(screen.getByText("old")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await fireEvent.click(row);
+    expect(screen.getAllByText("workers")).toHaveLength(1);
     expect(screen.getByText("docs")).toBeInTheDocument();
-    expect(screen.queryByText("CLAUDE.md")).not.toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(screen.getByText("CLAUDE.md")).toBeInTheDocument();
+  });
+
+  it("keeps content of a plugin the list does not know, and marks plugins with broken hooks", async () => {
+    const hook = { path: "/plugins/cloud/hooks.json", origin: "plugin", plugin: "cloud", events: ["Stop"], command: "", state: "blocked", reason: "script_missing", missing: "/work/x.sh" };
+    api.getAgentContext.mockResolvedValue(context({ skills: [{ ...plugin, plugin: "elsewhere" }], hooks: [hook] }));
+    render(AgentsModule);
+    expect(await screen.findByRole("button", { name: "Plugin elsewhere 1" })).toBeInTheDocument();
+    expect(screen.getAllByText(/problems 1/)).toHaveLength(2);
+    await fireEvent.click(screen.getByRole("button", { name: /^cloud/ }));
+    expect(screen.getByText("Script not found: /work/x.sh")).toBeInTheDocument();
   });
 
   it("puts broken hooks first and says when the rest run", async () => {
@@ -131,8 +145,9 @@ describe("AgentsModule", () => {
       { ...hook, events: ["Stop"], command: "extra", origin: "plugin", plugin: "cloud", reason: "asks_first" },
     ] }));
     render(AgentsModule);
-    expect(await screen.findByText("2 available · problems 1")).toBeInTheDocument();
-    const titles = ["Before a tool · Bash", "Session start, Reply finished", "Reply finished", "CustomEvent"].map((text) => screen.getByText(text));
+    expect(await screen.findByText("2 available · 1 from plugins · problems 1")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /^cloud/ }));
+    const titles = ["Before a tool · Bash", "Session start, Reply finished", "CustomEvent", "Reply finished"].map((text) => screen.getByText(text));
     for (let index = 1; index < titles.length; index += 1) {
       expect(titles[index - 1].compareDocumentPosition(titles[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }

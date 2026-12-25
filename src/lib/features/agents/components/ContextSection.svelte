@@ -1,5 +1,6 @@
 <script>
   // Purpose: One kind of content: what works, what does not and why, and what cannot be checked.
+  // What plugins bring counts here and is listed with the plugin.
   import { ChevronRight } from "lucide-svelte";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import { t } from "$lib/shared/i18n/index.js";
@@ -9,14 +10,14 @@
 
   /**
    * @type {{
-   *   kind: "rules" | "skills" | "mcp", items: any[], unknown: any[], agent: string, projectName: string,
-   *   hidesBuiltin?: boolean, listFull?: boolean, expandAll?: boolean, onOpen: (kind: string, item: any) => (() => void) | null,
-   *   actionFor?: (item: any) => { label: string, run: () => void } | null, onPlugin?: ((plugin: string) => void) | null,
+   *   kind: "rules" | "skills" | "mcp", items: any[], fromPlugins?: any[], unknown: any[], agent: string, projectName: string,
+   *   hidesBuiltin?: boolean, listFull?: boolean, onOpen: (kind: string, item: any) => (() => void) | null,
+   *   actionFor?: (item: any) => { label: string, run: () => void } | null,
    * }}
    */
   let {
-    kind, items, unknown, agent, projectName, hidesBuiltin = false, listFull = false, expandAll = false, onOpen,
-    actionFor = () => null, onPlugin = null,
+    kind, items, fromPlugins = [], unknown, agent, projectName, hidesBuiltin = false, listFull = false, onOpen,
+    actionFor = () => null,
   } = $props();
 
   let split = $derived(splitItems(items));
@@ -30,14 +31,16 @@
 
   /** @param {string} key */
   function isOpen(key) {
-    return expanded[key] ?? expandAll;
+    return expanded[key] ?? false;
   }
 
   let summary = $derived.by(() => {
-    const count = split.usable.length;
-    const tokens = totalTokens(split.usable);
+    const plugged = splitItems(fromPlugins).usable;
+    const count = split.usable.length + plugged.length;
+    const tokens = totalTokens(split.usable) + totalTokens(plugged);
     const parts = [$t(`agents.${kind}.count`, { count })];
     if (tokens) parts.push($t("agents.tokens", { count: formatTokens(tokens) }));
+    if (plugged.length) parts.push(split.usable.length ? $t("agents.from_plugins", { count: plugged.length }) : $t("agents.all_from_plugins"));
     if (kind === "skills" && hidesBuiltin && count) parts.push($t("agents.skills.without_builtin"));
     return parts.join(" · ");
   });
@@ -86,7 +89,7 @@
         {/each}
       {:else}
         {#each split.usable as item (`${item.path}:${item.name}`)}
-          <ContextRow {item} {agent} detail={usableDetail(item)} showTokens={kind === "rules"} onOpen={onOpen(kind, item)} {onPlugin} />
+          <ContextRow {item} {agent} detail={usableDetail(item)} showTokens={kind === "rules"} onOpen={onOpen(kind, item)} />
         {/each}
       {/if}
       {#if split.blocked.length}
@@ -105,7 +108,7 @@
         <UnknownRow {source} {agent} />
       {/each}
     </div>
-  {:else}
+  {:else if !fromPlugins.length}
     <p class="none">{$t(`agents.${kind}.none`)}</p>
   {/if}
 </section>
