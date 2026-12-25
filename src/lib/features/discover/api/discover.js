@@ -39,3 +39,28 @@ export async function addSkill(id, folder, targets) {
 export async function refreshRepository(address, request) {
   return invoke("discover_refresh", { address, request });
 }
+
+/** GitHub's directory of MCP servers. @param {string} query */
+export async function searchServers(query) {
+  return invoke("discover_servers", { query });
+}
+
+/** @param {string} agent */
+export async function listPlugins(agent) {
+  return invoke("discover_plugins", { agent });
+}
+
+/** What a plugin adds to the agent. @param {string} agent @param {string} name */
+export async function inspectPlugin(agent, name) {
+  return invoke("discover_plugin_parts", { agent, name });
+}
+
+/** The command Modus runs for this. @param {string} agent @param {string} name @param {boolean} add */
+export async function getPluginCommand(agent, name, add) {
+  return invoke("discover_plugin_command", { agent, name, add });
+}
+
+/** Adds or removes a plugin. @param {string} agent @param {string} name @param {boolean} add */
+export async function changePlugin(agent, name, add) {
+  return invoke("discover_plugin_change", { agent, name, add });
+}

@@ -150,6 +150,28 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
             ),
         ),
         capability(
+            "codebuddy-cli-mcp",
+            ToolCapabilityKind::Mcp,
+            ToolCapabilityScope::Global,
+            ToolCapabilityAccess::Writable,
+            ToolCapabilityFormat::Json,
+            home.join(".codebuddy/.mcp.json"),
+            "CodeBuddy Code · .mcp.json",
+            file_diagnostics(),
+            "CodeBuddy Code reads ~/.codebuddy/.mcp.json instead of mcp.json once that file exists. The IDE keeps reading mcp.json.",
+            runtime_action_gates(
+                "CodeBuddy Code MCP configuration",
+                "~/.codebuddy/.mcp.json",
+                &[
+                    ToolCapabilityAction::View,
+                    ToolCapabilityAction::Read,
+                    ToolCapabilityAction::Diagnose,
+                    ToolCapabilityAction::Edit,
+                    ToolCapabilityAction::Save,
+                ],
+            ),
+        ),
+        capability(
             "ordinary-settings",
             ToolCapabilityKind::OrdinaryConfig,
             ToolCapabilityScope::Global,

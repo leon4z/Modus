@@ -37,6 +37,9 @@ const clients = {
   codebuddy: {
     "global-rule": "CLI",
     "user-rules-directory": "IDE / CLI",
+    // Listed only when it exists, and then the command line reads nothing else.
+    "mcp-config": "IDE",
+    "codebuddy-cli-mcp": "CLI",
     "ide-settings": "IDE",
     "ordinary-settings": "CLI",
   },

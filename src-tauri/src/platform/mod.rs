@@ -6,6 +6,7 @@ pub mod env;
 pub mod logging;
 #[cfg(target_os = "macos")]
 pub mod macos_package;
+pub mod programs;
 pub mod tool_adapters;
 pub mod tool_capabilities;
 pub mod tool_catalog;

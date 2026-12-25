@@ -336,6 +336,7 @@ impl ToolAdapter for DeclaredToolAdapter {
                 if matches!(
                     capability.id,
                     "trae-cli-mcp"
+                        | "codebuddy-cli-mcp"
                         | "trae-cli-config"
                         | "trae-cli-agents"
                         | "trae-cli-override"

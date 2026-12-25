@@ -1,5 +1,7 @@
 // Purpose: Tauri command adapter for MCP domain behavior.
 
+use super::adding::{self, AddOutcome, AddPlace, AddPreview, AddTarget};
+use super::dialects::NewServer;
 use super::*;
 use crate::adapters::skills::McpServerInfo;
 use crate::adapters::ToolRegistry;
@@ -57,5 +59,60 @@ pub fn save_mcp_server_config_fragment(
     save_mcp_server_config_fragment_domain(
         &registry, tool_id, source_id, server_name, content, expected_revision,
         &crate::platform::config::load_config(),
+    )
+}
+
+/// Where a new server can go. Reads the files, writes nothing.
+#[tauri::command(async)]
+pub fn mcp_add_places(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    server: NewServer,
+) -> Result<Vec<AddPlace>, String> {
+    let config = crate::platform::config::load_config();
+    adding::places(&registry.lock().unwrap(), &server, &config)
+}
+
+#[tauri::command(async)]
+pub fn mcp_add_preview(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    server: NewServer,
+    targets: Vec<AddTarget>,
+) -> Result<Vec<AddPreview>, String> {
+    let config = crate::platform::config::load_config();
+    adding::preview(&registry.lock().unwrap(), &server, &targets, &config)
+}
+
+#[tauri::command(async)]
+pub fn mcp_add(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    server: NewServer,
+    targets: Vec<AddTarget>,
+) -> Result<Vec<AddOutcome>, String> {
+    let config = crate::platform::config::load_config();
+    adding::add(&registry.lock().unwrap(), &server, &targets, &config)
+}
+
+/// Whether the terminal of the user finds this program.
+#[tauri::command(async)]
+pub fn mcp_program_found(name: String) -> bool {
+    crate::platform::programs::find(&name).is_some()
+}
+
+#[tauri::command(async)]
+pub fn mcp_remove(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    tool_id: String,
+    source_id: String,
+    server_name: String,
+    expected_revision: String,
+) -> Result<String, String> {
+    let config = crate::platform::config::load_config();
+    let target = AddTarget { tool_id, source_id };
+    adding::remove(
+        &registry.lock().unwrap(),
+        &target,
+        &server_name,
+        &expected_revision,
+        &config,
     )
 }

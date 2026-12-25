@@ -115,7 +115,7 @@ When you sync rules, Modus only updates the section it manages. It backs up exis
 Backups are in `~/.modus/backups/`. Find the file and copy it back. Deleted Skills stay in the Trash until you empty it.
 
 **When does Modus go online?**<br>
-Modus goes online to check for updates and download them. From 1.0.18, searching on the Discover page sends your search terms to skills.sh, and opening a repository downloads it from GitHub. Modus also does so when a document you preview contains web images, or when you choose online or AI translation.
+Modus goes online to check for updates and download them. From 1.0.18, searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories and plugin lists are downloaded from GitHub, and adding a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation.
 
 **How do I uninstall it?**<br>
 Quit Modus and move it to the Trash. Rules and Skills you already synced stay in place and keep working. To remove the rules too, open **Rules → Injection targets** before uninstalling, stop syncing and choose to remove the injected rules. Settings and backups are in `~/.modus/`, which you can delete when you no longer need them.

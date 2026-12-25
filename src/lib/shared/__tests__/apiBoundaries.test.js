@@ -20,10 +20,15 @@ import {
   writeModulePerformanceLog,
 } from "$lib/shared/logging/api.js";
 import {
+  addMcpServer,
   getMcpDiagnostics,
+  isMcpProgramFound,
+  listMcpAddPlaces,
   listMcpConfigSources,
   listMcpServers,
+  previewMcpServer,
   readMcpServerConfigFragment,
+  removeMcpServer,
   saveMcpServerConfigFragment,
 } from "$lib/features/mcp/api/mcp.js";
 import {
@@ -190,6 +195,19 @@ describe("frontend domain API boundaries", () => {
 
     await listMcpConfigSources("codex");
     expect(invokeMock).toHaveBeenLastCalledWith("list_mcp_config_sources", { toolId: "codex" });
+
+    const server = /** @type {any} */ ({ name: "x" });
+    const targets = [{ tool_id: "codex", source_id: "mcp-config" }];
+    await listMcpAddPlaces(server);
+    expect(invokeMock).toHaveBeenLastCalledWith("mcp_add_places", { server });
+    await previewMcpServer(server, targets);
+    expect(invokeMock).toHaveBeenLastCalledWith("mcp_add_preview", { server, targets });
+    await addMcpServer(server, targets);
+    expect(invokeMock).toHaveBeenLastCalledWith("mcp_add", { server, targets });
+    await isMcpProgramFound("npx");
+    expect(invokeMock).toHaveBeenLastCalledWith("mcp_program_found", { name: "npx" });
+    await removeMcpServer("codex", "mcp-config", "x", "r1");
+    expect(invokeMock).toHaveBeenLastCalledWith("mcp_remove", { toolId: "codex", sourceId: "mcp-config", serverName: "x", expectedRevision: "r1" });
 
     await readMcpServerConfigFragment("codex", "mcp-config", "playwright");
     expect(invokeMock).toHaveBeenLastCalledWith("read_mcp_server_config_fragment", {

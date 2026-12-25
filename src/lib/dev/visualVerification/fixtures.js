@@ -1280,6 +1280,51 @@ const commandFixtures = {
     ? "---\nname: pdf\ndescription: Read, merge, split and fill PDF files.\n---\n\n# PDF\n\nUse the scripts in `scripts/` to work with PDF files.\n\n## Fill a form\n\n1. List the fields.\n2. Write the values.\n3. Check the result.\n"
     : "Sample\n",
   discover_add: ({ targets = [] } = {}) => targets.map((/** @type {any} */ target) => ({ id: target.id, path: `${target.root}/pdf`, error: null })),
+  discover_servers: () => [
+    {
+      id: "io.github.netdata/mcp-server", title: "Netdata", description: "Real-time infrastructure monitoring with metrics, logs and alerts.", repo: "netdata/netdata", homepage: "https://www.netdata.cloud",
+      ways: [{
+        transport: "http", url: "https://app.netdata.cloud/api/v1/mcp", command: "", args: [], headers: {}, env: {},
+        inputs: [{ place: "header", name: "Authorization", description: "Netdata Cloud API token", secret: true, required: true, before: "Bearer ", after: "" }],
+      }],
+    },
+    { id: "coplaydev/unity-mcp", title: "Unity", description: "Control the Unity Editor.", repo: "CoplayDev/unity-mcp", homepage: "", ways: [] },
+  ],
+  mcp_program_found: () => true,
+  mcp_add_places: () => [
+    { tool_id: "claude-code", source_id: "mcp-config", label: "MCP", path: "/Users/visual/.claude.json", problem: null, twin: null },
+    { tool_id: "codex", source_id: "mcp-config", label: "MCP", path: "/Users/visual/.codex/config.toml", problem: null, twin: "docs" },
+    { tool_id: "openclaw", source_id: "mcp-config", label: "MCP", path: "/Users/visual/.openclaw/openclaw.json", problem: "exists", twin: null },
+  ],
+  mcp_add_preview: ({ server, targets = [] } = {}) => targets.map((/** @type {any} */ target) => ({
+    ...target, creates: false, path: target.tool_id === "codex" ? "/Users/visual/.codex/config.toml" : "/Users/visual/.claude.json",
+    content: target.tool_id === "codex"
+      ? `[mcp_servers.${server.name}]\nurl = "${server.url}"\n`
+      : JSON.stringify({ type: server.transport, url: server.url }, null, 2),
+  })),
+  mcp_add: ({ targets = [] } = {}) => targets.map((/** @type {any} */ target) => target.tool_id === "codex"
+    ? { ...target, path: null, error: "configuration_changed" }
+    : { ...target, path: "/Users/visual/.claude.json", error: null }),
+  mcp_remove: () => "/Users/visual/.modus/backups/mcp/claude.json",
+  discover_plugins: ({ agent } = {}) => ({
+    program: true,
+    plugins: agent === "codex" ? [
+      { name: "figma", title: "Figma", description: "Turn designs into code.", category: "Creativity", author: "Figma", homepage: "https://www.figma.com", state: "account" },
+      { name: "game-studio", title: "Game Studio", description: "Build small games for the web.", category: "Developer Tools", author: "OpenAI", homepage: "", state: "no" },
+    ] : [
+      { name: "feature-dev", title: "feature-dev", description: "Develop features step by step, from exploring the code to reviewing the result.", category: "development", author: "Anthropic", homepage: "https://github.com/anthropics/claude-plugins-official", state: "no" },
+      { name: "stripe", title: "stripe", description: "Stripe development plugin for Claude.", category: "development", author: "Stripe", homepage: "https://stripe.com", state: "yes" },
+      { name: "security-guidance", title: "security-guidance", description: "Warns about possible security problems while files are edited.", category: "security", author: "Anthropic", homepage: "", state: "no" },
+    ],
+  }),
+  discover_plugin_parts: ({ name } = {}) => ({
+    skills: name === "feature-dev" ? [] : [name], commands: name === "feature-dev" ? ["feature-dev"] : [],
+    agents: name === "feature-dev" ? ["code-architect", "code-explorer", "code-reviewer"] : [], mcp: [], lsp: [], hooks: name === "security-guidance", apps: false,
+  }),
+  discover_plugin_command: ({ agent, name, add } = {}) => agent === "codex"
+    ? `codex plugin ${add ? "add" : "remove"} ${name}@openai-curated`
+    : `claude plugin ${add ? "install" : "uninstall"} ${name}@claude-plugins-official${add ? "" : " --keep-data"}`,
+  discover_plugin_change: ({ add } = {}) => ({ ok: true, output: "", state: add ? "yes" : "no" }),
 	  get_dashboard: () => dashboardFixture(),
 	  list_default_rules: () => clone(defaultRules),
 	  save_default_rule: () => true,

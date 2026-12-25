@@ -1,10 +1,10 @@
 <script>
-  // Purpose: Skills found by a search or inside one repository.
+  // Purpose: Skills or MCP servers found by a search, and skills inside one repository.
   import { locale, t } from "$lib/shared/i18n/index.js";
   import { formatInstalls } from "../domain/discover.js";
 
-  /** @type {{ rows: any[], stale?: boolean, tagOf: (row: any) => string, onView: (row: any) => void, onAdd: (row: any) => void }} */
-  let { rows, stale = false, tagOf, onView, onAdd } = $props();
+  /** @type {{ rows: any[], stale?: boolean, tagOf: (row: any) => string, onView: (row: any) => void, onAdd: (row: any) => void, canAdd?: (row: any) => boolean }} */
+  let { rows, stale = false, tagOf, onView, onAdd, canAdd = () => true } = $props();
 </script>
 
 <div class="item-list" class:stale>
@@ -17,7 +17,7 @@
       </button>
       {#if tag}<span class="tag">{tag}</span>{/if}
       {#if row.installs}<span class="muted installs">{$t("discover.installs", { count: formatInstalls(row.installs, $locale) })}</span>{/if}
-      <button type="button" class="file-viewer-btn" aria-label={$t("discover.add_named", { name: row.name })} onclick={() => onAdd(row)}>{$t("discover.add")}</button>
+      {#if canAdd(row)}<button type="button" class="file-viewer-btn" aria-label={$t("discover.add_named", { name: row.name })} onclick={() => onAdd(row)}>{$t("discover.add")}</button>{/if}
     </div>
   {/each}
 </div>

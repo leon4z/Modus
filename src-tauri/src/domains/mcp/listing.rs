@@ -253,7 +253,7 @@ fn sanitize_backup_segment(value: &str) -> String {
     }
 }
 
-fn mcp_backup_dir(tool_id: &str, source_id: &str) -> PathBuf {
+pub(super) fn mcp_backup_dir(tool_id: &str, source_id: &str) -> PathBuf {
     crate::platform::env::backups_dir()
         .join("mcp-config")
         .join(sanitize_backup_segment(tool_id))
@@ -566,6 +566,28 @@ fn list_mcp_config_sources_for_config_domain(
     sources
 }
 
+/// Declared files in a format Modus can save, whether they exist or not.
+pub(super) fn writable_mcp_sources(
+    registry: &ToolRegistry,
+    tool_id: &str,
+    config: &app_config::AppConfig,
+) -> Vec<(ToolCapability, PathBuf)> {
+    let Some(adapter) = registry.get_adapter(tool_id) else {
+        return vec![];
+    };
+    mcp_capability_projections_for_config(adapter, config)
+        .into_iter()
+        .filter(|projection| {
+            projection.allows(&ToolCapabilityAction::Save)
+                && is_supported_config_format(&projection.evidence.format)
+        })
+        .filter_map(|projection| {
+            let path = capability_declared_source_path(&projection.evidence)?;
+            Some((projection.evidence, path))
+        })
+        .collect()
+}
+
 fn get_registered_mcp_capability<'a>(
     registry: &'a ToolRegistry,
     tool_id: &str,
@@ -728,7 +750,7 @@ fn read_mcp_server_config_fragment_for_capability(
     })
 }
 
-fn entry_revision(
+pub(super) fn entry_revision(
     snapshot: &Snapshot,
     capability: &ToolCapability,
     name: &str,
@@ -753,7 +775,7 @@ fn entry_revision(
     snapshot.revision(Some((&section, name)), basis)
 }
 
-fn entry_snapshot(
+pub(super) fn entry_snapshot(
     tool_id: &str,
     capability: &ToolCapability,
     path: &Path,
@@ -763,8 +785,20 @@ fn entry_snapshot(
             Snapshot::open(path, &crate::platform::env::home_dir())
         }
         "trae" | "trae-cn" if capability.id == "trae-cli-mcp" => Snapshot::open_direct(path),
+        "codebuddy" if capability.id == "codebuddy-cli-mcp" => Snapshot::open_direct(path),
         "deepseek-harness" => Snapshot::open_direct(path),
         _ => Snapshot::open_registered(path),
+    }
+}
+
+/// A new file follows the same rules `entry_snapshot` has for one that exists.
+pub(super) fn may_create(tool_id: &str, capability: &ToolCapability, path: &Path) -> bool {
+    match (tool_id, capability.id.as_str()) {
+        ("antigravity-2", _) => Snapshot::stays_in(path, &crate::platform::env::home_dir()),
+        ("deepseek-harness", _) | (_, "trae-cli-mcp" | "codebuddy-cli-mcp") => {
+            Snapshot::is_direct(path)
+        }
+        _ => true,
     }
 }
 

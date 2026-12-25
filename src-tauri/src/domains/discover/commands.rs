@@ -184,6 +184,15 @@ pub async fn discover_search(
         .collect())
 }
 
+/// GitHub's directory of MCP servers. Adding one is up to the MCP commands.
+#[tauri::command]
+pub async fn discover_servers(query: String) -> Result<Vec<super::servers::Server>, String> {
+    if link::is_private(&query) {
+        return Err("not_a_link".into());
+    }
+    fetch::servers(query.trim()).await
+}
+
 #[derive(Serialize)]
 pub struct Listed {
     folder: String,

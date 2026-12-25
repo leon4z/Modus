@@ -44,3 +44,28 @@ export async function saveMcpServerConfigFragment(toolId, sourceId, serverName, 
     ...(expectedRevision ? { expectedRevision } : {}),
   });
 }
+
+/** Where a new server can go. Nothing is written. @param {any} server */
+export async function listMcpAddPlaces(server) {
+  return invoke("mcp_add_places", { server });
+}
+
+/** @param {any} server @param {{ tool_id: string, source_id: string }[]} targets */
+export async function previewMcpServer(server, targets) {
+  return invoke("mcp_add_preview", { server, targets });
+}
+
+/** @param {any} server @param {{ tool_id: string, source_id: string }[]} targets */
+export async function addMcpServer(server, targets) {
+  return invoke("mcp_add", { server, targets });
+}
+
+/** @param {string} name @returns {Promise<boolean>} */
+export async function isMcpProgramFound(name) {
+  return invoke("mcp_program_found", { name });
+}
+
+/** Removes one entry and returns the backup of the file. @param {string} toolId @param {string} sourceId @param {string} serverName @param {string} expectedRevision */
+export async function removeMcpServer(toolId, sourceId, serverName, expectedRevision) {
+  return invoke("mcp_remove", { toolId, sourceId, serverName, expectedRevision });
+}

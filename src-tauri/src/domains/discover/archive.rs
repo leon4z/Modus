@@ -106,6 +106,42 @@ fn folder_name(header: &str, folder: &str, repo: &str) -> String {
     if name.is_empty() { "skill" } else { name }.into()
 }
 
+/// Every file below `folder`. Small JSON files come with their content, others are only named.
+pub fn files(
+    bytes: &[u8],
+    folder: &str,
+    largest: u64,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut found = BTreeMap::new();
+    let mut total = 0;
+    walk(bytes, MOST_UNPACKED, &|| false, |path, entry| {
+        let inside = match folder {
+            "" => Some(path),
+            folder => path
+                .strip_prefix(folder)
+                .and_then(|path| path.strip_prefix('/')),
+        };
+        let Some(path) = inside.filter(|_| !entry.header().entry_type().is_dir()) else {
+            return Ok(());
+        };
+        let mut data = Vec::new();
+        let small = entry.header().entry_type().is_file() && entry.size() <= largest;
+        if small && path.ends_with(".json") {
+            entry.read_to_end(&mut data).map_err(|_| "unreadable")?;
+            total += data.len();
+            if total > MOST_KEPT {
+                return Err("too_large".into());
+            }
+        }
+        found.insert(path.to_string(), data);
+        Ok(())
+    })?;
+    if found.is_empty() {
+        return Err("not_found".into());
+    }
+    Ok(found)
+}
+
 pub fn skills(bytes: &[u8], repo: &str, stop: Stop) -> Result<Vec<Skill>, String> {
     unpack(bytes, repo, MOST_UNPACKED, MOST_KEPT, stop)
 }

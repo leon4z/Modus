@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod antigravity_json;
 pub(crate) mod cordis;
+pub(crate) mod entries;
 mod source_text;
 
 #[derive(Default)]
@@ -167,7 +168,7 @@ fn parse_mcp_server(name: &str, value: &JsonValue) -> McpServerInfo {
     }
 }
 
-fn address_key(server: &JsonValue) -> Option<String> {
+pub(crate) fn address_key(server: &JsonValue) -> Option<String> {
     let address = ["url", "serverUrl", "httpUrl"]
         .iter()
         .find_map(|key| server.get(key).and_then(JsonValue::as_str))?;

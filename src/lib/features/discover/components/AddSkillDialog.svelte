@@ -1,6 +1,5 @@
 <script>
   // Purpose: Choose where a skill goes, then add it.
-  import { AlertTriangle, CheckCircle2, X } from "lucide-svelte";
   import { onMount } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
@@ -8,7 +7,9 @@
   import { tools } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
+  import Notice from "./Notice.svelte";
   import SkillNotes from "./SkillNotes.svelte";
+  import StepDialog from "./StepDialog.svelte";
   import { addSkill, inspectSkill, readRemoteFile } from "../api/discover.js";
   import { errorKey } from "../domain/discover.js";
 
@@ -32,8 +33,6 @@
   let adding = $state(false);
   let outcome = $state.raw(/** @type {any[]} */ ([]));
   let comparing = $state("");
-  /** @type {HTMLDivElement | undefined} */
-  let dialog = $state();
 
   let sharedPlace = $derived(detail?.places.find((/** @type {any} */ place) => place.id === "generic"));
   let agentPlaces = $derived((detail?.places || []).filter((/** @type {any} */ place) => place.id !== "generic"));
@@ -67,7 +66,6 @@
   }
 
   onMount(() => {
-    dialog?.focus({ preventScroll: true });
     let gone = false;
     void (async () => {
       try {
@@ -105,88 +103,63 @@
       adding = false;
     }
   }
-
-  function close() {
-    if (!adding) onClose();
-  }
-
-  /** @param {KeyboardEvent} event */
-  function onKeydown(event) {
-    if (event.key === "Escape" && !event.isComposing && !comparing) close();
-  }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<StepDialog title={$t("discover.add_title", { name: row.name })} busy={adding} covered={Boolean(comparing)} {onClose}>
+  {#if error}
+    <Notice>{error}</Notice>
+  {/if}
+  {#if added.length}
+    <Notice done>{$t("discover.added", { places: added.map((item) => name(item.id)).join($t("discover.separator")) })}</Notice>
+  {/if}
+  {#each failed as item (`${item.id}:${item.error}`)}
+    <Notice>{name(item.id)}{$t("discover.colon")}{message(item.error)}</Notice>
+  {/each}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="overlay" onmousedown={(event) => { if (event.target === event.currentTarget) close(); }}>
-  <div class="modal add" role="dialog" aria-modal="true" aria-labelledby="add-skill-title" tabindex="-1" bind:this={dialog}>
-    <div class="modal-header">
-      <h3 class="modal-title" id="add-skill-title">{$t("discover.add_title", { name: row.name })}</h3>
-      <button type="button" class="icon-btn" aria-label={$t("skills.viewer.close")} onclick={close}><X size={16} /></button>
-    </div>
-    <div class="modal-body">
-      {#if error}
-        <div class="notice" role="alert"><AlertTriangle size={14} strokeWidth={1.8} /><span>{error}</span></div>
+  {#if detail && !added.length}
+    <!-- Above the places, so a long list of agents cannot push the notes out of sight. -->
+    <SkillNotes {detail} updated={opened?.updated} placeName={name} {onView} onCompare={(path) => (comparing = path)} />
+    <div class="item-list" role="radiogroup" aria-label={$t("discover.add_to")}>
+      {#if sharedPlace}
+        <label class="option">
+          <input type="radio" name="place" checked={shared} onchange={() => (shared = true)} />
+          <span class="body">
+            <span>{$t("discover.shared")}</span>
+            <span class="muted">{$t("discover.shared_hint")}{#if nonReaders.length}{$t("discover.shared_others", { names: nonReaders.join($t("discover.separator")) })}{/if}</span>
+          </span>
+          {#if placeState(sharedPlace)}<span class="tag">{placeState(sharedPlace)}</span>{/if}
+        </label>
       {/if}
-      {#if added.length}
-        <div class="notice done" role="status">
-          <CheckCircle2 size={14} strokeWidth={1.8} />
-          <span>{$t("discover.added", { places: added.map((item) => name(item.id)).join($t("discover.separator")) })}</span>
-        </div>
-      {/if}
-      {#each failed as item (`${item.id}:${item.error}`)}
-        <div class="notice" role="alert">
-          <AlertTriangle size={14} strokeWidth={1.8} /><span>{name(item.id)}{$t("discover.colon")}{message(item.error)}</span>
-        </div>
-      {/each}
-
-      {#if detail && !added.length}
-        <!-- Above the places, so a long list of agents cannot push the notes out of sight. -->
-        <SkillNotes {detail} updated={opened?.updated} placeName={name} {onView} onCompare={(path) => (comparing = path)} />
-        <div class="item-list" role="radiogroup" aria-label={$t("discover.add_to")}>
-          {#if sharedPlace}
-            <label class="option">
-              <input type="radio" name="place" checked={shared} onchange={() => (shared = true)} />
-              <span class="body">
-                <span>{$t("discover.shared")}</span>
-                <span class="muted">{$t("discover.shared_hint")}{#if nonReaders.length}{$t("discover.shared_others", { names: nonReaders.join($t("discover.separator")) })}{/if}</span>
-              </span>
-              {#if placeState(sharedPlace)}<span class="tag">{placeState(sharedPlace)}</span>{/if}
+      {#if agentPlaces.length}
+        <label class="option">
+          <input type="radio" name="place" checked={!shared} onchange={() => (shared = false)} />
+          <span class="body"><span>{$t("discover.agents")}</span><span class="muted">{$t("discover.agents_hint")}</span></span>
+        </label>
+        {#if !shared}
+          {#each agentPlaces as place (`${place.id}:${place.root}`)}
+            <label class="option nested" class:taken={place.existing.length}>
+              <input type="checkbox" class="check-field" value={place.root} bind:group={picked} disabled={place.existing.length > 0} />
+              <ToolIcon toolId={place.id} size={16} />
+              <span class="body">{placeLabel(place)}</span>
+              {#if placeState(place)}<span class="tag">{placeState(place)}</span>{/if}
             </label>
-          {/if}
-          {#if agentPlaces.length}
-            <label class="option">
-              <input type="radio" name="place" checked={!shared} onchange={() => (shared = false)} />
-              <span class="body"><span>{$t("discover.agents")}</span><span class="muted">{$t("discover.agents_hint")}</span></span>
-            </label>
-            {#if !shared}
-              {#each agentPlaces as place (`${place.id}:${place.root}`)}
-                <label class="option nested" class:taken={place.existing.length}>
-                  <input type="checkbox" class="check-field" value={place.root} bind:group={picked} disabled={place.existing.length > 0} />
-                  <ToolIcon toolId={place.id} size={16} />
-                  <span class="body">{placeLabel(place)}</span>
-                  {#if placeState(place)}<span class="tag">{placeState(place)}</span>{/if}
-                </label>
-              {/each}
-            {/if}
-          {/if}
-        </div>
-      {:else if !detail && !error}
-        <div class="waiting"><PrimaryState message={$t("discover.preparing")} /></div>
+          {/each}
+        {/if}
       {/if}
     </div>
-    <div class="modal-footer">
-      {#if added.length}
-        <button type="button" class="btn btn-secondary" onclick={() => onOpenAdded(added[0].path)}>{$t("discover.view_added")}</button>
-        <button type="button" class="btn btn-primary" onclick={close}>{$t("discover.done")}</button>
-      {:else}
-        <button type="button" class="btn btn-secondary" onclick={close}>{$t("discover.cancel")}</button>
-        <button type="button" class="btn btn-primary" disabled={adding || !targets.length} onclick={add}>{adding ? $t("discover.adding") : $t("discover.add")}</button>
-      {/if}
-    </div>
-  </div>
-</div>
+  {:else if !detail && !error}
+    <div class="waiting"><PrimaryState message={$t("discover.preparing")} /></div>
+  {/if}
+  {#snippet footer()}
+    {#if added.length}
+      <button type="button" class="btn btn-secondary" onclick={() => onOpenAdded(added[0].path)}>{$t("discover.view_added")}</button>
+      <button type="button" class="btn btn-primary" onclick={onClose}>{$t("discover.done")}</button>
+    {:else}
+      <button type="button" class="btn btn-secondary" onclick={onClose}>{$t("discover.cancel")}</button>
+      <button type="button" class="btn btn-primary" disabled={adding || !targets.length} onclick={add}>{adding ? $t("discover.adding") : $t("discover.add")}</button>
+    {/if}
+  {/snippet}
+</StepDialog>
 
 {#if comparing && opened}
   <SkillCompare
@@ -206,12 +179,6 @@
 {/if}
 
 <style>
-  .add { width: min(540px, 92vw); max-height: 82vh; outline: none; }
-  .add .modal-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .notice { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 9px 12px; border-radius: 10px; background: var(--bg-group); font-size: 13px; }
-  .notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .notice :global(svg) { flex: none; color: var(--color-warning); }
-  .notice.done :global(svg) { color: var(--color-success); }
   .option { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
   .option:hover { background: var(--bg-hover); }
   .option.nested { min-height: 36px; padding-left: 38px; }

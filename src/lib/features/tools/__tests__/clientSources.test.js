@@ -5,6 +5,7 @@ describe("client differences within a tool module", () => {
   it.each([
     ["antigravity-2", "ide-settings", "IDE", "cli-settings", "CLI"],
     ["codebuddy", "ide-settings", "IDE", "ordinary-settings", "CLI"],
+    ["codebuddy", "mcp-config", "IDE", "codebuddy-cli-mcp", "CLI"],
     ["cursor", "cursor-desktop-mcp", "APP / CLI", "grok-tui-mcp", "CLI"],
     ["kiro", "ide-settings", "IDE", "ordinary-config", "CLI"],
     ["opencode", "json-config", "APP / CLI", "opencode-cli", "CLI"],

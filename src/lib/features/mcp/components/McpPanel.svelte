@@ -1,5 +1,6 @@
 <script>
-  import { ArrowLeft, ChevronDown, ChevronUp, Pencil, RefreshCw, Search, X } from "lucide-svelte";
+  import { ArrowLeft, ChevronDown, ChevronUp, Pencil, RefreshCw, Search, Trash2, X } from "lucide-svelte";
+  import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import { requestedServer } from "$lib/features/mcp/stores/requestedServer.js";
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
@@ -9,6 +10,7 @@
   import {
     listMcpConfigSources,
     readMcpServerConfigFragment,
+    removeMcpServer,
     saveMcpServerConfigFragment,
   } from "$lib/features/mcp/api/mcp.js";
   import { buildMcpEntries, buildMcpOverview, mcpServerAddress } from "$lib/features/mcp/domain/mcpOverview.js";
@@ -17,6 +19,7 @@
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { formatPath } from "$lib/shared/utils/utils.js";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import {
     beginModulePerformanceRun,
@@ -61,6 +64,8 @@
   let draftContent = $state("");
   let editing = $state(false);
   let loadedToolId = $state("");
+  /** @type {any} */
+  let confirmDialog = $state();
   let mcpSearchInput = $state(/** @type {HTMLInputElement | undefined} */ (undefined));
   let currentContentSearchMatchIndex = $state(0);
   let currentContentSearchVersion = $state(0);
@@ -439,6 +444,39 @@
     }
   }
 
+  async function removeEntry() {
+    const entry = selectedEntry;
+    if (!entry?.editable || !entry.exists || saving) return;
+    const tool = mcpTools.find((/** @type {any} */ item) => item.id === entry.toolId)?.name || entry.toolId;
+    const agreed = await confirmDialog.show({
+      title: $t("mcp.panel.remove_title", { name: entry.server.name, tool }),
+      preview: { message: $t("mcp.panel.remove_message", { path: formatPath(entry.path) }) },
+      confirmLabel: $t("mcp.panel.remove"),
+      variant: "danger",
+    });
+    // Another entry may have been opened behind the question.
+    if (!agreed || selectedEntry?.id !== entry.id) return;
+    const run = startMcpRun("remove-entry");
+    saving = true;
+    error = "";
+    try {
+      const backup = await removeMcpServer(entry.toolId, entry.sourceId, entry.server.name, entry.revision);
+      closeEntry();
+      await reloadList(run);
+      success = $t("mcp.panel.remove_success", { name: entry.server.name });
+      backupPath = backup;
+      finishAndRecordModulePerformanceRun(run, "success");
+    } catch (/** @type {any} */ e) {
+      const code = String(e);
+      error = code === "configuration_changed" ? $t("global.msg.configuration_changed")
+        : code === "mcp_not_preserved" ? $t("mcp.panel.remove_not_preserved")
+        : $t("mcp.panel.remove_failed", { err: code });
+      finishAndRecordModulePerformanceRun(run, "failed");
+    } finally {
+      saving = false;
+    }
+  }
+
   /** @param {string} format */
   function formatLabel(format) {
     const key = `config.panel.format_${format || "unknown"}`;
@@ -736,7 +774,10 @@
                 </button>
               {:else}
                 {#if selectedEntry.editable}
-                  <button type="button" class="settings-action-btn" onclick={startEdit}>
+                  <button type="button" class="settings-action-btn" onclick={removeEntry} disabled={saving}>
+                    <Trash2 size={14} strokeWidth={1.8} /> {$t("mcp.panel.remove")}
+                  </button>
+                  <button type="button" class="settings-action-btn" onclick={startEdit} disabled={saving}>
                     <Pencil size={14} strokeWidth={1.8} /> {$t("mcp.panel.edit")}
                   </button>
                 {/if}
@@ -858,6 +899,8 @@
     {/if}
   </div>
 </div>
+
+<ConfirmDialog bind:this={confirmDialog} />
 
 <style>
   .mcp-panel {

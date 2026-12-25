@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const apiMocks = vi.hoisted(() => ({
   listMcpConfigSources: vi.fn(),
   readMcpServerConfigFragment: vi.fn(),
+  removeMcpServer: vi.fn(),
   saveMcpServerConfigFragment: vi.fn(),
 }));
 
@@ -537,6 +538,27 @@ describe("McpPanel configuration sources", () => {
       undefined,
     );
     expect(screen.getByText(/Backup saved/)).toBeInTheDocument();
+  });
+
+  it("removes an entry after asking, and keeps it when the file cannot be edited safely", async () => {
+    const user = userEvent.setup();
+    apiMocks.listMcpConfigSources.mockResolvedValue([source()]);
+    apiMocks.readMcpServerConfigFragment.mockResolvedValue({ content: "x = 1", revision: "r1", editable: true, exists: true });
+    apiMocks.removeMcpServer.mockRejectedValueOnce("mcp_not_preserved").mockResolvedValueOnce("/backup/config.toml");
+    render(McpPanel, { view: "tool" });
+    await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
+    const remove = async () => {
+      await user.click(await screen.findByRole("button", { name: "Remove" }));
+      await screen.findByText("Remove “browser-tools” from Codex?");
+      await user.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    };
+    await remove();
+    await screen.findByText(/nothing was removed/);
+    apiMocks.listMcpConfigSources.mockResolvedValue([source({ servers: [] })]);
+    await remove();
+    await screen.findByText("Removed “browser-tools”");
+    expect(apiMocks.removeMcpServer).toHaveBeenLastCalledWith("codex", "mcp-config", "browser-tools", "r1");
+    expect(screen.getByText(/backup\/config.toml/)).toBeInTheDocument();
   });
 
   it.each([false, true])("keeps the OpenCode draft until cancel and recovers when the entry is removed (%s)", async (removed) => {

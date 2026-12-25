@@ -1,14 +1,16 @@
 # Discover
 
-Discover helps you find new Skills and check them before you add them.
+Discover helps you find new Skills, MCP servers and plugins, and check them before you add them. Each has its own tab.
 
-## Find a Skill
+## Skills
+
+### Find a Skill
 
 - **Browse** a list of Skills chosen by Modus and grouped by what they are for, such as documents, design or deployment.
 - **Search** by name or topic. Results come from [skills.sh](https://skills.sh) and show how often each Skill has been installed.
 - **Paste a link** to a GitHub repository, a folder in it, or a page on skills.sh. `owner/repository` works too. Only public repositories can be opened.
 
-## Check it first
+### Check it first
 
 Select a Skill to read all of its files. Viewing never adds anything. You can translate documents, or open the original on GitHub. Images in a document are shown as text, so their hosts are not contacted.
 
@@ -21,7 +23,7 @@ Modus points out:
 
 These notes are facts about the files, not a safety rating. Read a Skill from an author you do not know before you add it.
 
-## Add it
+### Add it
 
 Choose **Add** on a Skill in the list, then where to put it:
 
@@ -30,8 +32,29 @@ Choose **Add** on a Skill in the list, then where to put it:
 
 Modus adds the version you just viewed once GitHub confirms it is current. If there is a newer one, the window says so and lets you view it first. The same notes about scripts and matching names appear before you confirm. It never replaces a Skill with the same name. To use a newer version, delete the old one on the Skills page and add it again.
 
+## MCP servers
+
+**Browse** servers chosen by Modus, or **search** the MCP directory of GitHub. Servers marked "Set up by hand" need more than an address or one command, so Modus only shows them and links to their website.
+
+Choose **Add**, then:
+
+1. Select the agents. An agent is unavailable if it already has a server with that name, cannot use this kind of server, or has a file Modus cannot read.
+2. Check the name and enter any keys. You can leave keys empty and fill them in later on the [MCP](./mcp.md) page.
+3. Review what will be written to each file. Keys are covered.
+4. Add. If one agent fails, the others are kept and you can try that one again.
+
+Modus writes keys as plain text into the agent's own configuration file, because that is where the agent reads them. Existing files are backed up first. Servers that run on your Mac need Node.js or uv, and Modus tells you if they are missing. Some servers ask you to sign in the next time you use them in the agent.
+
+## Plugins
+
+Plugins are available for Claude Code and Codex. The lists come from their makers.
+
+Before you add a plugin, Modus shows the Skills, commands, agents, MCP servers and hooks it brings, and the exact command it will run. Hooks run commands by themselves, so look at them first. Adding and removing is done by the agent's own command line, which has to be installed. If the command fails, Modus shows its answer.
+
+Codex plugins from your ChatGPT account are listed but managed in ChatGPT. Removing a Claude Code plugin keeps the data it saved.
+
 ## Privacy
 
-Search terms are sent to skills.sh. Opening a repository downloads it from GitHub. Nothing is sent before you search, open or add something, and links you paste are not sent to skills.sh. No account is needed.
+Skill searches are sent to skills.sh, and MCP searches to GitHub. Opening a repository downloads it from GitHub. Opening the Plugins tab may download the Claude Code list from GitHub, and adding a plugin lets the agent download it. Links you paste are not sent to skills.sh or the MCP directory. Keys you enter are written only to the files you confirm. No account is needed.
 
 Modus keeps downloaded repositories on your Mac, up to 200 MB, so they open at once next time. It then asks GitHub whether there is a newer version.

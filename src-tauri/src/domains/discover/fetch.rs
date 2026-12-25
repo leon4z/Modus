@@ -1,4 +1,4 @@
-//! The only two places this feature talks to: skills.sh for searches, GitHub for downloads.
+//! The only places this feature talks to: skills.sh and GitHub.
 use super::link::Link;
 use reqwest::{header, redirect, Client, Proxy, StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,9 @@ const LARGEST_ARCHIVE: usize = 60 * 1024 * 1024;
 const LARGEST_ANSWER: usize = 2 * 1024 * 1024;
 /// Branch names may contain slashes, so a pasted address is tried with a longer branch each time.
 const BRANCH_PARTS: usize = 3;
+
+/// GitHub's directory sends the introduction of every server along.
+const LARGEST_DIRECTORY: usize = 12 * 1024 * 1024;
 
 const OFFLINE: &str = "offline";
 
@@ -129,11 +132,41 @@ pub async fn search(query: &str) -> Result<Vec<Match>, String> {
         [("q", query), ("limit", "50")],
     )
     .map_err(|_| "unreadable")?;
-    let response = client(20)?.get(url).send().await.map_err(|_| OFFLINE)?;
+    matches(&page(url, LARGEST_ANSWER).await?)
+}
+
+async fn page(url: Url, largest: usize) -> Result<Vec<u8>, String> {
+    let client = client(30)?;
+    let ask = || client.get(url.clone()).send();
+    let mut response = ask().await.map_err(|_| OFFLINE)?;
+    // GitHub now and then answers 503 for a second or two.
+    for wait in [500, 1500] {
+        if !response.status().is_server_error() {
+            break;
+        }
+        let pause = move || std::thread::sleep(Duration::from_millis(wait));
+        let _ = tauri::async_runtime::spawn_blocking(pause).await;
+        response = ask().await.map_err(|_| OFFLINE)?;
+    }
     if !response.status().is_success() {
         return Err(refused(response.status()));
     }
-    matches(&body(response, LARGEST_ANSWER).await?)
+    body(response, largest).await
+}
+
+pub async fn servers(query: &str) -> Result<Vec<super::servers::Server>, String> {
+    let url = Url::parse_with_params(
+        "https://api.mcp.github.com/v0.1/servers",
+        [("search", query), ("limit", "30")],
+    )
+    .map_err(|_| "unreadable")?;
+    super::servers::read(&page(url, LARGEST_DIRECTORY).await?)
+}
+
+/// Claude Code's official list, for a Mac where Claude Code has not fetched it yet.
+pub async fn claude_plugins() -> Result<Vec<u8>, String> {
+    let url = "https://raw.githubusercontent.com/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json";
+    page(Url::parse(url).map_err(|_| "unreadable")?, LARGEST_ANSWER).await
 }
 
 /// Branch and folder readings of an address, most likely first.

@@ -1,5 +1,6 @@
 // Purpose: Replace one MCP entry in its source text so that comments, order and other settings survive.
 
+use super::entries::{ordered, Ordered, NOT_PRESERVED};
 use super::{
     candidate_paths, json_mcp_section, json_mcp_servers, jsonc_mcp_key, toml_value_at_path,
     unique_object,
@@ -382,6 +383,205 @@ pub(super) fn replace_yaml(
     if before != after {
         return Err(YAML_NOT_PRESERVED.into());
     }
+    Ok(saved)
+}
+
+// ── Adding and removing ────────────────────────────────────────────
+// `entries` checks afterwards that the file differs in this one entry only.
+
+fn toml_item(value: &JsonValue) -> Option<toml_edit::Value> {
+    Some(match value {
+        JsonValue::String(text) => text.as_str().into(),
+        JsonValue::Bool(on) => (*on).into(),
+        JsonValue::Number(number) => number.as_i64()?.into(),
+        JsonValue::Array(items) => items
+            .iter()
+            .map(toml_item)
+            .collect::<Option<toml_edit::Array>>()?
+            .into(),
+        _ => return None,
+    })
+}
+
+fn toml_entry(entry: &JsonValue) -> Option<toml_edit::Table> {
+    let mut table = toml_edit::Table::new();
+    for (key, value) in ordered(entry.as_object()?) {
+        let item = match value {
+            JsonValue::Object(_) => toml_edit::Item::Table(toml_entry(value)?),
+            _ => toml_edit::value(toml_item(value)?),
+        };
+        table.insert(key, item);
+    }
+    Some(table)
+}
+
+pub(super) fn insert_toml(
+    content: &str,
+    path: &[String],
+    name: &str,
+    entry: &JsonValue,
+) -> Result<String, String> {
+    let table = toml_entry(entry).ok_or(NOT_PRESERVED)?;
+    let mut doc = toml_document(content)?;
+    let mut servers = Some(doc.as_item_mut());
+    for key in path {
+        servers = servers.and_then(|item| item.get_mut(key));
+    }
+    // An inline collection cannot be continued by a table further down.
+    if let Some(inline) = servers.and_then(toml_edit::Item::as_inline_table_mut) {
+        inline.insert(name, table.into_inline_table().into());
+        return Ok(doc.to_string());
+    }
+    let mut section = toml_edit::Table::new();
+    section.set_implicit(true);
+    section.insert(name, toml_edit::Item::Table(table));
+    for key in path.iter().skip(1).rev() {
+        let mut parent = toml_edit::Table::new();
+        parent.set_implicit(true);
+        parent.insert(key, toml_edit::Item::Table(section));
+        section = parent;
+    }
+    let mut addition = toml_edit::Document::new();
+    addition.insert(
+        path.first().ok_or(NOT_FOUND)?,
+        toml_edit::Item::Table(section),
+    );
+    let gap = match content {
+        "" => "",
+        text if text.ends_with("\n\n") => "",
+        text if text.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    let mut text = format!("{gap}{}", addition.to_string().trim_start());
+    if content.contains("\r\n") {
+        text = text.replace('\n', "\r\n");
+    }
+    Ok(format!("{content}{text}"))
+}
+
+pub(super) fn remove_toml(content: &str, path: &[String], name: &str) -> Result<String, String> {
+    let mut doc = toml_document(content)?;
+    let mut servers = doc.as_item_mut();
+    for key in path {
+        servers = servers.get_mut(key).ok_or(NOT_FOUND)?;
+    }
+    servers
+        .as_table_like_mut()
+        .and_then(|table| table.remove(name))
+        .ok_or(NOT_FOUND)?;
+    Ok(doc.to_string())
+}
+
+/// `value` as block YAML, with every line after `indent`.
+pub(super) fn yaml_lines(value: &JsonValue, indent: &str, newline: &str) -> Result<String, String> {
+    let text = serde_yaml::to_string(&Ordered(value)).map_err(|_| INVALID_YAML)?;
+    Ok(text
+        .lines()
+        .map(|line| format!("{indent}{line}{newline}"))
+        .collect())
+}
+
+/// Character offsets from the parser as byte offsets.
+pub(super) fn byte_offset(content: &str, index: usize) -> Option<usize> {
+    content
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([content.len()])
+        .nth(index)
+}
+
+/// Where a mapping has its key, its value and the end of the value.
+fn yaml_key(content: &str, path: &[String]) -> Option<(usize, usize, usize)> {
+    let mut loader = YamlLoader::<MarkedYaml>::default();
+    Parser::new_from_str(content)
+        .load(&mut loader, false)
+        .ok()?;
+    let documents = loader.into_documents();
+    let mut node = documents.first()?;
+    let mut found = None;
+    for name in path {
+        let mapping = node.data.as_mapping()?;
+        let (key, value) = mapping
+            .iter()
+            .find(|(key, _)| key.data.as_str() == Some(name))?;
+        found = Some((key, value));
+        node = value;
+    }
+    let (key, value) = found?;
+    Some((
+        byte_offset(content, key.span.start.index())?,
+        byte_offset(content, value.span.start.index())?,
+        byte_offset(content, value.span.end.index())?,
+    ))
+}
+
+pub(super) fn insert_yaml(
+    content: &str,
+    path: &[String],
+    name: &str,
+    entry: &JsonValue,
+) -> Result<String, String> {
+    let newline = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let named = JsonValue::Object([(name.to_string(), entry.clone())].into_iter().collect());
+    let Some((key, value, _)) = yaml_key(content, path) else {
+        if path.len() != 1 {
+            return Err(NOT_PRESERVED.into());
+        }
+        let gap = if content.is_empty() || content.ends_with('\n') {
+            ""
+        } else {
+            newline
+        };
+        let lines = yaml_lines(&named, "  ", newline)?;
+        return Ok(format!("{content}{gap}{}:{newline}{lines}", path[0]));
+    };
+    let line_end = content[key..]
+        .find('\n')
+        .map_or(content.len(), |i| key + i + 1);
+    let header = content[key..line_end].trim_end();
+    let header = header.split(" #").next().unwrap_or(header).trim_end();
+    let mut saved = content.to_string();
+    if header.ends_with(':') {
+        // First in the section, so comments keep standing above the entries they describe.
+        let indent = content.get(value..).filter(|_| value >= line_end);
+        let indent = indent
+            .and_then(|_| content[..value].rsplit('\n').next())
+            .filter(|indent| !indent.is_empty() && indent.bytes().all(|b| b == b' '))
+            .unwrap_or("  ");
+        let gap = if saved[..line_end].ends_with('\n') {
+            ""
+        } else {
+            newline
+        };
+        let lines = format!("{gap}{}", yaml_lines(&named, indent, newline)?);
+        saved.insert_str(line_end, &lines);
+    } else if let Some(at) = header.ends_with("{}").then(|| key + header.len() - 2) {
+        let lines = yaml_lines(&named, "  ", newline)?;
+        saved.replace_range(at..at + 2, &format!("{newline}{}", lines.trim_end()));
+    } else {
+        return Err(NOT_PRESERVED.into());
+    }
+    Ok(saved)
+}
+
+pub(super) fn remove_yaml(content: &str, path: &[String], name: &str) -> Result<String, String> {
+    let entry = yaml_entry(content, path, name).ok_or(NOT_PRESERVED)?;
+    let full: Vec<String> = path.iter().cloned().chain([name.to_string()]).collect();
+    let (key, _, _) = yaml_key(content, &full).ok_or(NOT_PRESERVED)?;
+    let start = content[..key].rfind('\n').map_or(0, |i| i + 1);
+    if !content[start..key].bytes().all(|b| b == b' ') {
+        return Err(NOT_PRESERVED.into());
+    }
+    let rest = &content[entry.range.end..];
+    let end = rest
+        .find('\n')
+        .map_or(content.len(), |i| entry.range.end + i + 1);
+    let mut saved = content.to_string();
+    saved.replace_range(start..end, "");
     Ok(saved)
 }
 

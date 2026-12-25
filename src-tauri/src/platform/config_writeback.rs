@@ -36,6 +36,27 @@ pub(crate) fn move_exclusive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::rename(src, dst).map_err(|e| e.to_string())
 }
 
+/// Writes a file that is not there yet, readable by this user only. Never replaces one.
+pub(crate) fn create_private(path: &Path, content: &str) -> Result<(), String> {
+    let parent = path.parent().ok_or(WRITE_FAILED)?;
+    fs::create_dir_all(parent).map_err(|_| WRITE_FAILED)?;
+    let mut staged = Builder::new()
+        .prefix(".modus-config-")
+        .tempfile_in(parent)
+        .map_err(|_| WRITE_FAILED)?;
+    staged
+        .write_all(content.as_bytes())
+        .map_err(|_| WRITE_FAILED)?;
+    staged.as_file().sync_all().map_err(|_| WRITE_FAILED)?;
+    staged
+        .persist_noclobber(path)
+        .map_err(|error| match error.error.kind() {
+            io::ErrorKind::AlreadyExists => STALE_EDIT,
+            _ => WRITE_FAILED,
+        })?;
+    Ok(())
+}
+
 pub(crate) struct Snapshot {
     destination: PathBuf,
     metadata: Metadata,
@@ -46,6 +67,17 @@ impl Snapshot {
     pub fn open(source: &Path, home: &Path) -> Result<Self, String> {
         let home = home.canonicalize().map_err(|_| READ_FAILED)?;
         Self::read(source, Some(&home))
+    }
+
+    /// Whether a file that is not there yet would be created in the user home.
+    pub fn stays_in(source: &Path, home: &Path) -> bool {
+        let existing = source
+            .ancestors()
+            .skip(1)
+            .find(|path| path.symlink_metadata().is_ok());
+        let folder = existing.and_then(|path| path.canonicalize().ok());
+        let home = home.canonicalize();
+        folder.is_some_and(|folder| home.is_ok_and(|home| folder.starts_with(home)))
     }
 
     pub fn is_direct(source: &Path) -> bool {

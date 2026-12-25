@@ -1,6 +1,6 @@
 # MCP
 
-MCP helps the user inspect and edit local MCP configuration entries for supported AI coding tools.
+MCP helps the user inspect, edit and remove local MCP configuration entries for supported AI coding tools.
 
 The module is focused on configuration text. It shows what Modus can read from local MCP configuration files and lets the user edit supported entries without taking over server lifecycle management.
 
@@ -12,6 +12,7 @@ The module is focused on configuration text. It shows what Modus can read from l
 - Opens a single MCP entry's configuration fragment.
 - Supports search inside the opened fragment.
 - Saves writable MCP fragments with validation and backup while preserving unrelated configuration.
+- Removes an entry after confirmation, with a backup of the file.
 - Refreshes MCP sources and entries after local changes.
 - Shows unsupported, unreadable, malformed, or empty states without inventing a server status.
 
@@ -29,6 +30,10 @@ MCP entries are parsed from local configuration files. When clients use differen
 
 The detailed editor shows the selected configuration fragment so the user can inspect or change the text. Values that already exist in the user's local configuration can be visible in the editor because the user opened that file-backed fragment intentionally.
 
+## Add or Remove a Server
+
+Add new servers from [Discover](./discover.md#mcp-servers). To remove one, open its entry and choose **Remove**. Modus deletes only that entry and shows where the backup is. Programs, accounts and sign-ins of the server are not touched.
+
 ## File Safety
 
 When a save is supported, Modus edits the selected MCP fragment and preserves unrelated configuration in the same file. The save path uses validation and backup before write.
@@ -37,4 +42,4 @@ If the source is read-only, missing, malformed, unsupported, or not confirmed, M
 
 ## Scope
 
-MCP manages configuration text only. It does not start or stop MCP servers, test connections, install or uninstall servers, manage marketplace state, configure cloud services, or promise that a saved configuration has already taken effect in the external tool.
+MCP manages configuration text only. It does not start or stop MCP servers, test connections, install or uninstall the programs of servers, configure cloud services, or promise that a saved configuration has already taken effect in the external tool.

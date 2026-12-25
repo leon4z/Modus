@@ -1,5 +1,7 @@
 // Purpose: Read and edit literal MCP declarations in the two DeepSeek Harness patches.
 
+use super::entries::{EXISTS, NOT_PRESERVED};
+use super::source_text::{byte_offset, yaml_lines};
 use super::ToolCapability;
 use saphyr::{MarkedYaml as Yaml, Scalar, YamlData, YamlLoader};
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, SpannedEventReceiver, Tag};
@@ -351,6 +353,148 @@ impl Source {
             return Err(INVALID.into());
         }
         Ok(updated)
+    }
+}
+
+const CLIENT: &str = "@deepseek-ai/dsh-mcp-client";
+
+impl Source {
+    /// Adds a client of its own to the user patch, which every profile loads.
+    pub(super) fn insert(
+        &self,
+        content: &str,
+        name: &str,
+        entry: &Value,
+    ) -> Result<String, String> {
+        validate_server(entry)?;
+        let mut expected = self.entries(content)?.values;
+        if !matches!(self, Self::Home) {
+            return Err(NOT_PRESERVED.into());
+        }
+        let id = format!("modus-mcp-{}", name.to_lowercase());
+        if expected.contains_key(name) || content.contains(&id) {
+            return Err(EXISTS.into());
+        }
+        expected.insert(name.into(), entry.clone());
+        let newline = if content.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let row =
+            serde_json::json!([{ "insert": [{ "id": id, "name": CLIENT, "config": entry }] }]);
+        // An empty patch is written as `[]`. Anything after it would not parse.
+        let base = match content.trim_end().strip_suffix("[]") {
+            Some(before) if before.is_empty() || before.ends_with('\n') => before,
+            _ => content,
+        };
+        let indent = parse(base)?
+            .first()
+            .and_then(|document| match &document.data {
+                YamlData::Sequence(rows) => rows.first(),
+                _ => None,
+            })
+            .and_then(|row| byte_offset(base, row.span.start.index()))
+            .and_then(|start| base[..start].rsplit('\n').next())
+            .map_or(0, |line| line.len() - line.trim_start().len());
+        let gap = if base.is_empty() || base.ends_with('\n') {
+            ""
+        } else {
+            newline
+        };
+        let lines = yaml_lines(&row, &" ".repeat(indent), newline)?;
+        let saved = format!("{base}{gap}{lines}");
+        self.unchanged_otherwise(content, &saved, &expected, 1)?;
+        Ok(saved)
+    }
+
+    /// Only clients of the user patch that stand alone in their row, which is how Modus and the
+    /// desktop app write them. Others need the whole file.
+    pub(super) fn remove(&self, content: &str, name: &str) -> Result<String, String> {
+        let mut expected = self.entries(content)?.values;
+        expected.remove(name).ok_or(INVALID)?;
+        let documents = parse(content)?;
+        let Some(YamlData::Sequence(rows)) = documents.first().map(|document| &document.data)
+        else {
+            return Err(NOT_PRESERVED.into());
+        };
+        let alone = |row: &Yaml<'_>| {
+            let YamlData::Mapping(fields) = &row.data else {
+                return false;
+            };
+            let Some(YamlData::Sequence(clients)) = field(row, "insert").map(|node| &node.data)
+            else {
+                return false;
+            };
+            fields.len() == 1
+                && clients.len() == 1
+                && has_value(&clients[0], "name", CLIENT)
+                && field(&clients[0], "config")
+                    .is_some_and(|config| has_value(config, "serverName", name))
+        };
+        let at = rows
+            .iter()
+            .position(alone)
+            .filter(|_| matches!(self, Self::Home))
+            .ok_or(NOT_PRESERVED)?;
+        let line = |row: &Yaml<'_>| {
+            let start = byte_offset(content, row.span.start.index())?;
+            Some(content[..start].rfind('\n').map_or(0, |i| i + 1))
+        };
+        let start = line(&rows[at]).ok_or(NOT_PRESERVED)?;
+        let mut end = match rows.get(at + 1) {
+            Some(next) => line(next).ok_or(NOT_PRESERVED)?,
+            None => content.len(),
+        };
+        // Comments right above the next row describe it.
+        while let Some(before) = content[start..end].trim_end_matches('\n').rfind('\n') {
+            let last = content[start + before + 1..end].trim();
+            if !last.is_empty() && !last.starts_with('#') {
+                break;
+            }
+            end = start + before + 1;
+        }
+        let mut saved = content.to_string();
+        saved.replace_range(start..end, "");
+        if rows.len() == 1 {
+            saved.push_str("[]\n");
+        }
+        self.unchanged_otherwise(content, &saved, &expected, -1)?;
+        Ok(saved)
+    }
+
+    /// Other rows can hold tags that only Cordis understands, so they are compared as written.
+    fn unchanged_otherwise(
+        &self,
+        before: &str,
+        after: &str,
+        expected: &BTreeMap<String, Value>,
+        rows: isize,
+    ) -> Result<(), String> {
+        let count = |text: &str| -> Result<Vec<serde_yaml::Value>, String> {
+            let value: serde_yaml::Value = serde_yaml::from_str(text).map_err(|_| NOT_PRESERVED)?;
+            match value {
+                serde_yaml::Value::Null => Ok(Vec::new()),
+                serde_yaml::Value::Sequence(rows) => Ok(rows),
+                _ => Err(NOT_PRESERVED.into()),
+            }
+        };
+        let (longer, shorter) = match rows {
+            1 => (count(after)?, count(before)?),
+            _ => (count(before)?, count(after)?),
+        };
+        let mut rest = shorter.iter().peekable();
+        for row in &longer {
+            if rest.peek() == Some(&row) {
+                rest.next();
+            }
+        }
+        let same = longer.len() == shorter.len() + 1 && rest.next().is_none();
+        if same && self.entries(after)?.values == *expected {
+            Ok(())
+        } else {
+            Err(NOT_PRESERVED.into())
+        }
     }
 }
 
