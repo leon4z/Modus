@@ -18,7 +18,7 @@ Without a project, the page shows what works everywhere. Choose a project to add
 
 Token counts are rough estimates for comparing sizes. For Claude Code, they do not include its built-in Skills.
 
-Your own Skills, rules and MCP servers open in the matching page. Items from a project or plugin can be shown in Finder or opened in your text editor.
+Your own Skills, rules and MCP servers open over this page, so closing one brings you back to the same place. To change a rule or an MCP server, choose **Edit in Rules** or **Edit in MCP**. Items from a project or plugin can be shown in Finder or opened in your text editor.
 
 ## Limits
 

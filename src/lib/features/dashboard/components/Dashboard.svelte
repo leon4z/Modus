@@ -1,11 +1,14 @@
 <script>
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import { RefreshCw } from "lucide-svelte";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { getDashboard } from "$lib/features/dashboard/api/dashboard.js";
+  import AgentCards from "./AgentCards.svelte";
   import AgentTable from "./AgentTable.svelte";
   import AttentionList from "./AttentionList.svelte";
   import { collectProblems, ignoreProblem, ignoredProblems } from "../domain/attention.js";
+  import { problemsByAgent } from "../domain/agentCounts.js";
+  import { homeSnapshot, keepHomeSnapshot } from "../stores/homeSnapshot.js";
   import { hasAgentPage } from "$lib/features/agents/index.js";
   import { getManagedRulesState } from "$lib/features/rules/index.js";
   import { getSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
@@ -17,7 +20,7 @@
     loadTools,
     sortToolsByDisplayName,
   } from "$lib/features/tools/index.js";
-  import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
+  import { activeSettingsTab, focusedSettingsToolId, homeView } from "$lib/features/settings/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import {
     beginModulePerformanceRun,
@@ -31,33 +34,34 @@
     updateModulePerformanceSummary,
   } from "$lib/shared/diagnostics/modulePerformance.js";
 
-  /** @type {any} */
-  let data = $state(null);
-  let loading = $state(true);
-  let isRefreshing = $state(false);
-  let dashboardLoaded = $state(false);
-  let lastManagedKey = $state("");
+  /** Long enough for the usual scan, so problems rarely push the agents down after they appear. */
+  const PROBLEMS_WAIT_MS = 400;
+
   let managedKey = $derived($managedToolIds.join("|"));
+  let lastManagedKey = $managedToolIds.join("|");
+  const last = homeSnapshot(lastManagedKey);
+  /** @type {any} */
+  let data = $state.raw(last?.data || null);
+  let loading = $state(!last);
+  let isRefreshing = $state(false);
   let visibleTools = $derived(sortToolsByDisplayName((data?.tools || []).filter((/** @type {any} */ t) => t.detected)));
 
-  let skills = $state(/** @type {any[]} */ ([]));
-  let ruleTargets = $state(/** @type {any[]} */ ([]));
+  let skills = $state.raw(/** @type {any[]} */ (last?.skills || []));
+  let ruleTargets = $state.raw(/** @type {any[]} */ (last?.ruleTargets || []));
   let ignored = $state(ignoredProblems());
   let allProblems = $derived(collectProblems({ tools: data?.tools || [], skills, ruleTargets }));
   let problems = $derived(allProblems.filter((problem) => !ignored.includes(problem.key)));
-  let problemRequest = 0;
+  let agentProblems = $derived(problemsByAgent(problems));
+  let request = 0;
 
-  // The table does not wait for these scans. A failed scan reports nothing rather than guessing.
+  // A failed scan reports nothing rather than guessing.
   /** @param {boolean} force */
   async function loadProblems(force) {
-    const request = ++problemRequest;
     const [inventory, rules] = await Promise.all([
-      getSkillInventory({ force }).catch(() => null),
+      getSkillInventory({ force, ttl: 0 }).catch(() => null),
       getManagedRulesState().catch(() => null),
     ]);
-    if (request !== problemRequest) return;
-    skills = inventory?.skills || [];
-    ruleTargets = rules?.targets || [];
+    return { skills: inventory?.skills || [], ruleTargets: rules?.targets || [] };
   }
 
   /** @param {string} reason */
@@ -84,10 +88,22 @@
   /** @param {{ reason?: string }} [options] */
   async function loadDashboard(options = {}) {
     const run = startDashboardRun(options.reason || "entry");
-    void loadProblems(options.reason !== "entry");
+    const current = ++request;
+    const key = managedKey;
+    const scan = loadProblems(options.reason === "manual-refresh").then((found) => {
+      if (current !== request) return;
+      ({ skills, ruleTargets } = found);
+      if (data) keepHomeSnapshot({ managedKey: key, data, skills, ruleTargets });
+    });
     try {
       const res = await trackModulePerformanceRequest(run, "dashboard", () => getDashboard());
+      if (loading) await Promise.race([scan, new Promise((resolve) => setTimeout(resolve, PROBLEMS_WAIT_MS))]);
+      if (current !== request) {
+        finishAndRecordModulePerformanceRun(run, "partial");
+        return;
+      }
       data = res;
+      keepHomeSnapshot({ managedKey: key, data, skills, ruleTargets });
       setModulePerformanceCounters(run, dashboardCounters(res));
       markModulePerformance(run, "dashboard-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
       markModulePerformance(run, "dashboard-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -97,8 +113,7 @@
       markModulePerformance(run, "dashboard-failed", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       finishAndRecordModulePerformanceRun(run, "failed");
     } finally {
-      loading = false;
-      dashboardLoaded = true;
+      if (current === request) loading = false;
     }
   }
 
@@ -115,15 +130,17 @@
     }
   }
 
-  onMount(async () => {
-    await loadDashboard({ reason: "entry" });
+  onMount(() => {
+    void loadDashboard();
   });
 
+  // A slow answer must not replace what a later visit has kept.
+  onDestroy(() => { request += 1; });
+
   $effect(() => {
-    if (!dashboardLoaded) return;
     if (managedKey === lastManagedKey) return;
     lastManagedKey = managedKey;
-    loadDashboard({ reason: "managed-tools-change" }).catch(() => {});
+    void loadDashboard({ reason: "managed-tools-change" });
   });
 
   /** @param {string} view @param {string | null | undefined} toolId */
@@ -151,7 +168,6 @@
     else {
       const compare = problem.kind === "different_copies";
       requestedSkill.set({ path: problem.path, name: problem.skill, tab: "install", action: compare ? "compare" : "" });
-      goToView("skills", null);
     }
   }
 
@@ -198,7 +214,8 @@
         <AttentionList {problems} {toolName} onOpen={openProblem} onIgnore={ignore} />
         <h3 class="agents-title">{$t("sidebar.agents")} <span>{visibleTools.length}</span></h3>
         {#if visibleTools.length}
-          <AgentTable tools={visibleTools} hasPage={hasAgentPage} onOpen={goToView} />
+          {@const AgentList = $homeView === "table" ? AgentTable : AgentCards}
+          <AgentList tools={visibleTools} problems={agentProblems} hasPage={hasAgentPage} onOpen={goToView} />
         {:else}
           <div class="no-tools-tip">{$t("dashboard.no_tools")}</div>
         {/if}
@@ -219,7 +236,9 @@
   .agents-title span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
   .no-tools-tip { text-align: center; padding: 60px 24px; font-size: 13px; color: var(--color-text-muted); opacity: 0.7; }
 
-  .loading { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.6; font-size: 13px; }
+  .loading { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.6; font-size: 13px; animation: appear 0.2s 0.3s both; }
+  /* Loading usually takes less time than it takes to read the word. */
+  @keyframes appear { from { opacity: 0; } }
 
   :global(.spin) { animation: spin 0.8s linear infinite; }
   @keyframes spin { 100% { transform: rotate(360deg); } }

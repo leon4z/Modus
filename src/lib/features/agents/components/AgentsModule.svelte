@@ -7,6 +7,9 @@
   import { activeToolId, activeView, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { requestedSkill } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { requestedServer } from "$lib/features/mcp/index.js";
+  import { requestedRule } from "$lib/features/rules/index.js";
+  import ContextFileDialog from "./ContextFileDialog.svelte";
   import ContextSection from "./ContextSection.svelte";
   import HookSection from "./HookSection.svelte";
   import PluginSection from "./PluginSection.svelte";
@@ -27,6 +30,8 @@
   let plugin = $state("");
   let projects = $state(/** @type {string[]} */ ([]));
   let request = 0;
+  /** @type {any} */
+  let showing = $state.raw(null);
 
   /** @param {string} toolId @param {string | null} project */
   async function load(toolId, project) {
@@ -59,6 +64,7 @@
     if (!agentId) return;
     context = null;
     plugin = "";
+    showing = null;
     void load(agentId, $agentProject);
   });
 
@@ -72,27 +78,29 @@
     }
   }
 
-  /** @param {string} view */
-  function openToolPage(view) {
+  /** Leaves this page for the one that can edit the file. */
+  function editShown() {
+    const { kind, item } = showing;
+    if (kind === "rules") requestedRule.set({ toolId: agentId, path: item.path });
+    else requestedServer.set({ toolId: agentId, path: item.path, name: item.name });
     activeToolId.set(agentId);
     pendingSubTab.set("tool");
-    activeView.set(view);
+    activeView.set(kind);
   }
 
   /** @param {any} item @param {string} [tab] @param {string} [action] */
   function openSkill(item, tab = "content", action = "") {
     requestedSkill.set({ path: skillFolder(item), name: folderName(skillFolder(item)), tab, action });
-    activeView.set("skills");
   }
 
-  // Only the user's own files open an editing page. Everything else stays read-only here.
+  // Only the user's own files open. Everything else has a menu to find the file.
   /** @param {string} kind @param {any} item */
   function openerFor(kind, item) {
     if (kind === "skills") {
       const own = item.origin === "personal" || item.origin === "shared";
       return own && item.path.endsWith("/SKILL.md") ? () => openSkill(item) : null;
     }
-    return item.origin === "personal" ? () => openToolPage(kind) : null;
+    return item.origin === "personal" ? () => (showing = { kind, item }) : null;
   }
 
   /** @param {any} item */
@@ -196,6 +204,10 @@
     {/if}
   </div>
 </div>
+
+{#if showing}
+  <ContextFileDialog kind={showing.kind} item={showing.item} {agent} onClose={() => (showing = null)} onEdit={editShown} />
+{/if}
 
 <style>
   .context-bar { display: flex; align-items: flex-start; gap: 12px; }

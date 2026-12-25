@@ -2,7 +2,7 @@
 
 /// A repository, and optionally a branch with a folder. GitHub puts both in one path, and a
 /// branch name can contain slashes, so `rest` keeps them together.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub owner: String,
     pub repo: String,

@@ -16,9 +16,9 @@ export async function cancelOpening(request) {
   return invoke("discover_cancel", { request });
 }
 
-/** @param {number} id @param {string} folder */
-export async function inspectSkill(id, folder) {
-  return invoke("discover_skill", { id, folder });
+/** @param {number} id @param {string} folder @param {{ places?: boolean }} [options] `places` also finds where it can go, which takes longer. */
+export async function inspectSkill(id, folder, { places = false } = {}) {
+  return invoke("discover_skill", { id, folder, places });
 }
 
 /** @param {number} id @param {string} folder @param {string} file */
@@ -29,4 +29,13 @@ export async function readRemoteFile(id, folder, file) {
 /** @param {number} id @param {string} folder @param {{ id: string, root: string }[]} targets */
 export async function addSkill(id, folder, targets) {
   return invoke("discover_add", { id, folder, targets });
+}
+
+/**
+ * Checks a repository opened from the copy on this Mac.
+ * @param {string} address @param {number} request
+ * @returns {Promise<boolean>} whether a newer copy is ready to open
+ */
+export async function refreshRepository(address, request) {
+  return invoke("discover_refresh", { address, request });
 }

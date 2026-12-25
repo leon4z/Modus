@@ -1,8 +1,9 @@
 // Purpose: Tauri command adapters for finding, viewing and adding skills.
 
 use super::archive::{self, File, Skill, LONGEST_HEADER};
+use super::cache::{Cache, Kept};
 use super::fetch;
-use super::link;
+use super::link::{self, Link};
 use crate::adapters::ToolRegistry;
 use crate::domains::skills::creation::{self, NewFile};
 use crate::platform::tool_capabilities::skills::frontmatter_has_hooks;
@@ -188,6 +189,7 @@ pub struct Listed {
     folder: String,
     name: String,
     description: String,
+    /// Only known when the address names no single skill.
     copy: Copy,
 }
 
@@ -199,10 +201,50 @@ pub struct Listing {
     skills: Vec<Listed>,
     /// The skill the address named.
     picked: Option<String>,
+    /// Read from the copy on this Mac, which may be out of date.
+    cached: bool,
+    /// Differs when GitHub has other content.
+    version: String,
+}
+
+fn cache() -> Cache {
+    Cache::new(crate::platform::env::data_dir().join("discover-cache"))
+}
+
+/// The copy on this Mac, with the branch and folder the address means.
+fn kept(link: &Link) -> Option<(Kept, String, String)> {
+    let cache = cache();
+    fetch::readings(&link.rest)
+        .into_iter()
+        .find_map(|(branch, folder)| Some((cache.read(link, &branch)?, branch, folder)))
+}
+
+async fn unpack(
+    opened: &Opened,
+    request: u64,
+    link: &Link,
+    bytes: Vec<u8>,
+) -> Result<Vec<Skill>, String> {
+    let (repo, newest) = (link.repo.clone(), opened.newest.subscribe());
+    tauri::async_runtime::spawn_blocking(move || {
+        archive::skills(&bytes, &repo, &|| *newest.borrow() > request)
+    })
+    .await
+    .map_err(|_| "unreadable")?
+}
+
+async fn store(link: &Link, branch: &str, bytes: Vec<u8>, etag: String) -> bool {
+    let (link, branch) = (link.clone(), branch.to_string());
+    let write = move || cache().write(&link, &branch, &bytes, &etag);
+    tauri::async_runtime::spawn_blocking(write)
+        .await
+        .unwrap_or(false)
 }
 
 /// Which skills an address means: one of them, those in a folder, or all.
 fn scope(skills: &[Skill], folder: &str, name: Option<&str>) -> (Option<String>, String) {
+    // A skill can be the repository itself. Its file is the only way to name it.
+    let root = folder == "SKILL.md";
     let folder = folder.strip_suffix("SKILL.md").unwrap_or(folder);
     let folder = folder.trim_end_matches('/');
     let find = |fits: &dyn Fn(&Skill) -> bool| skills.iter().find(|skill| fits(skill));
@@ -210,7 +252,7 @@ fn scope(skills: &[Skill], folder: &str, name: Option<&str>) -> (Option<String>,
         // Another skill may sit in a folder with this name, so the skill's own name comes first.
         Some(name) => find(&|skill| skill.name.eq_ignore_ascii_case(name))
             .or_else(|| find(&|skill| skill.folder.rsplit('/').next() == Some(name))),
-        None => find(&|skill| !folder.is_empty() && skill.folder == folder),
+        None => find(&|skill| (root || !folder.is_empty()) && skill.folder == folder),
     };
     let prefix = format!("{folder}/");
     let inside = !folder.is_empty() && skills.iter().any(|s| s.folder.starts_with(&prefix));
@@ -234,19 +276,24 @@ pub async fn discover_open(
     opened.replace(request);
     let link = link::parse(&address).ok_or("not_a_link")?;
     let work = async {
-        let mut download = fetch::repository(&link).await?;
-        let (bytes, repo) = (std::mem::take(&mut download.bytes), link.repo.clone());
-        let newest = opened.newest.subscribe();
-        let skills = tauri::async_runtime::spawn_blocking(move || {
-            archive::skills(&bytes, &repo, &|| *newest.borrow() > request)
-        })
-        .await
-        .map_err(|_| "unreadable")??;
-        Ok((download, skills))
+        if let Some((kept, branch, folder)) = kept(&link) {
+            if let Ok(skills) = unpack(&opened, request, &link, kept.bytes).await {
+                return Ok((branch, folder, skills, true, kept.etag));
+            }
+        }
+        let download = fetch::repository(&link).await?;
+        let (branch, etag, bytes) = (download.branch, download.etag, download.bytes);
+        let skills = unpack(&opened, request, &link, bytes.clone()).await?;
+        store(&link, &branch, bytes, etag.clone()).await;
+        Ok((branch, download.folder, skills, false, etag))
     };
-    let (download, skills) = opened.unless_replaced(request, work).await?;
-    let (picked, inside) = scope(&skills, &download.folder, link.skill.as_deref());
-    let installed = installed(&registry);
+    let (branch, folder, skills, cached, version) = opened.unless_replaced(request, work).await?;
+    let (picked, inside) = scope(&skills, &folder, link.skill.as_deref());
+    // One skill is opened to be read, and looking for agents would only make that wait.
+    let installed = match picked {
+        Some(_) => HashMap::new(),
+        None => installed(&registry),
+    };
     let repository = opened.keep(request, skills)?;
     let listed = repository
         .skills
@@ -262,10 +309,46 @@ pub async fn discover_open(
     Ok(Listing {
         id: repository.id,
         repo: format!("{}/{}", link.owner, link.repo),
-        branch: download.branch,
+        branch,
+        cached,
+        version,
         skills: listed,
         picked,
     })
+}
+
+/// Checks a repository that was opened from the cache. `true` means a newer copy is ready to open.
+#[tauri::command]
+pub async fn discover_refresh(
+    opened: State<'_, Opened>,
+    address: String,
+    request: u64,
+) -> Result<bool, String> {
+    let link = link::parse(&address).ok_or("not_a_link")?;
+    let work = async {
+        let Some((copy, branch, _)) = kept(&link) else {
+            return Ok(true);
+        };
+        match fetch::newer(&link, &branch, &copy.etag).await {
+            Ok(None) => Ok(false),
+            Ok(Some((bytes, etag))) => {
+                let same = bytes == copy.bytes;
+                unpack(&opened, request, &link, bytes.clone()).await?;
+                if !store(&link, &branch, bytes, etag).await && !same {
+                    return Err("unreadable".into());
+                }
+                Ok(!same)
+            }
+            Err(error) => {
+                // Gone from GitHub, perhaps for a reason. It is not offered from here any longer.
+                if error == "not_found" {
+                    cache().remove(&link, &branch);
+                }
+                Err(error)
+            }
+        }
+    };
+    opened.unless_replaced(request, work).await
 }
 
 /// Stops the download of every request before this one.
@@ -369,21 +452,21 @@ fn runs_commands(main: &str) -> bool {
         || text.lines().any(|line| line.trim() == "```!")
 }
 
+/// `places` asks where the skill can go, which takes longer than the rest.
 #[tauri::command(async)]
 pub fn discover_skill(
     registry: State<'_, Mutex<ToolRegistry>>,
     opened: State<'_, Opened>,
     id: u64,
     folder: String,
+    places: bool,
 ) -> Result<Detail, String> {
     let repository = opened.get(id)?;
     let skill = repository.skill(&folder)?;
-    let (places, shared_readers) = {
-        let registry = registry.lock().unwrap();
-        (
-            creation::places(&registry, &skill.name),
-            creation::shared_readers(&registry),
-        )
+    let (places, shared_readers) = if places {
+        creation::places(&registry.lock().unwrap(), &skill.name)
+    } else {
+        Default::default()
     };
     let main = skill.files.get("SKILL.md").ok_or("not_found")?;
     Ok(Detail {
@@ -503,6 +586,9 @@ mod tests {
         assert_eq!(scope(&skills, "", Some("a")), one("skills/a"));
         let other = found(&[("r/b/SKILL.md", &text("a-helper")), ("r/z/SKILL.md", &b)]);
         assert_eq!(scope(&other, "", Some("b")), one("z"));
+        let root = found(&[("r/SKILL.md", &a), ("r/b/SKILL.md", &b)]);
+        assert_eq!(scope(&root, "SKILL.md", None), one(""));
+        assert_eq!(scope(&root, "", None), (None, String::new()));
         assert_eq!(scope(&skills, "skills", None), (None, "skills/".into()));
         assert_eq!(scope(&skills, "gone", None), (None, String::new()));
     }

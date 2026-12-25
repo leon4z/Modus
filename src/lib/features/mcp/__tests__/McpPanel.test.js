@@ -16,6 +16,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import McpPanel from "$lib/features/mcp/components/McpPanel.svelte";
+import { requestedServer } from "$lib/features/mcp/stores/requestedServer.js";
 import { activeToolId, managedToolIds, pendingSubTab, tools } from "$lib/features/tools/index.js";
 import {
   modulePerformanceSummaries,
@@ -75,6 +76,25 @@ async function replaceSourceEditorText(user, text) {
   await user.keyboard("{Control>}a{/Control}");
   await user.paste(text);
 }
+
+describe("McpPanel opened from another page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    locale.set("en");
+    configureMcpTool();
+  });
+  afterEach(cleanup);
+
+  it("opens the server that was chosen there", async () => {
+    apiMocks.listMcpConfigSources.mockResolvedValue([source()]);
+    apiMocks.readMcpServerConfigFragment.mockResolvedValue({ content: "x = 1", editable: true, exists: true });
+    requestedServer.set({ toolId: "codex", path: "/Users/visual/.codex/config.toml", name: "browser-tools" });
+    pendingSubTab.set("tool");
+    render(McpPanel);
+    await waitFor(() => expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith("codex", "mcp-config", "browser-tools"));
+    expect(get(requestedServer)).toBe(null);
+  });
+});
 
 describe("McpPanel configuration sources", () => {
   beforeEach(() => {

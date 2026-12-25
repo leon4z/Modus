@@ -11,7 +11,7 @@
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import { onDestroy, onMount, tick } from "svelte";
   import {
-    ALargeSmall,
+    ALargeSmall, House,
     AlertTriangle,
     ChevronDown,
     ChevronRight,
@@ -33,6 +33,7 @@
   } from "lucide-svelte";
   import { detectedTools, managedToolIds, managedTools, theme } from "$lib/features/tools/index.js";
   import { UI_SCALES, changeUiScale, uiScale } from "$lib/features/settings/stores/uiScale.js";
+  import { HOME_VIEWS, changeHomeView, homeView } from "$lib/features/settings/stores/homeView.js";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/stores/settingsPage.js";
   import {
     appUpdateFailureKey,
@@ -2265,6 +2266,24 @@
               <div use:slidingPill class="segmented-control">
                 {#each UI_SCALES as scale}
                   <button class="segmented-btn" class:active={$uiScale === scale} onclick={() => selectUiScale(scale)}>{$t("settings.ui_scale." + scale)}</button>
+                {/each}
+              </div>
+            </div>
+          </div>
+          <div class="settings-divider"></div>
+
+          <div class="settings-list-row">
+            <div class="settings-row-left">
+              <div class="settings-icon"><House size={18} /></div>
+              <div class="settings-info">
+                <div class="settings-title">{$t("settings.title.home_view")}</div>
+                <div class="settings-desc">{$t("settings.desc.home_view")}</div>
+              </div>
+            </div>
+            <div class="settings-row-right">
+              <div use:slidingPill class="segmented-control">
+                {#each HOME_VIEWS as view}
+                  <button class="segmented-btn" class:active={$homeView === view} onclick={() => changeHomeView(view)}>{$t("settings.home_view." + view)}</button>
                 {/each}
               </div>
             </div>

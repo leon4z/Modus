@@ -30,10 +30,10 @@ fn direct(path: &Path) -> Result<(), String> {
 }
 
 pub(super) fn destinations(registry: &ToolRegistry) -> Vec<Destination> {
-    writable_directories(registry, true)
+    writable_directories(&enabled_tools(registry), true)
 }
 
-fn writable_directories(registry: &ToolRegistry, new_skill: bool) -> Vec<Destination> {
+fn writable_directories(tools: &[DetectedTool], new_skill: bool) -> Vec<Destination> {
     let mut result = vec![];
     let shared = env::generic_skills_dir();
     if direct(&shared).is_ok() {
@@ -42,8 +42,8 @@ fn writable_directories(registry: &ToolRegistry, new_skill: bool) -> Vec<Destina
             root: shared,
         });
     }
-    for tool in enabled_tools(registry) {
-        for cap in detected_tool_skill_projections(&tool) {
+    for tool in tools {
+        for cap in detected_tool_skill_projections(tool) {
             if cap.source_role != ToolCapabilitySourceRole::SkillToolDirectory
                 || !cap.evidence.is_writable()
                 || !cap.allows(&ToolCapabilityAction::Save)
@@ -159,13 +159,14 @@ fn same_name(
     root: &Path,
     name: &str,
 ) -> Result<Vec<PathBuf>, String> {
-    if !destinations(registry)
+    let tools = enabled_tools(registry);
+    if !writable_directories(&tools, true)
         .iter()
         .any(|d| d.id == id && d.root == root)
     {
         return Err("unsafe_path".into());
     }
-    same_name_among(&enabled_tools(registry), id, root, name)
+    same_name_among(&tools, id, root, name)
 }
 
 fn enabled_tools(registry: &ToolRegistry) -> Vec<DetectedTool> {
@@ -198,15 +199,23 @@ pub(crate) struct Place {
     pub existing: Vec<PathBuf>,
 }
 
-pub(crate) fn places(registry: &ToolRegistry, name: &str) -> Vec<Place> {
+/// Where the skill can go, and the enabled agents that read the shared folder on their own.
+/// Looking for agents takes a while, so both come from one look.
+pub(crate) fn places(registry: &ToolRegistry, name: &str) -> (Vec<Place>, Vec<String>) {
     let tools = enabled_tools(registry);
-    destinations(registry)
+    let places = writable_directories(&tools, true)
         .into_iter()
         .filter_map(|Destination { id, root }| {
             let existing = same_name_among(&tools, &id, &root, name).ok()?;
             Some(Place { id, root, existing })
         })
-        .collect()
+        .collect();
+    let readers = tools
+        .into_iter()
+        .filter(detected_tool_can_read_shared_skills)
+        .map(|tool| tool.id)
+        .collect();
+    (places, readers)
 }
 
 /// Skill folders in the shared folder and in those of every enabled agent.
@@ -220,15 +229,6 @@ pub(crate) fn existing(registry: &ToolRegistry) -> Vec<PathBuf> {
     roots
         .iter()
         .flat_map(|root| list_skill_paths_in_dir(root))
-        .collect()
-}
-
-/// Enabled agents that read the shared folder on their own.
-pub(crate) fn shared_readers(registry: &ToolRegistry) -> Vec<String> {
-    enabled_tools(registry)
-        .into_iter()
-        .filter(detected_tool_can_read_shared_skills)
-        .map(|tool| tool.id)
         .collect()
 }
 
@@ -303,10 +303,12 @@ pub(super) fn save(
 fn check_entry(registry: &ToolRegistry, source: &Path, relative: &str) -> Result<(), String> {
     direct(source)?;
     if !is_valid_skill_dir(source)
-        || !writable_directories(registry, false).iter().any(|d| {
-            source.starts_with(&d.root)
-                && list_skill_paths_in_dir(&d.root).iter().any(|p| p == source)
-        })
+        || !writable_directories(&enabled_tools(registry), false)
+            .iter()
+            .any(|d| {
+                source.starts_with(&d.root)
+                    && list_skill_paths_in_dir(&d.root).iter().any(|p| p == source)
+            })
     {
         return Err("unsafe_path".into());
     }

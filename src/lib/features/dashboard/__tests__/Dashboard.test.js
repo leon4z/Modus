@@ -24,7 +24,8 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 import Dashboard from "$lib/features/dashboard/components/Dashboard.svelte";
 import { activeToolId, activeView, managedToolIds, tools } from "$lib/features/tools/index.js";
 import { invalidateSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
-import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
+import { homeSnapshot, keepHomeSnapshot } from "$lib/features/dashboard/stores/homeSnapshot.js";
+import { activeSettingsTab, changeHomeView, focusedSettingsToolId } from "$lib/features/settings/index.js";
 import {
   modulePerformanceSummaries,
   setModulePerformanceDiagnosticsEnabledState,
@@ -68,6 +69,8 @@ describe("Dashboard", () => {
     vi.clearAllMocks();
     locale.set("en");
     localStorage.clear();
+    changeHomeView("cards");
+    keepHomeSnapshot(null);
     requestedSkill.set(null);
     invalidateSkillInventory();
     rulesApiMocks.getManagedRulesState.mockResolvedValue({ targets: [] });
@@ -123,6 +126,62 @@ describe("Dashboard", () => {
     expect(await screen.findByRole("heading", { name: "Agents 1" })).toBeInTheDocument();
     expect(screen.queryByText(/93/)).not.toBeInTheDocument();
     expect(screen.queryByText(/28/)).not.toBeInTheDocument();
+  });
+
+  it("shows the last contents at once and reads the files only once more", async () => {
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b")] });
+    managedToolIds.set(["codex"]);
+    render(Dashboard);
+    await screen.findByText("Skills with different versions: 1");
+    expect(apiMocks.getDashboard).toHaveBeenCalledTimes(1);
+    expect(skillsApiMocks.scanSkillInventory).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    apiMocks.getDashboard.mockReset();
+    apiMocks.getDashboard.mockResolvedValue({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], skill_count: 9 }] });
+    render(Dashboard);
+    expect(screen.getByRole("button", { name: "Codex: Skills 2" })).toBeInTheDocument();
+    expect(screen.getByText("Skills with different versions: 1")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Codex: Skills 9" })).toBeInTheDocument();
+    expect(apiMocks.getDashboard).toHaveBeenCalledTimes(1);
+    expect(skillsApiMocks.scanSkillInventory).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores an answer that arrives after leaving the page", async () => {
+    /** @type {(value: any) => void} */
+    let finish = () => {};
+    managedToolIds.set(["codex"]);
+    apiMocks.getDashboard.mockReset();
+    apiMocks.getDashboard.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValue(dashboardData(["codex"]));
+    render(Dashboard);
+    cleanup();
+    render(Dashboard);
+    await screen.findByRole("button", { name: "Codex: Skills 2" });
+    finish({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], skill_count: 9 }] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(homeSnapshot("codex")?.data.tools[0].skill_count).toBe(2);
+  });
+
+  it("does not reuse contents of other agents", async () => {
+    managedToolIds.set(["codex"]);
+    render(Dashboard);
+    await screen.findByText("Codex");
+    cleanup();
+    managedToolIds.set(["openclaw"]);
+    render(Dashboard);
+    expect(screen.queryByText("Codex")).not.toBeInTheDocument();
+  });
+
+  it("lists agents as cards or as a table, with the problems of each", async () => {
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b")] });
+    render(Dashboard);
+    expect(await screen.findByText("1 to handle")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    changeHomeView("table");
+    const row = (await screen.findByRole("table")).querySelector("tbody tr");
+    expect(row).toHaveTextContent("Codex");
+    expect(row).toHaveTextContent("1 to handle");
+    expect(localStorage.getItem("modus.home.view")).toBe("table");
   });
 
   it("lists agents alphabetically", async () => {
@@ -238,7 +297,7 @@ describe("Dashboard", () => {
     expect(await screen.findByText("Skills with different versions: 1")).toBeInTheDocument();
     expect(screen.getByText("tidy · 2 versions · Used by Codex, claude-code")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Compare tidy" }));
-    expect(get(activeView)).toBe("skills");
+    expect(get(activeView)).toBe("dashboard");
     expect(get(requestedSkill)).toMatchObject({ name: "tidy", action: "compare" });
 
     await fireEvent.click(screen.getByRole("button", { name: "Ignore tidy" }));

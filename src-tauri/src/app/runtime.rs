@@ -120,6 +120,7 @@ pub fn run() {
             commands::discover::discover_search,
             commands::discover::discover_open,
             commands::discover::discover_cancel,
+            commands::discover::discover_refresh,
             commands::discover::discover_skill,
             commands::discover::discover_read,
             commands::discover::discover_add,

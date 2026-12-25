@@ -4,8 +4,9 @@
 
 - New Agents page. See which rules, Skills, MCP servers, hooks and plugins each built-in agent can use, where they come from, roughly how many tokens they take, and why others are not available. Choose a project to include what it adds, with search and projects grouped by folder.
 - The Agents page checks hooks, the commands an agent runs by itself, without running them. It points out missing scripts, scripts without permission to run and repeated commands. Keys and full web addresses are hidden.
-- New Discover page. Search Skills on skills.sh, open one of the featured repositories or paste a GitHub link. You can read and translate every file before adding a Skill to the shared folder or to the agents you select. Modus points out scripts and never replaces a Skill with the same name.
-- Dashboard is now Home. It lists problems that need attention, such as broken Skill links, copies with different content, global rules that are out of sync and configuration files that cannot be read. Each one opens the page where you can fix it. A table below shows what each agent has.
+- New Discover page. Browse a selection of Skills grouped by what they are for, search skills.sh or paste a GitHub link. You can read and translate every file before adding a Skill to the shared folder or to the agents you select. Repositories you have opened are kept on your Mac, so they open at once next time. Modus points out scripts and never replaces a Skill with the same name.
+- Dashboard is now Home. It lists problems that need attention, such as broken Skill links, copies with different content, global rules that are out of sync and configuration files that cannot be read. Each one opens the page where you can fix it. Below, cards or a table show what each agent has. Choose the view in Settings.
+- Skills, rules and MCP servers opened from Home, Agents or Discover now appear over that page. Closing them brings you back to where you were.
 - When agent names do not fit in one row, the selector now keeps the name of the selected agent and shows the others as icons. Point to an icon to see its name.
 - Modus now calls the apps it manages agents instead of tools.
 - Keyboard shortcuts follow the new sidebar order. `⌘2` opens Agents, and Rules, Skills, MCP and Config move to `⌘3` through `⌘6`. `⌘7` opens Discover.

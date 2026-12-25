@@ -1,6 +1,7 @@
 <script>
   import { ArrowLeft, ChevronDown, ChevronUp, Pencil, RefreshCw, Search, X } from "lucide-svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
+  import { requestedServer } from "$lib/features/mcp/stores/requestedServer.js";
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
@@ -143,7 +144,7 @@
       const reason = loadedToolId ? "tool-switch" : "entry";
       loadedToolId = currentToolId;
       closeEntry();
-      loadSources(currentToolId, { reason }).catch(() => {});
+      loadSources(currentToolId, { reason }).then(openRequested).catch(() => {});
     }
   });
 
@@ -198,6 +199,15 @@
     if (options.run) return;
     markModulePerformance(run, "mcp-list-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
     finishAndRecordModulePerformanceRun(run, next.some((/** @type {any} */ item) => item.failed) ? "partial" : "success");
+  }
+
+  function openRequested() {
+    const wanted = $requestedServer;
+    if (!wanted) return;
+    requestedServer.set(null);
+    const entry = wanted.toolId === currentToolId
+      && entries.find((/** @type {any} */ item) => item.path === wanted.path && item.label === wanted.name);
+    if (entry) return openEntry(entry);
   }
 
   /** @param {any} service */

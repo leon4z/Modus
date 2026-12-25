@@ -9,6 +9,7 @@
 
   import Dashboard from "$lib/features/dashboard/components/Dashboard.svelte";
   import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
+  import SkillDialog from "$lib/features/skills/components/SkillDialog.svelte";
   import SkillsModule from "$lib/features/skills/components/SkillsModule.svelte";
   import ConfigPanel from "$lib/features/config/components/ConfigPanel.svelte";
   import { DiscoverModule } from "$lib/features/discover/index.js";
@@ -50,6 +51,9 @@
   let configModuleRef = $state(null);
   /** @type {any} */
   let discoverModuleRef = $state(null);
+  /** @type {any} */
+  let skillDialogRef = $state(null);
+  let skillDialogOpen = $state(false);
   let confirmDialog = $state(/** @type {any} */ (null));
   let confirmOpen = $state(false);
 
@@ -324,6 +328,16 @@
 
   let globalRefreshing = $state(false);
   let globalRefreshMsg = $state("");
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let globalMessageTimer;
+
+  /** @param {string} message */
+  function showMessage(message) {
+    clearTimeout(globalMessageTimer);
+    globalRefreshMsg = message;
+    globalMessageTimer = setTimeout(() => (globalRefreshMsg = ""), 4000);
+  }
+
   async function handleRefresh() {
     globalRefreshing = true;
     try {
@@ -459,6 +473,7 @@
   }
 
   function currentModuleRef() {
+    if (skillDialogOpen) return skillDialogRef;
     switch (currentView) {
       case "dashboard":
         return dashboardRef;
@@ -742,6 +757,10 @@
 
 <!-- Settings shows the same progress in place. -->
 <UpdatePrompt visible={!showOnboarding && !showNewToolsPrompt && currentView !== "settings"} />
+<SkillDialog
+  bind:this={skillDialogRef} bind:open={skillDialogOpen} onMissing={showMessage}
+  onClosed={(changed) => { if (changed) refreshCurrentModule(); }}
+/>
 <ConfirmDialog bind:this={confirmDialog} />
 <AppContextMenu />
 

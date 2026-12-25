@@ -4,7 +4,7 @@ Home shows the agents Modus manages and anything that needs your attention.
 
 ## Needs attention
 
-This list appears only when Modus finds a definite problem. Home never changes a file. Each button opens the page where you can fix it. Problems of the same kind share one row, which you can expand.
+This list appears only when Modus finds a definite problem. Home never changes a file. Each button takes you to where you can fix it. Skills open over Home, so closing one brings you back. Problems of the same kind share one row, which you can expand.
 
 | Problem | What the button does |
 | --- | --- |
@@ -16,6 +16,8 @@ This list appears only when Modus finds a definite problem. Home never changes a
 
 ## Agents
 
-The table counts the rule files, Skills, MCP servers, hooks, plugins and configuration files Modus found for each agent. Select a number to open that page. Hooks and plugins open the [Agents page](./agents.md), as does the rest of the row for every built-in agent.
+Home counts the rule files, Skills, MCP servers, hooks, plugins and configuration files Modus found for each agent. Select a number to open that page. Hooks and plugins open the [Agents page](./agents.md), as does selecting a built-in agent itself.
+
+Choose **Cards** or **Table** under **Home view** in Settings. Agents with a problem listed above are marked in both.
 
 A zero means Modus found no supported file on this Mac. The agent itself may still have the feature.

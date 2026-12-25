@@ -70,9 +70,11 @@ async fn body(mut response: reqwest::Response, largest: usize) -> Result<Vec<u8>
 
 fn refused(status: StatusCode) -> String {
     match status {
-        StatusCode::NOT_FOUND => "not_found",
+        // GitHub answers 451 for repositories removed after a legal request.
+        StatusCode::NOT_FOUND | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS => "not_found",
         StatusCode::TOO_MANY_REQUESTS | StatusCode::FORBIDDEN => "busy",
-        _ => OFFLINE,
+        // Not the same as no network, where an older copy is good enough.
+        _ => "unreadable",
     }
     .into()
 }
@@ -135,7 +137,7 @@ pub async fn search(query: &str) -> Result<Vec<Match>, String> {
 }
 
 /// Branch and folder readings of an address, most likely first.
-fn readings(rest: &[String]) -> Vec<(String, String)> {
+pub fn readings(rest: &[String]) -> Vec<(String, String)> {
     if rest.is_empty() {
         return vec![("HEAD".into(), String::new())];
     }
@@ -150,29 +152,63 @@ pub struct Download {
     pub branch: String,
     /// The folder or file the address named.
     pub folder: String,
+    /// Lets GitHub answer that nothing changed instead of sending the repository again.
+    pub etag: String,
+}
+
+/// One branch, or `None` when the copy with `etag` is still current.
+async fn branch(
+    client: &Client,
+    link: &Link,
+    branch: &str,
+    etag: Option<&str>,
+) -> Result<Option<(Vec<u8>, String)>, String> {
+    let mut url = Url::parse("https://github.com").map_err(|_| "not_found")?;
+    url.path_segments_mut()
+        .map_err(|()| "not_found")?
+        .extend([&link.owner, &link.repo, "archive"])
+        .extend(format!("{branch}.tar.gz").split('/'));
+    let mut request = client.get(url).header(header::ACCEPT, "application/gzip");
+    if let Some(etag) = etag {
+        request = request.header(header::IF_NONE_MATCH, etag);
+    }
+    let response = request.send().await.map_err(|_| OFFLINE)?;
+    if response.status() == StatusCode::NOT_MODIFIED {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(refused(response.status()));
+    }
+    let etag = response.headers().get(header::ETAG);
+    let etag = etag.and_then(|etag| etag.to_str().ok()).unwrap_or_default();
+    let etag = etag.to_string();
+    Ok(Some((body(response, LARGEST_ARCHIVE).await?, etag)))
+}
+
+pub async fn newer(
+    link: &Link,
+    name: &str,
+    etag: &str,
+) -> Result<Option<(Vec<u8>, String)>, String> {
+    branch(&client(180)?, link, name, Some(etag)).await
 }
 
 pub async fn repository(link: &Link) -> Result<Download, String> {
     let client = client(180)?;
-    for (branch, folder) in readings(&link.rest) {
-        let mut url = Url::parse("https://github.com").map_err(|_| "not_found")?;
-        url.path_segments_mut()
-            .map_err(|()| "not_found")?
-            .extend([&link.owner, &link.repo, "archive"])
-            .extend(format!("{branch}.tar.gz").split('/'));
-        let request = client.get(url).header(header::ACCEPT, "application/gzip");
-        let response = request.send().await.map_err(|_| OFFLINE)?;
-        if response.status() == StatusCode::NOT_FOUND {
-            continue;
+    for (name, folder) in readings(&link.rest) {
+        match branch(&client, link, &name, None).await {
+            Err(error) if error == "not_found" => {}
+            Err(error) => return Err(error),
+            Ok(None) => return Err(OFFLINE.into()),
+            Ok(Some((bytes, etag))) => {
+                return Ok(Download {
+                    bytes,
+                    branch: name,
+                    folder,
+                    etag,
+                })
+            }
         }
-        if !response.status().is_success() {
-            return Err(refused(response.status()));
-        }
-        return Ok(Download {
-            bytes: body(response, LARGEST_ARCHIVE).await?,
-            branch,
-            folder,
-        });
     }
     Err("not_found".into())
 }

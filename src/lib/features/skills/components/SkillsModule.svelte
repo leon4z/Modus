@@ -11,10 +11,11 @@
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
   import SkillViewer from "$lib/features/skills/components/SkillViewer.svelte";
-  import { activeTool, hasProjectionAction, activeToolId, clientLabelsForPaths, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeTool, hasProjectionAction, activeToolId, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { listSkills } from "$lib/features/skills/api/skills.js";
   import SkillCreate from "./SkillCreate.svelte";
-  import { entryMode, findSkill, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
+  import { clientLabelsForSkills, compareByName, hasSharedSkillSource, mapInventoryToOverview, updateViewedSkill } from "$lib/features/skills/domain/skillOverview.js";
+  import { entryMode, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
   import {
     beginModulePerformanceRun,
     finishAndRecordModulePerformanceRun,
@@ -33,7 +34,6 @@
     getSkillInventory,
     invalidateSkillInventory,
   } from "$lib/features/skills/queries/skillInventoryQuery.js";
-  import { requestedSkill } from "$lib/features/skills/stores/requestedSkill.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { getVisualVerificationState, isVisualVerificationMode } from "$lib/dev/visualVerification/fixtures.js";
 
@@ -46,6 +46,7 @@
 
   let currentTool = $derived($activeTool);
   let currentToolId = $derived($activeToolId);
+  let managedIds = $derived($managedTools.map((/** @type {any} */ tool) => String(tool.id)));
 
   /** @type {any[]} */
   let skills = $state([]);
@@ -90,7 +91,6 @@
   onMount(() => {
     void (async () => {
       await reloadSkillsPageData({ reason: "entry" });
-      openRequestedSkill();
       if (isVisualVerificationMode()) {
         const visualState = getVisualVerificationState();
         if (visualState === "skill-detail-unconnected-connect-action") {
@@ -149,115 +149,15 @@
     await reloadSkillsPageData({ forceInventory: true, reason: "manual-refresh" });
   }
 
-  /** @param {string} status */
-  function mapInventoryStatusToMode(status) {
-    const normalized = normalizeSkillStatus(status);
-    const symlinkStatuses = new Set(["variantInstalledSymlink", "brokenSymlink"]);
-    return symlinkStatuses.has(normalized) ? "symlink" : "copy";
-  }
-
-  /** @param {string | null | undefined} status */
-  function isSkillStatusInstalledLike(status) {
-    const normalized = normalizeSkillStatus(status);
-    return Boolean(normalized)
-      && normalized !== "notInstalled"
-      && normalized !== "variantNotInstalled"
-      && normalized !== "noVariant"
-      && normalized !== "brokenSymlink";
-  }
-
-  function currentManagedToolIdSet() {
-    return new Set($managedTools.map((/** @type {any} */ tool) => String(tool.id)));
-  }
-
-  /** @param {any[]} statuses */
-  function filterStatusesForManagedTools(statuses) {
-    const managedIds = currentManagedToolIdSet();
-    return (statuses || []).filter((/** @type {any} */ status) => {
-      const toolId = status?.tool_id || status?.toolId;
-      return toolId && managedIds.has(String(toolId));
-    });
-  }
-
-  /** @param {any} status */
-  function contentPathForInventoryStatus(status) {
-    const pathOrigin = status?.path_origin || status?.pathOrigin;
-    const targetPath = status?.symlink_target || status?.symlinkTarget || status?.target_path || status?.targetPath || "";
-    if (pathOrigin === "generic" && targetPath) return targetPath;
-    return status?.path || targetPath || "";
-  }
-
-  /** @param {any} status */
-  function usableInventorySource(status) {
-    const candidates = [status, ...(Array.isArray(status?.sources) ? status.sources : [])];
-    return candidates.find((source) =>
-      isSkillStatusInstalledLike(source?.status)
-        && typeof contentPathForInventoryStatus(source) === "string"
-        && contentPathForInventoryStatus(source).length > 0
-    ) || null;
-  }
-
-  /** @param {any[]} statuses */
-  function primaryPathForToolStatuses(statuses) {
-    const source = statuses.map(usableInventorySource).find(Boolean);
-    return contentPathForInventoryStatus(source) || "";
-  }
-
-  /** @param {Array<any>} entries */
-  function mapInventoryToOverview(entries) {
-    const sourceSkills = Array.isArray(entries) ? entries : [];
-    return sourceSkills.map((/** @type {any} */ entry) => {
-      const toolStatuses = filterStatusesForManagedTools(entry.tool_statuses || entry.toolStatuses || []);
-      const installed_in = toolStatuses
-        .map((/** @type {any} */ ts) => ({ ts, source: usableInventorySource(ts) }))
-        .filter(({ source }) => Boolean(source))
-        .map(({ ts, source }) => ({
-          tool_id: ts.tool_id || ts.toolId,
-          mode: entryMode(source) === "direct" ? "direct" : mapInventoryStatusToMode(source.status),
-          path: contentPathForInventoryStatus(source),
-          target_path: source.symlink_target || source.symlinkTarget || null,
-        }));
-
-      return {
-        name: entry.name,
-        display_name: entry.display_name || entry.displayName || entry.name,
-        sharedSources: entry.sharedSources || entry.shared_sources,
-        description: entry.description || "",
-        path: primaryPathForToolStatuses(toolStatuses) || sharedEntries(entry)[0]?.path || "",
-        installed_in,
-        tool_statuses: toolStatuses,
-        has_variants: entry.hasVariants || entry.has_variants || [],
-        variant_paths: entry.variantPaths || entry.variant_paths || {},
-        package: entry.package || null,
-      };
-    }).filter(inventoryEntryHasSource);
-  }
-
-  /** @param {any} item */
-  function hasSharedSkillSource(item) {
-    return sharedEntries(item).length > 0;
-  }
-
   /** @param {any[]} overview */
   function deriveSharedSkillsFromOverview(overview) {
     return overview.filter(hasSharedSkillSource).sort(compareByName);
   }
 
   /** @param {any} entry */
-  function inventoryEntryHasSource(entry) {
-    const statuses = entry?.tool_statuses || entry?.toolStatuses || [];
-    return hasSharedSkillSource(entry) || statuses.some((/** @type {any} */ status) =>
-      (isSkillStatusInstalledLike(status?.status)
-        || normalizeSkillStatus(status?.status) === "brokenSymlink")
-        && typeof status?.path === "string"
-        && status.path.length > 0
-    );
-  }
-
-  /** @param {any} entry */
   function applySingleInventoryEntry(entry) {
     if (!entry?.name) return null;
-    const mapped = mapInventoryToOverview([entry])[0] || null;
+    const mapped = mapInventoryToOverview([entry], managedIds)[0] || null;
     if (!mapped) {
       if (viewingSkill?.name === entry.name) closeSkillViewer();
       skillsOverview = skillsOverview.filter((/** @type {any} */ item) => item.name !== entry.name);
@@ -271,17 +171,7 @@
     ).sort(compareByName);
     genericSkills = deriveSharedSkillsFromOverview(skillsOverview);
     if (viewingSkill?.name === mapped.name) {
-      viewingSkill = {
-        ...(/** @type {any} */ (viewingSkill)),
-        display_name: viewingSkill.display_name || mapped.display_name || mapped.name,
-        path: viewingSkill.path || mapped.path || "",
-        sharedSources: mapped.sharedSources,
-        installed_in: mapped.installed_in || [],
-        tool_statuses: mapped.tool_statuses || [],
-        has_variants: mapped.has_variants || viewingSkill.has_variants || [],
-        variant_paths: mapped.variant_paths || viewingSkill.variant_paths || {},
-        package: mapped.package || viewingSkill.package || null,
-      };
+      viewingSkill = updateViewedSkill(viewingSkill, mapped);
     }
     return mapped;
   }
@@ -293,15 +183,6 @@
       invalidateToolSkillsCache();
       void refreshSkillsData({ forceInventory: true }).catch(() => {});
     }, SOURCE_WRITE_BACKGROUND_REFRESH_DELAY_MS);
-  }
-
-  /**
-   * Rows show the display name, which can differ from the directory name.
-   * @param {any} a
-   * @param {any} b
-   */
-  function compareByName(a, b) {
-    return String(a?.display_name || a?.name || "").localeCompare(String(b?.display_name || b?.name || ""));
   }
 
   /** @param {unknown} err */
@@ -337,16 +218,6 @@
       variant_paths: overview.variant_paths || skill.variant_paths || {},
       package: overview.package || skill.package || null,
     };
-  }
-
-  function openRequestedSkill() {
-    const request = $requestedSkill;
-    if (!request) return;
-    requestedSkill.set(null);
-    const item = findSkill(skillsOverview, request.path, request.name);
-    if (!item) return;
-    openSkillViewer(item, request.tab, request.action);
-    if (request.path && request.tab === "content") viewingSkill.path = request.path;
   }
 
   function closeSkillViewer() {
@@ -405,7 +276,7 @@
 
   /** @param {any} inventory @param {any | null} [run] @param {{ markVisible?: boolean }} [options] */
   function applySkillInventory(inventory, run = null, options = {}) {
-    const overview = mapInventoryToOverview(inventory?.skills || []).sort(compareByName);
+    const overview = mapInventoryToOverview(inventory?.skills || [], managedIds).sort(compareByName);
     skillsOverview = overview;
     genericSkills = deriveSharedSkillsFromOverview(overview);
     setModulePerformanceCounters(run, {
@@ -601,28 +472,7 @@
     await refresh;
   }
 
-  // Compare all visible roots of each tool, not just variants of the open
-  // Skill. Filtering the list must not change the scope shown in the viewer.
-  let skillClientLabels = $derived.by(() => {
-    /** @type {Map<string, Set<string>>} */
-    const paths = new Map($managedTools.map(tool => [tool.id, new Set()]));
-    for (const skill of skillsOverview) {
-      for (const status of skill.tool_statuses || []) {
-        const group = paths.get(status.tool_id || status.toolId);
-        if (!group) continue;
-        for (const source of status.sources?.length ? status.sources : [status]) {
-          if (source.path && (source.path_origin || source.pathOrigin) !== "generic") group.add(source.path);
-        }
-      }
-    }
-    return new Map($managedTools.map(tool => {
-      const group = paths.get(tool.id) || new Set();
-      for (const skill of toolSkillsById[tool.id] || []) {
-        if (skill.path && skill.tool_id !== "generic") group.add(skill.path);
-      }
-      return [tool.id, clientLabelsForPaths(tool, "skill", group)];
-    }));
-  });
+  let skillClientLabels = $derived(clientLabelsForSkills($managedTools, skillsOverview, toolSkillsById));
 
   /**
    * @param {any} skill
@@ -1131,17 +981,7 @@
       const name = viewingSkill.name;
       const refreshed = skillsOverview.find((/** @type {any} */ item) => item.name === name);
       if (refreshed) {
-        viewingSkill = {
-          ...(/** @type {any} */ (viewingSkill)),
-          display_name: viewingSkill.display_name || refreshed.display_name || name,
-          path: viewingSkill.path || refreshed.path || "",
-          sharedSources: refreshed.sharedSources,
-          installed_in: refreshed.installed_in || viewingSkill.installed_in || [],
-          tool_statuses: refreshed.tool_statuses || [],
-          has_variants: refreshed.has_variants || viewingSkill.has_variants || [],
-          variant_paths: refreshed.variant_paths || viewingSkill.variant_paths || {},
-          package: refreshed.package || viewingSkill.package || null,
-        };
+        viewingSkill = updateViewedSkill(viewingSkill, refreshed);
       }
     }
   } catch (_) {}

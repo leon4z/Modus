@@ -6,6 +6,7 @@
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import FileWorkspaceSearchResults from "$lib/shared/components/FileWorkspaceSearchResults.svelte";
   import FileWorkspaceNavigation from "$lib/shared/components/FileWorkspaceNavigation.svelte";
+  import { requestedRule } from "$lib/features/rules/stores/requestedRule.js";
   import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
@@ -177,7 +178,9 @@
   let currentToolId = $derived($activeToolId);
   /** @type {any} */
   let selectedToolRule = $state(null);
-  let selectedToolRulePathByTool = $state(/** @type {Record<string, string>} */ ({}));
+  const requested = get(requestedRule);
+  requestedRule.set(null);
+  let selectedToolRulePathByTool = $state(/** @type {Record<string, string>} */ (requested ? { [requested.toolId]: requested.path } : {}));
   let autoSelectToolRuleKey = $state("");
   let toolRuleContextKey = $state("");
 

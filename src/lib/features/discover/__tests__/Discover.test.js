@@ -3,11 +3,14 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
-  searchSkills: vi.fn(), openRepository: vi.fn(), cancelOpening: vi.fn(), inspectSkill: vi.fn(), readRemoteFile: vi.fn(), addSkill: vi.fn(),
+  searchSkills: vi.fn(), openRepository: vi.fn(), cancelOpening: vi.fn(), refreshRepository: vi.fn(), inspectSkill: vi.fn(), readRemoteFile: vi.fn(), addSkill: vi.fn(),
 }));
 const opener = vi.hoisted(() => ({ openUrl: vi.fn() }));
 
+const skillsApi = vi.hoisted(() => ({ scanSkillInventory: vi.fn() }));
+
 vi.mock("$lib/features/discover/api/discover.js", () => api);
+vi.mock("$lib/features/skills/api/skills.js", async (original) => ({ ...(await original()), ...skillsApi }));
 vi.mock("@tauri-apps/plugin-opener", () => opener);
 vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
   const mod = await import("../../../../test/stubs/EmptyStub.svelte");
@@ -15,14 +18,16 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import DiscoverModule from "$lib/features/discover/components/DiscoverModule.svelte";
+import { CATALOG, CATEGORIES } from "$lib/features/discover/domain/catalog.js";
 import { existingCopies, fileRows, githubUrl, isAddress } from "$lib/features/discover/domain/discover.js";
-import { requestedSkill } from "$lib/features/skills/index.js";
+import { invalidateSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
 import { activeView, tools } from "$lib/features/tools/index.js";
 import { locale } from "$lib/shared/i18n/index.js";
 import { renderSafeMarkdown } from "$lib/shared/utils/markdown.js";
 
 const pdf = { folder: "skills/pdf", name: "pdf", description: "Work with PDF files", copy: "none" };
-const listing = { id: 7, repo: "a/b", branch: "HEAD", picked: null, skills: [pdf, { ...pdf, folder: "old/pdf", copy: "different" }] };
+const listing = { id: 7, repo: "a/b", branch: "HEAD", picked: null, cached: false, skills: [pdf, { ...pdf, folder: "old/pdf", copy: "different" }] };
+const one = { ...listing, picked: "skills/pdf" };
 const shared = { id: "generic", root: "/home/.agents/skills", existing: [] };
 const claude = { id: "claude-code", root: "/home/.claude/skills", existing: [] };
 const codex = { id: "codex", root: "/home/.codex/skills", existing: [] };
@@ -44,7 +49,11 @@ describe("Discover", () => {
     activeView.set("discover");
     requestedSkill.set(null);
     api.searchSkills.mockResolvedValue([{ repo: "a/b", skill: "pdf", name: "pdf", installs: 1200, taken: false }]);
-    api.openRepository.mockResolvedValue(listing);
+    invalidateSkillInventory();
+    skillsApi.scanSkillInventory.mockResolvedValue({ skills: [] });
+    // A skills.sh address and a folder name one skill, everything else a repository.
+    api.openRepository.mockImplementation(async (/** @type {string} */ address) => (/skills\.sh|\/tree\//.test(address) ? one : listing));
+    api.refreshRepository.mockResolvedValue(false);
     api.cancelOpening.mockResolvedValue(null);
     api.inspectSkill.mockResolvedValue(detail());
     api.readRemoteFile.mockResolvedValue("# Hello");
@@ -55,18 +64,137 @@ describe("Discover", () => {
 
   const field = () => screen.getByRole("textbox", { name: "Search Skills, or paste a GitHub link" });
 
-  async function openSkill() {
+  /** @param {string} name */
+  const catalogButton = (name) => screen.getByRole("button", { name });
+
+  async function openAdd() {
     render(DiscoverModule);
-    await fireEvent.click(screen.getByRole("button", { name: /anthropics\/skills/ }));
-    await fireEvent.click((await screen.findAllByRole("button", { name: /Work with PDF files/ }))[0]);
-    return screen.findByRole("button", { name: "Add" });
+    await fireEvent.click(catalogButton("Add pdf"));
+    const dialog = await screen.findByRole("dialog", { name: "Add “pdf”" });
+    await within(dialog).findByRole("radio", { name: /Shared folder/ });
+    return within(dialog).getByRole("button", { name: "Add" });
   }
 
-  it("sends nothing until something is searched or opened", () => {
+  it("shows chosen Skills by purpose without connecting to anything", async () => {
     render(DiscoverModule);
-    expect(screen.getByText("Featured repositories")).toBeInTheDocument();
+    expect(catalogButton("pdf")).toBeInTheDocument();
+    await fireEvent.click(catalogButton("Design"));
+    expect(screen.queryByRole("button", { name: "pdf" })).not.toBeInTheDocument();
+    expect(catalogButton("frontend-design")).toBeInTheDocument();
     expect(api.searchSkills).not.toHaveBeenCalled();
     expect(api.openRepository).not.toHaveBeenCalled();
+  });
+
+  it("opens a Skill for reading only, over the list", async () => {
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("pdf"));
+    const dialog = await screen.findByRole("dialog", { name: "pdf" });
+    expect(await within(dialog).findByText(/Scripts or programs: 1/)).toBeInTheDocument();
+    expect(api.inspectSkill.mock.calls.every(([, , options]) => !options?.places)).toBe(true);
+    expect(within(dialog).queryByRole("button", { name: /Add/ })).not.toBeInTheDocument();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Close (Esc)" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(catalogButton("frontend-design")).toBeInTheDocument();
+  });
+
+  it("shows the copy on this Mac first, then a newer one", async () => {
+    /** @type {(value: any) => void} */
+    let finish = () => {};
+    api.openRepository.mockResolvedValueOnce({ ...one, cached: true }).mockResolvedValue({ ...one, id: 8, cached: true });
+    api.refreshRepository.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("pdf"));
+    await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalledWith(7, "skills/pdf", "SKILL.md"));
+    finish(true);
+    await waitFor(() => expect(api.readRemoteFile).toHaveBeenLastCalledWith(8, "skills/pdf", "SKILL.md"));
+  });
+
+  it("adds exactly the files that were read", async () => {
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("pdf"));
+    await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalled());
+    await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    api.openRepository.mockResolvedValue({ ...one, id: 99 });
+    await fireEvent.click(catalogButton("Add pdf"));
+    await screen.findByRole("radio", { name: /Shared folder/ });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
+  });
+
+  it("checks again and says so when the version that was read is no longer the newest", async () => {
+    // The page is closed before GitHub has answered.
+    api.openRepository.mockResolvedValue({ ...one, cached: true, version: "a" });
+    api.refreshRepository.mockReturnValueOnce(new Promise(() => {}));
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("pdf"));
+    await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalled());
+    await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    api.openRepository.mockResolvedValueOnce({ ...one, cached: true, version: "a" }).mockResolvedValue({ ...one, id: 8, cached: true, version: "b" });
+    api.refreshRepository.mockResolvedValue(true);
+    await fireEvent.click(catalogButton("Add pdf"));
+    expect(await screen.findByText("Newer than the version you viewed")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(api.addSkill).toHaveBeenCalledWith(8, "skills/pdf", expect.anything());
+  });
+
+  it("does not count a newer version whose text never appeared as read", async () => {
+    api.openRepository.mockResolvedValueOnce({ ...one, cached: true, version: "a" }).mockResolvedValue({ ...one, id: 8, cached: true, version: "b" });
+    api.refreshRepository.mockResolvedValueOnce(true);
+    api.readRemoteFile.mockImplementation((/** @type {number} */ id) => id === 8 ? Promise.reject("too_large") : Promise.resolve("# Hello"));
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("pdf"));
+    await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalledWith(8, "skills/pdf", "SKILL.md"));
+    await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    await fireEvent.click(catalogButton("Add pdf"));
+    expect(await screen.findByText("Newer than the version you viewed")).toBeInTheDocument();
+  });
+
+  it("does not add a Skill that was read once its repository is gone", async () => {
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("pdf"));
+    await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalled());
+    await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    api.openRepository.mockRejectedValue("not_found");
+    await fireEvent.click(catalogButton("Add docx"));
+    await screen.findByRole("alert");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(catalogButton("Add pdf"));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+  });
+
+  it("does not fall back to the old copy when the newer one cannot be read", async () => {
+    api.openRepository.mockResolvedValue({ ...one, cached: true });
+    api.refreshRepository.mockRejectedValue("too_large");
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("Add pdf"));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+  });
+
+  it("keeps the add window on its Skill when the list behind it is used", async () => {
+    await openAdd();
+    await fireEvent.click(catalogButton("Add docx"));
+    expect(screen.getByRole("dialog", { name: "Add “pdf”" })).toBeInTheDocument();
+  });
+
+  it("checks for a newer version before adding from the copy on this Mac", async () => {
+    api.openRepository.mockResolvedValueOnce({ ...one, cached: true }).mockResolvedValue({ ...one, id: 8, cached: true });
+    api.refreshRepository.mockResolvedValue(true);
+    await fireEvent.click(await openAdd());
+    expect(api.addSkill).toHaveBeenCalledWith(8, "skills/pdf", expect.anything());
+  });
+
+  it("adds from the copy without a network, but not when the repository is gone", async () => {
+    api.openRepository.mockResolvedValue({ ...one, cached: true });
+    api.refreshRepository.mockRejectedValue("offline");
+    expect(await openAdd()).toBeEnabled();
+    cleanup();
+    api.refreshRepository.mockRejectedValue("not_found");
+    render(DiscoverModule);
+    await fireEvent.click(catalogButton("Add pdf"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/cannot be found|not found/i);
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
   });
 
   it("waits for a pause in typing before searching", async () => {
@@ -101,10 +229,10 @@ describe("Discover", () => {
     render(DiscoverModule);
     await fireEvent.click(screen.getByRole("button", { name: /openai\/skills/ }));
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(api.cancelOpening.mock.calls[0][0]).toBeGreaterThan(api.openRepository.mock.calls[0][1]);
+    expect(api.cancelOpening.mock.calls.at(-1)?.[0]).toBeGreaterThan(api.openRepository.mock.calls[0][1]);
     finish(listing);
     await Promise.resolve();
-    expect(await screen.findByText("Featured repositories")).toBeInTheDocument();
+    expect(await screen.findByText("Browse by repository")).toBeInTheDocument();
     expect(screen.queryByText("Work with PDF files")).not.toBeInTheDocument();
   });
 
@@ -115,43 +243,66 @@ describe("Discover", () => {
     expect(await screen.findByText(/This repository has no Skills/)).toBeInTheDocument();
   });
 
-  it("opens the chosen search result directly and returns to the results", async () => {
-    api.openRepository.mockResolvedValue({ ...listing, picked: "skills/pdf" });
+  it("opens the chosen search result over the results", async () => {
     render(DiscoverModule);
     await fireEvent.input(field(), { target: { value: "pdf" } });
     await fireEvent.submit(/** @type {HTMLElement} */ (field().closest("form")));
-    await fireEvent.click(await screen.findByRole("button", { name: /1\.2K installs/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: "pdf a/b" }));
     expect(api.openRepository).toHaveBeenCalledWith("https://skills.sh/a/b/pdf", expect.any(Number));
-    expect(await screen.findByRole("heading", { name: "pdf" })).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("dialog", { name: "pdf" })).toBeInTheDocument();
+    await fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.getByText("1.2K installs")).toBeInTheDocument();
   });
 
-  it("adds to the shared folder and leads to the Skills page", async () => {
-    const add = await openSkill();
-    expect(screen.getByText(/Claude Code cannot read it/)).toBeInTheDocument();
-    expect(screen.getByText("Scripts or programs: 1")).toBeInTheDocument();
-    await fireEvent.click(add);
-    expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
-    await fireEvent.click(await screen.findByRole("button", { name: "View in Skills" }));
-    expect(get(activeView)).toBe("skills");
-    expect(get(requestedSkill)).toMatchObject({ path: "/home/.agents/skills/pdf", name: "pdf" });
+  it("opens a repository as a page and its Skills by folder", async () => {
+    render(DiscoverModule);
+    await fireEvent.click(screen.getByRole("button", { name: /^anthropics\/skills.*Official/ }));
+    const rows = await screen.findAllByRole("button", { name: /Work with PDF files/ });
+    await fireEvent.click(rows[1]);
+    expect(api.openRepository).toHaveBeenLastCalledWith("https://github.com/a/b/tree/HEAD/old/pdf", expect.any(Number));
+    await fireEvent.click(await screen.findByRole("button", { name: "Close (Esc)" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByText("Browse by repository")).toBeInTheDocument();
   });
 
-  it("marks the skill that was added even after another one is opened", async () => {
-    /** @type {(value: any) => void} */
-    let finish = () => {};
-    api.addSkill.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    await fireEvent.click(await openSkill());
-    await fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    finish([{ id: "generic", path: "/home/.agents/skills/pdf", error: null }]);
-    const rows = await screen.findAllByRole("button", { name: /Work with PDF files/ });
-    await waitFor(() => expect(rows[0]).toHaveTextContent("Added"));
-    expect(rows[1]).not.toHaveTextContent("Added");
+  it("opens a pasted link to one Skill directly", async () => {
+    render(DiscoverModule);
+    await fireEvent.input(field(), { target: { value: "https://github.com/a/b/tree/main/skills/pdf" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByRole("dialog", { name: "pdf" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "a/b" })).not.toBeInTheDocument();
+  });
+
+  it("adds to the shared folder and marks the Skill", async () => {
+    const add = await openAdd();
+    expect(screen.getByText(/Claude Code cannot read it/)).toBeInTheDocument();
+    expect(screen.getByText("Scripts or programs: 1")).toBeInTheDocument();
+    skillsApi.scanSkillInventory.mockResolvedValue({ skills: [{ name: "pdf" }] });
+    await fireEvent.click(add);
+    expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
+    expect(await screen.findByText("Added to Shared folder")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Added")).toBeInTheDocument();
+    expect(get(activeView)).toBe("discover");
+  });
+
+  it("opens the added Skill without leaving the page", async () => {
+    await fireEvent.click(await openAdd());
+    await fireEvent.click(await screen.findByRole("button", { name: "View" }));
+    expect(get(activeView)).toBe("discover");
+    expect(get(requestedSkill)).toMatchObject({ path: "/home/.agents/skills/pdf", name: "pdf" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("returns to the add window after reading the files", async () => {
+    await openAdd();
+    await fireEvent.click(screen.getByRole("button", { name: "View" }));
+    await fireEvent.click(within(await screen.findByRole("dialog", { name: "pdf" })).getByRole("button", { name: "Close (Esc)" }));
+    expect(await screen.findByRole("dialog", { name: "Add “pdf”" })).toBeInTheDocument();
   });
 
   it("adds only to the selected agents", async () => {
-    const add = await openSkill();
+    const add = await openAdd();
     await fireEvent.click(screen.getByRole("radio", { name: /Selected agents/ }));
     expect(add).toBeDisabled();
     await fireEvent.click(screen.getByRole("checkbox", { name: "Codex" }));
@@ -162,10 +313,10 @@ describe("Discover", () => {
   it("does not offer to replace a skill with the same name", async () => {
     const taken = [{ path: "/home/.agents/skills/pdf", copy: "different" }];
     api.inspectSkill.mockResolvedValue(detail({ places: [{ ...shared, existing: taken }] }));
-    expect(await openSkill()).toBeDisabled();
+    expect(await openAdd()).toBeDisabled();
     expect(screen.getByText("Shared folder has a different Skill with this name")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Compare" }));
-    expect(within(screen.getByRole("dialog")).getByRole("combobox", { name: /left/i })).toHaveValue(taken[0].path);
+    expect(await screen.findByRole("combobox", { name: /left/i })).toHaveValue(taken[0].path);
   });
 
   it("reports a place that failed without hiding the ones that worked", async () => {
@@ -173,7 +324,7 @@ describe("Discover", () => {
       { id: "claude-code", path: "/home/.claude/skills/pdf", error: null },
       { id: "codex", path: null, error: "skill_exists" },
     ]);
-    const add = await openSkill();
+    const add = await openAdd();
     await fireEvent.click(screen.getByRole("radio", { name: /Selected agents/ }));
     await fireEvent.click(screen.getByRole("checkbox", { name: "Claude Code" }));
     await fireEvent.click(add);
@@ -181,17 +332,21 @@ describe("Discover", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Codex: A Skill with this name is already here.");
   });
 
-  it("offers to download again when the repository is no longer open", async () => {
-    api.inspectSkill.mockRejectedValue("closed");
+  it("says when a Skill is no longer in its repository", async () => {
+    api.openRepository.mockResolvedValue({ ...listing, cached: true });
     render(DiscoverModule);
-    await fireEvent.click(screen.getByRole("button", { name: /anthropics\/skills/ }));
-    await fireEvent.click((await screen.findAllByRole("button", { name: /Work with PDF files/ }))[0]);
-    await fireEvent.click(await screen.findByRole("button", { name: "Open again" }));
-    await waitFor(() => expect(api.openRepository).toHaveBeenCalledTimes(2));
+    await fireEvent.click(catalogButton("pdf"));
+    expect(await within(await screen.findByRole("dialog")).findByText(/found/i)).toBeInTheDocument();
   });
 });
 
 describe("Discover rules", () => {
+  it("has a purpose and both descriptions for every chosen Skill", () => {
+    expect(new Set(CATALOG.map((row) => `${row.repo}/${row.skill}`)).size).toBe(CATALOG.length);
+    for (const row of CATALOG) expect(CATEGORIES.includes(row.category) && row.zh && row.en, row.skill).toBeTruthy();
+    for (const category of CATEGORIES) expect(CATALOG.some((row) => row.category === category), category).toBe(true);
+  });
+
   it("tells addresses from search words", () => {
     for (const text of ["a/b", "https://github.com/a/b", "github.com/a", "git@github.com:a/b", "skills.sh/a/b/c", "http:"]) {
       expect(isAddress(text), text).toBe(true);

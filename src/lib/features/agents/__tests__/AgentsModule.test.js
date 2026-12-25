@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
+const rulesApi = vi.hoisted(() => ({ readRuleContent: vi.fn() }));
+const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn() }));
+
 vi.mock("$lib/features/agents/api/agents.js", () => api);
+vi.mock("$lib/features/rules/api/rules.js", async (original) => ({ ...(await original()), ...rulesApi }));
+vi.mock("$lib/features/mcp/api/mcp.js", async (original) => ({ ...(await original()), ...mcpApi }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
   const mod = await import("../../../../test/stubs/EmptyStub.svelte");
@@ -16,6 +21,8 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
 import { formatTokens, groupBySource, groupProjects, hasAgentPage } from "$lib/features/agents/index.js";
 import { agentProject, recentProjects } from "$lib/features/agents/stores/agentProject.js";
+import { requestedServer } from "$lib/features/mcp/index.js";
+import { requestedRule } from "$lib/features/rules/index.js";
 import { requestedSkill } from "$lib/features/skills/index.js";
 import { activeToolId, activeView, managedToolIds, pendingSubTab, tools } from "$lib/features/tools/index.js";
 import { locale } from "$lib/shared/i18n/index.js";
@@ -51,6 +58,9 @@ describe("AgentsModule", () => {
     recentProjects.set([]);
     agentProject.set(null);
     requestedSkill.set(null);
+    requestedRule.set(null);
+    requestedServer.set(null);
+    rulesApi.readRuleContent.mockResolvedValue({ content: "# Rules" });
     api.listAgentProjects.mockResolvedValue(["/work/app"]);
     api.getAgentContext.mockResolvedValue(context());
   });
@@ -87,7 +97,7 @@ describe("AgentsModule", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Personal 1" }));
     expect(screen.queryByRole("button", { name: /^site/ })).not.toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: /^tidy/ }));
-    expect(get(activeView)).toBe("skills");
+    expect(get(activeView)).toBe("agents");
     expect(get(requestedSkill)).toEqual({ path: "/home/.claude/skills/tidy", name: "tidy", tab: "content", action: "" });
   });
 
@@ -140,11 +150,37 @@ describe("AgentsModule", () => {
     expect(screen.queryByRole("heading", { name: /^Plugins/ })).not.toBeInTheDocument();
   });
 
-  it("opens the matching page for the user's own rules", async () => {
+  it("reads the user's own rules in place and returns to the same agent", async () => {
     render(AgentsModule);
     await fireEvent.click(await screen.findByRole("button", { name: /^CLAUDE.md/ }));
+    expect(within(await screen.findByRole("dialog", { name: "CLAUDE.md" })).getByText("Claude Code")).toBeInTheDocument();
+    await waitFor(() => expect(rulesApi.readRuleContent).toHaveBeenCalledWith("/home/.claude/CLAUDE.md"));
+    expect(get(activeView)).toBe("agents");
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(api.getAgentContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves for the Rules page only to edit, and opens that file", async () => {
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^CLAUDE.md/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Edit in Rules" }));
     expect(get(activeView)).toBe("rules");
     expect(get(pendingSubTab)).toBe("tool");
+    expect(get(requestedRule)).toEqual({ toolId: "claude-code", path: "/home/.claude/CLAUDE.md" });
+  });
+
+  it("reads an MCP server in place", async () => {
+    const path = "/home/.claude.json";
+    api.getAgentContext.mockResolvedValue(context({ mcp: [{ name: "docs", description: "", path, origin: "personal", state: "active" }] }));
+    mcpApi.listMcpConfigSources.mockResolvedValue([{ id: "user", label: "User", state: "loaded", path, servers: [{ name: "docs" }] }]);
+    mcpApi.readMcpServerConfigFragment.mockResolvedValue({ content: "{}" });
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^docs/ }));
+    await waitFor(() => expect(mcpApi.readMcpServerConfigFragment).toHaveBeenCalledWith("claude-code", "user", "docs"));
+    await fireEvent.click(screen.getByRole("button", { name: "Edit in MCP" }));
+    expect(get(activeView)).toBe("mcp");
+    expect(get(requestedServer)).toEqual({ toolId: "claude-code", path, name: "docs" });
   });
 
   it("says when a project folder cannot be opened", async () => {

@@ -655,6 +655,12 @@ const skillFilesByPath = {
       "references/checklist.md": "# Checklist\n\n- Header rhythm\n- Capsule treatment\n- Content toolbar spacing",
     },
   },
+  "/Users/visual/.claude/skills/visual-review": {
+    files: [{ relative_path: "SKILL.md", is_dir: false }],
+    contents: {
+      "SKILL.md": "---\nname: visual-review\ndescription: Another version, so the sources differ.\n---\n\n# Visual Review\n\nUse this copy to compare sources with different content.",
+    },
+  },
   "/Users/visual/.claude/skills/tool-config": {
     files: [
       { relative_path: "SKILL.md", is_dir: false },
@@ -1249,13 +1255,15 @@ const commandFixtures = {
     { repo: "openai/skills", skill: "pdf", name: "pdf", installs: 18204, taken: true },
   ],
   discover_open: ({ address = "" } = {}) => ({
-    id: 1, repo: "anthropics/skills", branch: "HEAD", picked: address.includes("skills.sh") ? "skills/pdf" : null,
+    id: 1, repo: "anthropics/skills", branch: "HEAD", picked: /skills\.sh|\/tree\//.test(address) ? "skills/pdf" : null, cached: false,
     skills: [
       { folder: "skills/canvas-design", name: "canvas-design", description: "Create posters and other static designs as PNG and PDF.", copy: "none" },
       { folder: "skills/docx", name: "docx", description: "Create, read and edit Word documents.", copy: "same" },
       { folder: "skills/pdf", name: "pdf", description: "Read, merge, split and fill PDF files.", copy: "different" },
     ],
   }),
+  discover_refresh: () => false,
+  discover_cancel: () => null,
   discover_skill: () => ({
     files: [
       { path: "LICENSE.txt", script: false }, { path: "SKILL.md", script: false }, { path: "forms.md", script: false },
