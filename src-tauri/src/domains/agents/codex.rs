@@ -47,10 +47,22 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     });
     let config = config.unwrap_or(Value::Table(Default::default()));
     rules(home, project, &config, &mut context);
-    let plugins = plugins(home, &config, &mut context);
+    let (plugins, unused) = plugins(home, &config, &mut context);
     context.hooks = Some(hooks(home, project, &config, &plugins, &mut context));
     skills(home, shared, project, &config, &plugins, &mut context);
     mcp(home, project, &config, &config_path, &plugins, &mut context);
+    if !unused.is_empty() {
+        let mut found = AgentContext::default();
+        skills(home, shared, None, &config, &unused, &mut found);
+        context.add_unused(found);
+    }
+    // One at a time and without the user's servers, because one name hides another.
+    let empty = Value::Table(Default::default());
+    for plugin in unused.chunks(1) {
+        let mut found = AgentContext::default();
+        mcp(home, None, &empty, &config_path, plugin, &mut found);
+        context.add_unused(found);
+    }
     if Path::new(MANAGED_DIR).exists() {
         for section in [
             Section::Rules,
@@ -61,19 +73,6 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
             context.unsure(section, UnknownReason::ManagedSettings);
         }
     }
-    context
-}
-
-/// Hooks and plugins only, for the home page.
-pub(super) fn extras(home: &Path) -> AgentContext {
-    let mut context = AgentContext::default();
-    let config = toml_file(&home.join(".codex/config.toml"));
-    let config = config
-        .ok()
-        .flatten()
-        .unwrap_or(Value::Table(Default::default()));
-    let plugins = plugins(home, &config, &mut context);
-    context.hooks = Some(hooks(home, None, &config, &plugins, &mut context));
     context
 }
 
@@ -230,7 +229,8 @@ impl Plugin {
     }
 }
 
-fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugin> {
+/// Those in use, then those that are off.
+fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> (Vec<Plugin>, Vec<Plugin>) {
     let cache = home.join(".codex/plugins/cache");
     let remote: Vec<Plugin> = REMOTE_MARKETS
         .iter()
@@ -241,6 +241,7 @@ fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugi
     // Only its presence matters. The file holds credentials and is never read.
     let signed_in = home.join(".codex/auth.json").is_file();
     let mut plugins = Vec::new();
+    let mut unused = Vec::new();
     let mut summaries = Vec::new();
     for (id, plugin) in at(config, &["plugins"])
         .and_then(Value::as_table)
@@ -264,6 +265,8 @@ fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugi
         summaries.push(found.summary(enabled));
         if enabled {
             plugins.push(found);
+        } else {
+            unused.push(found);
         }
     }
     if signed_in {
@@ -280,7 +283,7 @@ fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> Vec<Plugi
     }
     summaries.sort_by_key(|plugin| plugin.name.to_lowercase());
     context.plugins = Some(summaries);
-    plugins
+    (plugins, unused)
 }
 
 // ── Hooks ──────────────────────────────────────────────────────────
@@ -573,6 +576,7 @@ fn mcp(
         origin: Origin,
         plugin: Option<String>,
         enabled: bool,
+        definition: serde_json::Value,
     }
     let mut found: BTreeMap<String, Server> = BTreeMap::new();
     for plugin in plugins {
@@ -585,12 +589,13 @@ fn mcp(
         let servers = declared
             .and_then(|value| value.as_object())
             .or_else(|| file.get("mcpServers").unwrap_or(&file).as_object());
-        for name in servers.into_iter().flat_map(|servers| servers.keys()) {
+        for (name, server) in servers.into_iter().flatten() {
             found.entry(name.clone()).or_insert(Server {
                 path: path.clone(),
                 origin: Origin::Plugin,
                 plugin: Some(plugin.name.clone()),
                 enabled: true,
+                definition: server.clone(),
             });
         }
     }
@@ -615,6 +620,7 @@ fn mcp(
                             origin,
                             plugin: None,
                             enabled: enabled.unwrap_or(before),
+                            definition: serde_json::to_value(server).unwrap_or_default(),
                         },
                     );
                 }
@@ -634,9 +640,10 @@ fn mcp(
                 Ok(Some(config)) if trusted => layer(&config, &path, Origin::Project),
                 Ok(Some(config)) => {
                     let servers = at(&config, &["mcp_servers"]).and_then(Value::as_table);
-                    for name in servers.into_iter().flat_map(|servers| servers.keys()) {
-                        untrusted
-                            .push(item(name, &path, Origin::Project).blocked(Reason::Untrusted));
+                    for (name, server) in servers.into_iter().flatten() {
+                        let server = serde_json::to_value(server).unwrap_or_default();
+                        let entry = item(name, &path, Origin::Project).defined(&server);
+                        untrusted.push(entry.blocked(Reason::Untrusted));
                     }
                 }
                 Ok(None) => {}
@@ -647,7 +654,7 @@ fn mcp(
     context.mcp = found
         .into_iter()
         .map(|(name, server)| {
-            let mut entry = item(name, &server.path, server.origin);
+            let mut entry = item(name, &server.path, server.origin).defined(&server.definition);
             entry.plugin = server.plugin;
             if server.enabled {
                 entry

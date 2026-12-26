@@ -11,10 +11,11 @@
   /**
    * @type {{
    *   plugins: { name: string, path: string, enabled: boolean | null, apps: number }[], unknown: any[], agent: string,
-   *   contentOf: (name: string) => { skills: any[], mcp: any[], hooks: any[] },
+   *   contentOf: (plugin: any) => { skills: any[], mcp: any[], hooks: any[] },
+   *   onOpen: (kind: string, item: any) => (() => void) | null,
    * }}
    */
-  let { plugins, unknown, agent, contentOf } = $props();
+  let { plugins, unknown, agent, contentOf, onOpen } = $props();
 
   let expanded = $state(/** @type {Record<string, boolean>} */ ({}));
 
@@ -25,7 +26,7 @@
 
   // Those in use first. The rest keeps its order.
   let rows = $derived([...plugins].sort((a, b) => Number(a.enabled === false) - Number(b.enabled === false)).map((plugin) => {
-    const { skills, mcp, hooks } = contentOf(plugin.name);
+    const { skills, mcp, hooks } = contentOf(plugin);
     const groups = [
       { kind: "skills", items: inOrder(skills) },
       { kind: "mcp", items: inOrder(mcp) },
@@ -46,7 +47,8 @@
 
   /** @param {any} item */
   function detailOf(item) {
-    return item.state === "blocked" ? $t(`agents.reason.${item.reason}`, { agent }) : item.description;
+    // The plugin itself already says that it is off.
+    return item.state === "blocked" && item.reason !== "plugin_off" ? $t(`agents.reason.${item.reason}`, { agent }) : item.description;
   }
 </script>
 
@@ -55,7 +57,7 @@
   {#if row.detail}<span class="detail">{row.detail}</span>{/if}
 {/snippet}
 
-<section>
+<section data-section="plugins">
   <h3>{$t("agents.plugins.title")} {#if rows.length}<span>{rows.length}</span>{/if}</h3>
   {#if rows.length || unknown.length}
     <div class="item-list">
@@ -80,7 +82,7 @@
               {#if group.kind === "hooks"}
                 <HookRow hook={item} {agent} nested showOrigin={false} />
               {:else}
-                <ContextRow {item} {agent} detail={detailOf(item)} nested showOrigin={false} showTokens={group.kind === "skills"} />
+                <ContextRow {item} {agent} detail={detailOf(item)} nested showOrigin={false} showTokens={group.kind === "skills"} onOpen={onOpen(group.kind, item)} />
               {/if}
             {/each}
           {/each}
@@ -95,7 +97,7 @@
 
 <style>
   /* One step further than the names of the plugins, which line up at 32px. */
-  section { margin-bottom: 20px; --nested-indent: 48px; }
+  section { margin-bottom: 20px; scroll-margin-top: 16px; --nested-indent: 48px; }
   h3 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   h3 span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
   .none { margin: 0 2px; font-size: 12px; color: var(--color-text-muted); }

@@ -9,6 +9,8 @@
 - Discover also has MCP servers and plugins. Add an MCP server to several agents at once, after reviewing what will be written with keys covered. Browse the official plugins of Claude Code and Codex, see what each contains, and add or remove it with the agent's own command.
 - The Agents page starts with what needs attention for that agent, with the same number as on Home. Home also reports hooks that cannot work, and no longer marks every agent that uses a Skill with several versions.
 - A Skill now names the clients of an agent, such as APP or CLI, only when the agent has separate copies for them. The Manage page also marks folders that only some clients read, for example "CLI only".
+- On the Agents page, select any rule, Skill or MCP server to read it, including those from plugins and projects and those that are not available. Skills show all their files.
+- Numbers on Home now count what an agent can use, including what plugins bring, and match the Agents page. Selecting one opens that section. They also fill the whole card.
 - The MCP page can remove a server. Only that entry is deleted, and the file is backed up first.
 - CodeBuddy's separate MCP file for the command line is now listed when it exists.
 - Dashboard is now Home. It lists problems that need attention, such as broken Skill links, copies with different content, global rules that are out of sync and configuration files that cannot be read. Each one opens the page where you can fix it. Below, cards or a table show what each agent has. Choose the view in Settings.

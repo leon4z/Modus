@@ -59,10 +59,16 @@ pub(super) fn guarded(home: &Path, path: &Path) -> bool {
             .any(|name| path.starts_with(home.join(name)))
 }
 
-/// A path a plugin names in its own folder. Agents ignore one that leads out of it.
+/// A path a plugin names in its own folder. Agents ignore one that leads out of it. A link may,
+/// but not into a folder macOS guards.
 pub(super) fn inside(root: &Path, path: &str) -> Option<PathBuf> {
     let path = tidy(&root.join(path));
-    path.starts_with(tidy(root)).then_some(path)
+    let home = crate::platform::env::home_dir();
+    let leads_to_guarded = || {
+        let real = super::sources::real(&path);
+        real != path && guarded(&home, &real) && !guarded(&home, root)
+    };
+    (path.starts_with(tidy(root)) && !leads_to_guarded()).then_some(path)
 }
 
 pub(super) struct Project {

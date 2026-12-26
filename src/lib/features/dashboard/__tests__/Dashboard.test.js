@@ -22,7 +22,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import Dashboard from "$lib/features/dashboard/components/Dashboard.svelte";
-import { activeToolId, activeView, managedToolIds, tools } from "$lib/features/tools/index.js";
+import { activeToolId, activeView, managedToolIds, pendingSubTab, tools } from "$lib/features/tools/index.js";
 import { invalidateSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
 import { keepOverview, lastOverview } from "$lib/features/agents/index.js";
 import { activeSettingsTab, changeHomeView, focusedSettingsToolId } from "$lib/features/settings/index.js";
@@ -282,8 +282,20 @@ describe("Dashboard", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Codex: Skills 2" }));
 
-    expect(get(activeView)).toBe("skills");
+    expect([get(activeView), get(pendingSubTab)]).toEqual(["agents", "skills"]);
     expect(get(activeToolId)).toBe("codex");
+    await fireEvent.click(screen.getByRole("button", { name: "Codex: Config 1" }));
+    expect([get(activeView), get(pendingSubTab)]).toEqual(["config", "tool"]);
+  });
+
+  it("opens the pages themselves for an agent without a page of its own", async () => {
+    apiMocks.getDashboard.mockReset();
+    apiMocks.getDashboard.mockResolvedValue(dashboardData(["my-tool"]));
+    tools.set([{ id: "my-tool", name: "My Tool", detected: true }]);
+    managedToolIds.set(["my-tool"]);
+    render(Dashboard);
+    await fireEvent.click(await screen.findByRole("button", { name: "My Tool: Skills 2" }));
+    expect([get(activeView), get(pendingSubTab)]).toEqual(["skills", "tool"]);
   });
 
   it("shows nothing to handle when everything is in order", async () => {

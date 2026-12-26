@@ -1,6 +1,7 @@
 // Purpose: Read-only helpers shared by the agents' loading rules.
 
 use super::{ContextItem, LoadState, Origin, Reason};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -104,10 +105,28 @@ pub(super) fn item(name: impl Into<String>, path: &Path, origin: Origin) -> Cont
         state: LoadState::Active,
         reason: None,
         tokens: None,
+        definition: None,
     }
 }
 
 impl ContextItem {
+    pub(super) fn defined(mut self, definition: &serde_json::Value) -> Self {
+        self.definition = Some(definition.clone());
+        self
+    }
+
+    /// The server as its own file would write it.
+    pub(super) fn definition_text(&self) -> Option<String> {
+        let server = HashMap::from([(&self.name, self.definition.as_ref()?)]);
+        if self.path.ends_with(".toml") {
+            let table = HashMap::from([("mcp_servers", &server)]);
+            if let Ok(text) = toml::to_string_pretty(&table) {
+                return Some(text);
+            }
+        }
+        serde_json::to_string_pretty(&server).ok()
+    }
+
     pub(super) fn blocked(mut self, reason: Reason) -> Self {
         self.state = LoadState::Blocked;
         self.reason = Some(reason);

@@ -7,8 +7,9 @@
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { DocumentView } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { fileRows } from "$lib/shared/utils/fileRows.js";
   import { inspectSkill, readRemoteFile } from "../api/discover.js";
-  import { errorKey, fileRows, githubUrl } from "../domain/discover.js";
+  import { errorKey, githubUrl } from "../domain/discover.js";
 
   /**
    * `load` may answer twice: with the copy on this Mac, then with a newer one.

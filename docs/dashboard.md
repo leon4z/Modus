@@ -17,8 +17,8 @@ This list appears only when Modus finds a definite problem. Home never changes a
 
 ## Agents
 
-Home counts the rule files, Skills, MCP servers, hooks, plugins and configuration files Modus found for each agent. Select a number to open that page. Hooks and plugins open the [Agents page](./agents.md), as does selecting a built-in agent itself.
+Home counts the rules, Skills, MCP servers and hooks each agent can use, including those from plugins, along with its plugins and configuration files. For a built-in agent, the numbers match the [Agents page](./agents.md) without a project, and selecting one opens that section. **Config** opens the Config page. For an agent you added yourself, Home counts the files Modus found, and each number opens its own page.
 
 Choose **Cards** or **Table** under **Home view** in Settings. Both mark agents with a problem of their own, and the number matches the list at the top of that agent's page. Different versions of a Skill are not counted there, because each agent still works with the copy it has.
 
-A zero means Modus found no supported file on this Mac. The agent itself may still have the feature.
+A zero means Modus found nothing the agent can use in the supported files on this Mac. The agent itself may still have the feature.

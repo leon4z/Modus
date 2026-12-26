@@ -260,8 +260,13 @@ fn claude_plugins_bring_their_own_skills_and_servers() {
             is("mine", ON),
             is("docs", off(Reason::SameServer)),
             is("own", ON),
+            is("docs", off(Reason::PluginOff)),
+            is("own", off(Reason::PluginOff)),
         ]
     );
+    assert_eq!(context.mcp[4].plugin.as_deref(), Some("off"));
+    let found = super::commands::summary(context);
+    assert_eq!((found.skills, found.mcp, found.plugins), (1, 2, 2));
 }
 
 #[test]
@@ -288,6 +293,9 @@ fn claude_project_servers_wait_for_approval_and_never_leak_their_settings() {
         ]
     );
     assert!(!serde_json::to_string(&context).unwrap().contains("secret"));
+    let new = context.mcp.iter().find(|item| item.name == "new").unwrap();
+    let opened: serde_json::Value = serde_json::from_str(&new.definition_text().unwrap()).unwrap();
+    assert_eq!(opened["new"]["env"]["K"], "secret");
 }
 
 #[test]
@@ -796,7 +804,12 @@ fn plugins_bring_skills_servers_and_hooks_only_while_on() {
     );
     let context = home.agent("codebuddy", None);
     assert_eq!(plugins(&context), [("demo", false, 0)]);
-    assert!(context.skills.is_empty() && context.mcp.is_empty());
+    assert_eq!(
+        names(&context.skills),
+        [is("extra", off(Reason::PluginOff))]
+    );
+    assert_eq!(names(&context.mcp), [is("extra", off(Reason::PluginOff))]);
+    assert_eq!(context.mcp[0].plugin.as_deref(), Some("demo"));
     assert_eq!(
         hooks(&context),
         [runs("Stop", "extra", off(Reason::PluginOff))]
@@ -1010,5 +1023,90 @@ fn an_ignored_project_cannot_switch_off_personal_hooks() {
     assert_eq!(
         hooks(&home.agent("cursor", Some("app"))),
         [runs("Stop", "own", ON)]
+    );
+}
+
+#[test]
+fn an_opened_codex_server_reads_like_its_own_file() {
+    let home = Home::new();
+    home.repository("app")
+        .write(".codex/config.toml", "")
+        .write(
+            "app/.codex/config.toml",
+            "[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs\"]\n\n[mcp_servers.docs.env]\nKEY = \"value\"\n",
+        );
+    let context = home.codex(Some("app"));
+    let text = context.mcp[0].definition_text().unwrap();
+    let opened: toml::Value = toml::from_str(&text).unwrap();
+    let docs = &opened["mcp_servers"]["docs"];
+    assert_eq!(docs["command"].as_str(), Some("npx"));
+    assert_eq!(docs["env"]["KEY"].as_str(), Some("value"));
+}
+
+#[test]
+fn plugins_that_are_off_list_everything_they_would_bring() {
+    let home = Home::new();
+    let install = |name: &str| serde_json::json!([{ "installPath": home.root.join(name) }]);
+    let installed = serde_json::json!({ "plugins": { "kit@m": install("kit") } });
+    home.write(
+        ".claude/settings.json",
+        r#"{"enabledPlugins":{"kit@m":false}}"#,
+    )
+    .write(
+        ".claude/plugins/installed_plugins.json",
+        &installed.to_string(),
+    )
+    .write(
+        "kit/.claude-plugin/plugin.json",
+        r#"{"mcpServers":{"inline":{"command":"x"}}}"#,
+    )
+    .write(
+        "kit/.mcp.json",
+        r#"{"mcpServers":{"file":{"command":"y"}}}"#,
+    )
+    .write("kit/commands/ship.md", "Ship it")
+    .skill("kit/skills/build")
+    .skill(".claude/skills/own");
+    let claude = home.claude(None);
+    let unused = off(Reason::PluginOff);
+    assert_eq!(
+        names(&claude.skills),
+        [is("own", ON), is("build", unused), is("ship", unused)]
+    );
+    assert_eq!(
+        names(&claude.mcp),
+        [is("file", unused), is("inline", unused)]
+    );
+
+    let cache = ".codex/plugins/cache/m/kit/1";
+    home.write(
+        ".codex/config.toml",
+        "[plugins.\"kit@m\"]\nenabled = false\n\n[mcp_servers.docs]\ncommand = \"mine\"\n",
+    )
+    .write(&format!("{cache}/.codex-plugin/plugin.json"), "{}")
+    .write(
+        &format!("{cache}/.mcp.json"),
+        r#"{"mcpServers":{"docs":{"command":"theirs"}}}"#,
+    )
+    .skill(&format!("{cache}/skills/group/deep"));
+    let codex = home.codex(None);
+    assert_eq!(names(&codex.skills), [is("deep", unused)]);
+    assert_eq!(names(&codex.mcp), [is("docs", ON), is("docs", unused)]);
+    assert!(codex.mcp[1].definition_text().unwrap().contains("theirs"));
+}
+
+#[test]
+fn a_broken_link_in_a_plugin_that_is_off_stays_a_broken_link() {
+    let home = Home::new();
+    home.write(".gemini/config/plugins/kit/plugin.json", "{}")
+        .link("missing", ".gemini/config/plugins/kit/skills/gone")
+        .write(
+            ".gemini/config/config.json",
+            r#"{"plugins":{"kit":{"enabled":false}}}"#,
+        );
+    let context = home.agent("antigravity-2", None);
+    assert_eq!(
+        names(&context.skills),
+        [is("gone", off(Reason::BrokenLink))]
     );
 }

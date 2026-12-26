@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adapters::{DetectedTool, RuleFormat, RuleSource, ToolRegistry};
-use crate::domains::agents::{hooks_and_plugins, Extras};
+use crate::domains::agents::{overview, Overview};
 use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
@@ -35,39 +35,23 @@ pub(crate) fn get_dashboard_for_config(
             continue;
         }
 
-        let skill_count = if tool.detected {
-            available_skill_count(tool, &crate::platform::env::generic_skills_dir())
-        } else {
-            0
-        };
         let config_files = if tool.detected {
             list_config_files_for_config_domain(registry, tool.id.clone(), config)
         } else {
             vec![]
         };
         let config_count = config_files.len();
-        let rule_count = dashboard_rule_file_count(&tool.rule_sources);
-        let mcp_count = if tool.detected {
-            get_mcp_diagnostics_for_config_domain(registry, tool.id.clone(), config)
-                .servers
-                .len()
-        } else {
-            0
-        };
-
-        let extras = if tool.detected {
-            hooks_and_plugins(&tool.id)
-        } else {
-            Extras::default()
-        };
+        // The same numbers as on the agent's own page, plugins included.
+        let known = tool.detected.then(|| overview(registry, tool)).flatten();
+        let found = known.unwrap_or_else(|| file_counts(registry, tool, config));
 
         if tool.detected {
             detected_count += 1;
         }
-        total_rules += rule_count;
-        total_skills += skill_count;
+        total_rules += found.rules;
+        total_skills += found.skills;
         total_configs += config_count;
-        total_mcp += mcp_count;
+        total_mcp += found.mcp;
 
         stats.push(ToolStats {
             tool_id: tool.id.clone(),
@@ -75,13 +59,13 @@ pub(crate) fn get_dashboard_for_config(
             icon: tool.icon.clone(),
             detected: tool.detected,
             primary_config_health: tool.primary_config_health,
-            rule_count,
-            skill_count,
+            rule_count: found.rules,
+            skill_count: found.skills,
             config_count,
-            mcp_count,
-            hook_count: extras.hooks,
-            plugin_count: extras.plugins,
-            hook_problems: extras.hook_problems,
+            mcp_count: found.mcp,
+            hook_count: found.hooks,
+            plugin_count: found.plugins,
+            hook_problems: found.hook_problems,
             unreadable_files: unreadable_files(registry, tool, &config_files, config),
         });
     }
@@ -94,6 +78,25 @@ pub(crate) fn get_dashboard_for_config(
         total_mcp,
         detected_count,
     }
+}
+
+/// For agents whose loading rules Modus does not know.
+fn file_counts(
+    registry: &ToolRegistry,
+    tool: &DetectedTool,
+    config: &app_config::AppConfig,
+) -> Overview {
+    let mut found = Overview {
+        rules: dashboard_rule_file_count(&tool.rule_sources),
+        ..Overview::default()
+    };
+    if tool.detected {
+        found.skills = available_skill_count(tool, &crate::platform::env::generic_skills_dir());
+        found.mcp = get_mcp_diagnostics_for_config_domain(registry, tool.id.clone(), config)
+            .servers
+            .len();
+    }
+    found
 }
 
 fn unreadable_files(

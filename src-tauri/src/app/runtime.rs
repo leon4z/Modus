@@ -117,6 +117,7 @@ pub fn run() {
             commands::app_updates::restart_app_for_update,
             commands::agents::list_agent_projects,
             commands::agents::get_agent_context,
+            commands::agents::read_agent_server,
             commands::discover::discover_search,
             commands::discover::discover_open,
             commands::discover::discover_cancel,

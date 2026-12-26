@@ -23,11 +23,21 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     let mut context = AgentContext::default();
     let settings = Settings::load(home, project, &mut context);
     rules(home, project, &settings, &mut context);
-    let (plugins, summaries) = plugins(home, project, &settings);
+    let Plugins {
+        used: plugins,
+        unused,
+        summaries,
+    } = plugins(home, project, &settings);
     context.plugins = Some(summaries);
     context.hooks = Some(hooks(home, project, &settings, &plugins));
     skills(home, shared, project, &settings, &plugins, &mut context);
     mcp(home, project, &settings, &plugins, &mut context);
+    if !unused.is_empty() {
+        let mut found = AgentContext::default();
+        skills(home, shared, None, &settings, &unused, &mut found);
+        mcp(home, None, &settings, &unused, &mut found);
+        context.add_unused(found);
+    }
     if Path::new(MANAGED_DIR).exists() {
         for section in [
             Section::Rules,
@@ -38,16 +48,6 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
             context.unsure(section, UnknownReason::ManagedSettings);
         }
     }
-    context
-}
-
-/// Hooks and plugins only, for the home page.
-pub(super) fn extras(home: &Path) -> AgentContext {
-    let mut context = AgentContext::default();
-    let settings = Settings::load(home, None, &mut context);
-    let (plugins, summaries) = plugins(home, None, &settings);
-    context.hooks = Some(hooks(home, None, &settings, &plugins));
-    context.plugins = Some(summaries);
     context
 }
 
@@ -371,11 +371,13 @@ struct Plugin {
     manifest: Value,
 }
 
-fn plugins(
-    home: &Path,
-    project: Option<&Project>,
-    settings: &Settings,
-) -> (Vec<Plugin>, Vec<PluginSummary>) {
+struct Plugins {
+    used: Vec<Plugin>,
+    unused: Vec<Plugin>,
+    summaries: Vec<PluginSummary>,
+}
+
+fn plugins(home: &Path, project: Option<&Project>, settings: &Settings) -> Plugins {
     let installed = json(&home.join(".claude/plugins/installed_plugins.json"))
         .ok()
         .flatten()
@@ -388,7 +390,8 @@ fn plugins(
         .collect();
     chosen.sort();
     let mut summaries = Vec::new();
-    let plugins = chosen
+    let mut unused = Vec::new();
+    let used = chosen
         .into_iter()
         .filter_map(|(id, enabled)| {
             let installs = installed.get("plugins")?.get(&id)?.as_array()?;
@@ -409,21 +412,30 @@ fn plugins(
             let root = PathBuf::from(root);
             // Reading a folder macOS guards would raise a permission prompt.
             let chosen = project.is_some_and(|project| root.starts_with(&project.cwd));
-            if !enabled || (!chosen && guarded(home, &root)) {
+            if !chosen && guarded(home, &root) {
                 return None;
             }
             let manifest = json(&root.join(".claude-plugin/plugin.json"))
                 .ok()
                 .flatten()
                 .unwrap_or(Value::Null);
-            Some(Plugin {
+            let plugin = Plugin {
                 name,
                 root,
                 manifest,
-            })
+            };
+            if !enabled {
+                unused.push(plugin);
+                return None;
+            }
+            Some(plugin)
         })
         .collect();
-    (plugins, summaries)
+    Plugins {
+        used,
+        unused,
+        summaries,
+    }
 }
 
 // ── Hooks ──────────────────────────────────────────────────────────
@@ -749,7 +761,7 @@ fn mcp(
     let mut items = Vec::new();
     let mut add =
         |name: &str, server: &Value, path: &Path, origin: Origin, gate: Option<Reason>| {
-            let entry = item(name, path, origin);
+            let entry = item(name, path, origin).defined(server);
             items.push(if !names.insert(name.to_string()) {
                 entry.blocked(Reason::Overridden)
             } else if turned_off.iter().any(|off| off == name) {
@@ -798,7 +810,7 @@ fn mcp(
     }
     for plugin in plugins {
         for (name, server, path) in plugin_servers(plugin) {
-            let mut entry = item(&name, &path, Origin::Plugin);
+            let mut entry = item(&name, &path, Origin::Plugin).defined(&server);
             entry.plugin = Some(plugin.name.clone());
             let id = format!("plugin:{}:{name}", plugin.name);
             items.push(if turned_off.contains(&id) {
@@ -823,7 +835,9 @@ fn plugin_servers(plugin: &Plugin) -> Vec<(String, Value, PathBuf)> {
             found.push((name, server, path.clone()));
         }
     };
-    read(default.clone());
+    if inside(&plugin.root, ".mcp.json").is_some() {
+        read(default.clone());
+    }
     match plugin.manifest.get("mcpServers") {
         Some(Value::Object(inline)) => {
             let path = plugin.root.join(".claude-plugin/plugin.json");

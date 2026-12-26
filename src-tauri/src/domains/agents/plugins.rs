@@ -1,11 +1,11 @@
 // Purpose: Find the plugins an agent has, whether each one is on, and what it brings.
 
-use super::general::{at, config, strings, Scene};
+use super::general::{at, config, listed_servers, skill, skills_in, strings, Scene};
 use super::hooks::{Shape, Source};
 use super::profiles::Plugins;
 use super::projects::{tidy, Project};
-use super::sources::{self, document, entries, json};
-use super::{AgentContext, Hook, Origin, PluginSummary, Reason, Section};
+use super::sources::{self, document, entries, item, json};
+use super::{AgentContext, ContextItem, Hook, Origin, PluginSummary, Reason, Section};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -74,6 +74,27 @@ impl Plugin {
             .find_map(|path| json(&path).ok().flatten())
             .unwrap_or_default();
         plugin
+    }
+
+    /// Lists what a plugin that is off would bring.
+    pub fn list_unused(&self, context: &mut AgentContext) {
+        let of_plugin = |mut entry: ContextItem| {
+            entry.plugin = Some(self.summary.name.clone());
+            entry
+        };
+        let folders = self.skill_folders().into_iter().flat_map(skills_in);
+        let skills = folders.filter_map(|dir| skill(&dir, Origin::Plugin, false));
+        let (path, listed) = self.servers();
+        let servers = listed_servers(&listed).into_iter();
+        context.add_unused(AgentContext {
+            skills: skills.map(of_plugin).collect(),
+            mcp: servers
+                .map(|(name, server, _)| {
+                    of_plugin(item(name, &path, Origin::Plugin).defined(server))
+                })
+                .collect(),
+            ..AgentContext::default()
+        });
     }
 
     /// An unknown switch counts as on, because the plugin is installed.

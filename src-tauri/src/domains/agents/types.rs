@@ -1,8 +1,8 @@
 // Purpose: Response shapes for the read-only view of what an agent loads.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
     Personal,
@@ -61,7 +61,7 @@ pub enum Reason {
 pub struct ContextItem {
     pub name: String,
     pub description: String,
-    /// The file that defines the item. MCP entries never carry commands, addresses or keys.
+    /// The file that defines the item.
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_target: Option<String>,
@@ -73,6 +73,9 @@ pub struct ContextItem {
     pub reason: Option<Reason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<usize>,
+    /// How an MCP server is set up, keys included. It leaves only when the user opens the server.
+    #[serde(skip)]
+    pub(super) definition: Option<serde_json::Value>,
 }
 
 /// A command the agent runs by itself. It never carries keys or full addresses.
@@ -170,6 +173,22 @@ pub struct AgentContext {
 }
 
 impl AgentContext {
+    /// Adds what plugins that are off would bring, so it can be read before switching them on.
+    pub(super) fn add_unused(&mut self, found: AgentContext) {
+        let off = |item: ContextItem| {
+            if item.reason == Some(Reason::BrokenLink) {
+                item
+            } else {
+                item.blocked(Reason::PluginOff)
+            }
+        };
+        let brought = |item: &ContextItem| item.origin == Origin::Plugin;
+        self.skills
+            .extend(found.skills.into_iter().filter(brought).map(off));
+        self.mcp
+            .extend(found.mcp.into_iter().filter(brought).map(off));
+    }
+
     pub(super) fn unsure(&mut self, section: Section, reason: UnknownReason) {
         self.unknown.push(UnknownSource {
             section,

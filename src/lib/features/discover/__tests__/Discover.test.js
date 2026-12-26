@@ -19,7 +19,8 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 
 import DiscoverModule from "$lib/features/discover/components/DiscoverModule.svelte";
 import { CATALOG, CATEGORIES } from "$lib/features/discover/domain/catalog.js";
-import { existingCopies, fileRows, githubUrl, isAddress } from "$lib/features/discover/domain/discover.js";
+import { existingCopies, githubUrl, isAddress } from "$lib/features/discover/domain/discover.js";
+import { fileRows } from "$lib/shared/utils/fileRows.js";
 import { invalidateSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
 import { activeView, tools } from "$lib/features/tools/index.js";
 import { locale } from "$lib/shared/i18n/index.js";

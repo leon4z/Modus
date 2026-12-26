@@ -69,7 +69,7 @@
   }
 </script>
 
-<section>
+<section data-section={kind}>
   <h3>{$t(`agents.${kind}.title`)} <span>{summary}</span></h3>
   {#if listFull}<p class="full">{$t("agents.skills.list_full", { agent })}</p>{/if}
   {#if items.length || unknown.length}
@@ -102,7 +102,7 @@
         </div>
         {#if isOpen("blocked")}
           {#each split.blocked as item, index (index)}
-            <ContextRow {item} {agent} detail={blockedDetail(item)} nested action={actionFor(item)} />
+            <ContextRow {item} {agent} detail={blockedDetail(item)} nested onOpen={onOpen(kind, item)} action={actionFor(item)} />
           {/each}
         {/if}
       {/if}
@@ -116,7 +116,7 @@
 </section>
 
 <style>
-  section { margin-bottom: 20px; }
+  section { margin-bottom: 20px; scroll-margin-top: 16px; }
   h3 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   h3 span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
   .full { margin: 0 2px 8px; font-size: 12px; color: var(--color-warning); }

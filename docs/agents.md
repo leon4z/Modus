@@ -12,7 +12,7 @@ Without a project, the page shows what works everywhere. Choose a project to add
 
 - **Labels** show where each item comes from: Personal, Shared, Project, Parent folder, Plugin or Built-in.
 - **Hooks** lists the commands an agent runs by itself, and when. Modus never runs them. It points out scripts that are missing or cannot run, and commands that repeat. Keys and full web addresses are hidden.
-- **Plugins** lists each plugin, what it adds and whether it is on. Select one to unfold its Skills, MCP servers and hooks. They count in the totals of the other sections but are listed only here. Plugins that are off come last. A section is left out when an agent has no such feature.
+- **Plugins** lists each plugin, what it adds and whether it is on. Select one to unfold its Skills, MCP servers and hooks. They count in the totals of the other sections but are listed only here. Plugins that are off come last. You can read what they contain, but it does not count. A section is left out when an agent has no such feature.
 - **Manual only** means the agent will not choose the Skill on its own, but you can call it by name. **On demand** means the content loads when a matching file is used.
 - **Asks first** marks project content the agent may ask you to trust or approve. Modus cannot always see your answer.
 - **Not available** lists items with a known reason, such as a broken symlink, a server waiting for approval, or a Skill in a folder the agent does not read.
@@ -20,7 +20,9 @@ Without a project, the page shows what works everywhere. Choose a project to add
 
 Token counts are rough estimates for comparing sizes. For Claude Code, they do not include its built-in Skills.
 
-Your own Skills, rules and MCP servers open over this page, so closing one brings you back to the same place. To change a rule or an MCP server, choose **Edit in Rules** or **Edit in MCP**. Items from a project or plugin can be shown in Finder or opened in your text editor.
+Select a rule, Skill or MCP server to read it over this page. Closing it brings you back to the same place. This also works for items that are not available, except broken symlinks. An MCP server shows its settings exactly as saved, including keys, so take care when sharing your screen.
+
+To change your own rule or MCP server, choose **Edit in Rules** or **Edit in MCP**. Content from a project, a plugin or the agent itself is for reading only. Use the menu at the top to show it in Finder or open it in your text editor.
 
 ## Limits
 

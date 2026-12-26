@@ -132,16 +132,9 @@ pub(super) fn inspect(scene: &Scene, shared: &Path, personal: Personal) -> Agent
         plugins.as_deref().unwrap_or(&[]),
         &mut context,
     );
-    context.hooks = hooks(scene, plugins.as_deref().unwrap_or(&[]), &mut context);
-    context.plugins =
-        plugins.map(|plugins| plugins.into_iter().map(|plugin| plugin.summary).collect());
-    context
-}
-
-/// Hooks and plugins only, for the home page.
-pub(super) fn extras(scene: &Scene) -> AgentContext {
-    let mut context = AgentContext::default();
-    let plugins = plugins::installed(scene, &mut context);
+    for plugin in plugins.iter().flatten().filter(|plugin| !plugin.works()) {
+        plugin.list_unused(&mut context);
+    }
     context.hooks = hooks(scene, plugins.as_deref().unwrap_or(&[]), &mut context);
     context.plugins =
         plugins.map(|plugins| plugins.into_iter().map(|plugin| plugin.summary).collect());
@@ -328,7 +321,7 @@ fn gated(mut entry: ContextItem, reason: Option<Reason>) -> ContextItem {
 
 // ── Skills ─────────────────────────────────────────────────────────
 
-fn skill(dir: &Path, origin: Origin, manual: bool) -> Option<ContextItem> {
+pub(super) fn skill(dir: &Path, origin: Origin, manual: bool) -> Option<ContextItem> {
     let folder = file_name(dir);
     if dir.is_symlink() && !dir.exists() {
         return Some(item(folder, dir, origin).blocked(Reason::BrokenLink));
@@ -348,12 +341,21 @@ fn skill(dir: &Path, origin: Origin, manual: bool) -> Option<ContextItem> {
     Some(entry)
 }
 
-fn skill_folders(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn skill_folders(dir: &Path) -> Vec<PathBuf> {
     entries(dir)
         .into_iter()
         .filter(|(name, _)| !name.starts_with('.'))
         .map(|(_, path)| path)
         .collect()
+}
+
+/// A plugin may name one skill or a folder of them.
+pub(super) fn skills_in(dir: PathBuf) -> Vec<PathBuf> {
+    if dir.join("SKILL.md").is_file() {
+        vec![dir]
+    } else {
+        skill_folders(&dir)
+    }
 }
 
 fn skills(
@@ -414,12 +416,7 @@ fn skills(
     }
     for plugin in plugins.iter().filter(|plugin| plugin.works()) {
         for dir in plugin.skill_folders() {
-            let folders = if dir.join("SKILL.md").is_file() {
-                vec![dir]
-            } else {
-                skill_folders(&dir)
-            };
-            for dir in folders {
+            for dir in skills_in(dir) {
                 if let Some(mut entry) = add(&dir, Origin::Plugin) {
                     entry.plugin = Some(plugin.summary.name.clone());
                     found.push(entry);
@@ -432,8 +429,8 @@ fn skills(
 
 // ── MCP ────────────────────────────────────────────────────────────
 
-/// Names only. Commands, addresses and keys stay in the file.
-fn server_names(value: &Value) -> Vec<(String, bool)> {
+/// Name, definition and whether it is on.
+pub(super) fn listed_servers(value: &Value) -> Vec<(&String, &Value, bool)> {
     let on = |server: &Value| {
         server.get("enabled") != Some(&Value::Bool(false))
             && server.get("disabled") != Some(&Value::Bool(true))
@@ -443,7 +440,7 @@ fn server_names(value: &Value) -> Vec<(String, bool)> {
         .into_iter()
         .flatten()
         .filter(|(_, server)| server.is_object())
-        .map(|(name, server)| (name.clone(), on(server)))
+        .map(|(name, server)| (name, server, on(server)))
         .collect()
 }
 
@@ -476,8 +473,8 @@ fn servers(scene: &Scene, personal: &Personal, plugins: &[Plugin], context: &mut
                 };
                 let listed = source.keys.iter().find_map(|key| at(&file, key));
                 let Some(listed) = listed else { continue };
-                for (name, on) in server_names(listed) {
-                    let entry = item(name, &path, scene.origin(dir));
+                for (name, server, on) in listed_servers(listed) {
+                    let entry = item(name, &path, scene.origin(dir)).defined(server);
                     project.push(if on {
                         gated(entry, scene.gate(Section::Mcp))
                     } else {
@@ -505,8 +502,8 @@ fn servers(scene: &Scene, personal: &Personal, plugins: &[Plugin], context: &mut
     }
     for plugin in plugins.iter().filter(|plugin| plugin.works()) {
         let (path, listed) = plugin.servers();
-        for (name, on) in server_names(&listed) {
-            let mut entry = item(name, &path, Origin::Plugin);
+        for (name, server, on) in listed_servers(&listed) {
+            let mut entry = item(name, &path, Origin::Plugin).defined(server);
             entry.plugin = Some(plugin.summary.name.clone());
             found.push(if on {
                 entry

@@ -23,7 +23,7 @@
   });
 </script>
 
-<section>
+<section data-section="hooks">
   <h3>{$t("agents.hooks.title")} <span>{summary}</span></h3>
   {#if rows.length || unknown.length}
     <div class="item-list">
@@ -36,7 +36,7 @@
 </section>
 
 <style>
-  section { margin-bottom: 20px; }
+  section { margin-bottom: 20px; scroll-margin-top: 16px; }
   h3 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   h3 span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
   .none { margin: 0 2px; font-size: 12px; color: var(--color-text-muted); }

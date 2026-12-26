@@ -2,9 +2,9 @@
   // Purpose: One card per agent. A number opens its page, the rest of the card opens the agent.
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import { t } from "$lib/shared/i18n/index.js";
-  import { MAIN_COUNTS, MORE_COUNTS } from "../domain/agentCounts.js";
+  import { MAIN_COUNTS, MORE_COUNTS, placeOf } from "../domain/agentCounts.js";
 
-  /** @type {{ tools: any[], problems: Record<string, number>, hasPage: (toolId: string) => boolean, onOpen: (view: string, toolId: string) => void }} */
+  /** @type {{ tools: any[], problems: Record<string, number>, hasPage: (toolId: string) => boolean, onOpen: (toolId: string, view: string, section?: string) => void }} */
   let { tools, problems, hasPage, onOpen } = $props();
 </script>
 
@@ -16,7 +16,7 @@
       <div class="head">
         <ToolIcon toolId={tool.tool_id} size={28} />
         {#if opens}
-          <button type="button" class="name" onclick={() => onOpen("agents", tool.tool_id)}>{tool.tool_name}</button>
+          <button type="button" class="name" onclick={() => onOpen(tool.tool_id, "agents")}>{tool.tool_name}</button>
         {:else}
           <span class="name">{tool.tool_name}</span>
         {/if}
@@ -26,7 +26,7 @@
         {#each MAIN_COUNTS as count (count.field)}
           <button
             type="button" class="count" disabled={!tool[count.field]} aria-label={`${tool.tool_name}: ${$t(count.label)} ${tool[count.field] || 0}`}
-            onclick={() => onOpen(count.view, tool.tool_id)}
+            onclick={() => onOpen(tool.tool_id, ...placeOf(count, tool.tool_id))}
           ><strong>{tool[count.field] || 0}</strong><span>{$t(count.label)}</span></button>
         {/each}
       </div>
@@ -34,7 +34,7 @@
         {#each more as count (count.field)}
           <button
             type="button" aria-label={`${tool.tool_name}: ${$t(count.label)} ${tool[count.field]}`}
-            onclick={() => onOpen(count.view, tool.tool_id)}
+            onclick={() => onOpen(tool.tool_id, ...placeOf(count, tool.tool_id))}
           >{$t(count.label)} {tool[count.field]}</button>
         {/each}
       </div>
@@ -57,13 +57,14 @@
   button.name:focus-visible { outline: none; }
   button.name:focus-visible::after { box-shadow: var(--focus-ring); }
   .problems { flex: none; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); font-size: 11px; white-space: nowrap; }
-  .main { display: flex; gap: 4px; margin: 0 -8px; }
+  /* Both rows share three columns, so the numbers fill cards of any width and line up. */
+  .main, .more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 -8px; }
   .count, .more button { position: relative; z-index: 1; border: 0; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 11px; cursor: pointer; }
-  .count { display: flex; flex-direction: column; align-items: flex-start; min-width: 58px; padding: 4px 8px; border-radius: 8px; }
+  .count { display: flex; flex-direction: column; align-items: flex-start; padding: 4px 8px; border-radius: 8px; }
   .count strong { color: var(--color-text-main); font-size: 20px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
   .count:disabled { opacity: 0.4; pointer-events: none; }
-  .more { display: flex; flex-wrap: wrap; gap: 2px; min-height: 24px; margin: 0 -8px; }
-  .more button { padding: 3px 8px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+  .more { min-height: 24px; }
+  .more button { padding: 3px 8px; border-radius: 6px; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .count:hover, .more button:hover { background: var(--bg-active); color: var(--color-text-main); }
   @media (prefers-reduced-motion: reduce) { .card::before { transition: none; } }
 </style>

@@ -85,8 +85,11 @@
   }
 
   onMount(() => {
+    // Home names the section whose number was selected.
+    const section = $pendingSubTab;
     pendingSubTab.set(null);
     void loadProjects();
+    if (section) void tick().then(() => pageLoad).then(tick).then(() => content?.querySelector(`[data-section="${section}"]`)?.scrollIntoView({ block: "start" }));
   });
 
   $effect(() => {
@@ -131,14 +134,13 @@
     requestedSkill.set({ path: skillFolder(item), name: folderName(skillFolder(item)), tab, action });
   }
 
-  // Only the user's own files open. Everything else has a menu to find the file.
+  // The user's own skills open where they can be changed. Everything else opens for reading.
   /** @param {string} kind @param {any} item */
   function openerFor(kind, item) {
-    if (kind === "skills") {
-      const own = item.origin === "personal" || item.origin === "shared";
-      return own && item.path.endsWith("/SKILL.md") ? () => openSkill(item) : null;
-    }
-    return item.origin === "personal" ? () => (showing = { kind, item }) : null;
+    if (item.reason === "broken_link") return null;
+    const managed = kind === "skills" && (item.origin === "personal" || item.origin === "shared")
+      && item.path.endsWith("/SKILL.md") && !["nested", "missing_header"].includes(item.reason);
+    return managed ? () => openSkill(item) : () => (showing = { kind, item });
   }
 
   /** @param {any} item */
@@ -183,10 +185,11 @@
     return context.unknown.filter((/** @type {any} */ source) => source.section === section);
   }
 
-  /** @param {string} name */
-  function pluginContent(name) {
+  /** Two marketplaces may offer a plugin with the same name, told apart by their folders. @param {any} plugin */
+  function pluginContent({ name, path }) {
+    const alone = context.plugins.filter((/** @type {any} */ plugin) => plugin.name === name).length === 1;
     /** @param {any[]} items */
-    const of = (items) => items.filter((item) => item.plugin === name);
+    const of = (items) => items.filter((item) => item.plugin === name && (alone || item.path === path || item.path.startsWith(`${path}/`)));
     return { skills: of(context.skills), mcp: of(context.mcp), hooks: of(context.hooks || []) };
   }
 </script>
@@ -245,7 +248,7 @@
           <HookSection hooks={items} {fromPlugins} unknown={unknownFor("hooks")} agent={agent.name} />
         {/if}
         {#if context.plugins}
-          <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} />
+          <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={openerFor} />
         {/if}
       {/key}
       <p class="footnote">{$t("agents.footnote", { agent: agent.name })}</p>
@@ -254,7 +257,7 @@
 </div>
 
 {#if showing}
-  <ContextFileDialog kind={showing.kind} item={showing.item} {agent} onClose={() => (showing = null)} onEdit={editShown} />
+  <ContextFileDialog kind={showing.kind} item={showing.item} {agent} project={$agentProject} onClose={() => (showing = null)} onEdit={editShown} />
 {/if}
 
 <style>

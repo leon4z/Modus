@@ -896,6 +896,7 @@ function agentContextFixture(toolId, project) {
       ...(project ? [skill("site-copy", `${project}/.claude/skills`, "project")] : []),
       ...["workers", "queues", "email"].map((name) => skill(name, `${home}/.claude/plugins/cloud/skills`, "plugin", { plugin: "cloud" })),
       skill("shared-design", `${home}/.agents/skills`, "shared", { state: "blocked", reason: "shared_not_read", tokens: undefined }),
+      ...["review", "summarize"].map((name) => skill(name, `${home}/.claude/plugins/code-review/skills`, "plugin", { plugin: "code-review", state: "blocked", reason: "plugin_off", tokens: undefined })),
       entry("old-helper", `${home}/.claude/skills/old-helper`, "personal", { state: "blocked", reason: "broken_link" })],
     mcp: [entry("browser-tools", `${home}/.claude.json`, "personal"),
       entry("cloud", `${home}/.claude/plugins/cloud/.mcp.json`, "plugin", { plugin: "cloud" }),
@@ -1251,6 +1252,7 @@ const commandFixtures = {
     "/Users/visual/work/clients/mobile-app",
     "/Users/visual/work/site",
   ],
+  read_agent_server: ({ name } = {}) => JSON.stringify({ [name]: { command: "npx", args: ["-y", "@example/server"], env: { API_KEY: "demo-key" } } }, null, 2),
   get_agent_context: ({ toolId, project } = {}) => agentContextFixture(toolId, project),
   discover_search: () => [
     { repo: "anthropics/skills", skill: "pdf", name: "pdf", installs: 257305, taken: true },

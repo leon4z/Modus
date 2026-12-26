@@ -137,14 +137,10 @@
     void loadDashboard({ reason: "managed-tools-change" });
   });
 
-  /** @param {string} view @param {string | null | undefined} toolId */
-  function goToView(view, toolId) {
-    if (toolId) {
-      activeToolId.set(toolId);
-      pendingSubTab.set("tool");
-    } else {
-      pendingSubTab.set("default");
-    }
+  /** @param {string} toolId @param {string} view @param {string} [section] */
+  function goToView(toolId, view, section = "tool") {
+    activeToolId.set(toolId);
+    pendingSubTab.set(section);
     activeView.set(view);
   }
 

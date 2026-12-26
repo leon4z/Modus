@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn() }));
+const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn(), readAgentServer: vi.fn() }));
+const skillsApi = vi.hoisted(() => ({ listSkillFiles: vi.fn(), readSkillFile: vi.fn() }));
 const overviewApi = vi.hoisted(() => ({ getDashboard: vi.fn(), scanProblemSources: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
@@ -13,6 +14,7 @@ const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerC
 vi.mock("$lib/features/agents/api/agents.js", () => api);
 vi.mock("$lib/features/agents/api/overview.js", () => overviewApi);
 vi.mock("$lib/features/rules/api/rules.js", async (original) => ({ ...(await original()), ...rulesApi }));
+vi.mock("$lib/features/skills/api/skills.js", async (original) => ({ ...(await original()), ...skillsApi }));
 vi.mock("$lib/features/mcp/api/mcp.js", async (original) => ({ ...(await original()), ...mcpApi }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
@@ -93,14 +95,20 @@ describe("AgentsModule", () => {
     await waitFor(() => expect(api.getAgentContext).toHaveBeenLastCalledWith("codex", null));
   });
 
-  it("opens the user's own skills but keeps project skills read-only", async () => {
+  it("opens the user's own skills where they can change and project skills only for reading", async () => {
     api.getAgentContext.mockResolvedValue(context({ skills: [personal, fromProject] }));
     agentProject.set("/work/app");
     render(AgentsModule);
 
     await fireEvent.click(await screen.findByRole("button", { name: "Project app 1" }));
     await fireEvent.click(screen.getByRole("button", { name: "Personal 1" }));
-    expect(screen.queryByRole("button", { name: /^site/ })).not.toBeInTheDocument();
+    skillsApi.listSkillFiles.mockResolvedValue([]);
+    skillsApi.readSkillFile.mockResolvedValue("# Site");
+    await fireEvent.click(screen.getByRole("button", { name: /^site/ }));
+    const site = await screen.findByRole("dialog", { name: "site" });
+    expect(get(requestedSkill)).toBeNull();
+    expect(within(site).getByText("Claude Code · Project")).toBeVisible();
+    await fireEvent.click(within(site).getByRole("button", { name: /^Close/ }));
     await fireEvent.click(screen.getByRole("button", { name: /^tidy/ }));
     expect(get(activeView)).toBe("agents");
     expect(get(requestedSkill)).toEqual({ path: "/home/.claude/skills/tidy", name: "tidy", tab: "content", action: "" });
@@ -238,6 +246,72 @@ describe("AgentsModule", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Edit in MCP" }));
     expect(get(activeView)).toBe("mcp");
     expect(get(requestedServer)).toEqual({ toolId: "claude-code", path, name: "docs" });
+  });
+
+  it("reads what a plugin brings, keys included, without offering to change it", async () => {
+    skillsApi.listSkillFiles.mockResolvedValue([
+      { relative_path: "references", is_dir: true }, { relative_path: "SKILL.md", is_dir: false }, { relative_path: "references/api.md", is_dir: false },
+    ]);
+    skillsApi.readSkillFile.mockImplementation(async (_folder, path) => `Text of ${path}`);
+    api.readAgentServer.mockResolvedValue('{ "docs": { "env": { "KEY": "value-1" } } }');
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^cloud/ }));
+
+    await fireEvent.click(screen.getByRole("button", { name: /^workers/ }));
+    const skill = await screen.findByRole("dialog", { name: "workers" });
+    expect(await within(skill).findByText("Text of SKILL.md")).toBeVisible();
+    expect(within(skill).getByText("Claude Code · Provided by the cloud plugin")).toBeVisible();
+    await fireEvent.click(within(skill).getByRole("button", { name: /api\.md/ }));
+    expect(await within(skill).findByText("Text of references/api.md")).toBeVisible();
+    expect(skillsApi.readSkillFile).toHaveBeenLastCalledWith("/plugins/cloud/skills/workers", "references/api.md");
+    expect(within(skill).queryByRole("button", { name: /Edit/ })).toBeNull();
+    await fireEvent.click(within(skill).getByRole("button", { name: /^Close/ }));
+
+    await fireEvent.click(screen.getByRole("button", { name: /^docs/ }));
+    const server = await screen.findByRole("dialog", { name: "docs" });
+    await waitFor(() => expect(server.textContent).toContain("value-1"));
+    expect(api.readAgentServer).toHaveBeenCalledWith("claude-code", null, expect.objectContaining({ name: "docs", plugin: "cloud" }));
+    expect(within(server).queryByRole("button", { name: /Edit/ })).toBeNull();
+  });
+
+  it("opens what is not available, except broken links", async () => {
+    const off = { description: "", origin: "personal", state: "blocked" };
+    api.getAgentContext.mockResolvedValue(context({
+      skills: [{ ...off, name: "gone", path: "/home/.claude/skills/gone", reason: "broken_link" }],
+      mcp: [{ ...off, name: "notes", path: "/home/.claude.json", reason: "turned_off" }],
+    }));
+    mcpApi.listMcpConfigSources.mockResolvedValue([]);
+    render(AgentsModule);
+    for (const button of await screen.findAllByRole("button", { name: "Not available 1" })) await fireEvent.click(button);
+    expect(screen.queryByRole("button", { name: /^gone/ })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: /^notes/ }));
+    expect(await screen.findByRole("dialog", { name: "notes" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit in MCP" })).toBeVisible();
+  });
+
+  it("keeps two plugins with the same name apart", async () => {
+    api.getAgentContext.mockResolvedValue(context({
+      plugins: [{ name: "kit", path: "/a/kit", enabled: true, apps: 0 }, { name: "kit", path: "/b/kit", enabled: false, apps: 0 }],
+      skills: [{ ...plugin, name: "one", plugin: "kit", path: "/a/kit/skills/one/SKILL.md" }, { ...plugin, name: "two", plugin: "kit", path: "/b/kit/skills/two/SKILL.md", state: "blocked", reason: "plugin_off" }],
+      mcp: [],
+    }));
+    render(AgentsModule);
+    const [first, second] = await screen.findAllByRole("button", { name: "kit Skills 1" });
+    await fireEvent.click(first);
+    expect(screen.getByRole("button", { name: /^one/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^two/ })).toBeNull();
+    await fireEvent.click(second);
+    expect(screen.getByRole("button", { name: /^two/ })).toBeVisible();
+  });
+
+  it("starts at the section whose number was selected on Home", async () => {
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    pendingSubTab.set("skills");
+    render(AgentsModule);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts[0]).toHaveAttribute("data-section", "skills");
+    expect(get(pendingSubTab)).toBeNull();
   });
 
   it("says when a project folder cannot be opened", async () => {

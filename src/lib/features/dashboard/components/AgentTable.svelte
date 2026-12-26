@@ -3,9 +3,9 @@
   import { ChevronRight } from "lucide-svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import { t } from "$lib/shared/i18n/index.js";
-  import { MAIN_COUNTS, MORE_COUNTS } from "../domain/agentCounts.js";
+  import { MAIN_COUNTS, MORE_COUNTS, placeOf } from "../domain/agentCounts.js";
 
-  /** @type {{ tools: any[], problems: Record<string, number>, hasPage: (toolId: string) => boolean, onOpen: (view: string, toolId: string) => void }} */
+  /** @type {{ tools: any[], problems: Record<string, number>, hasPage: (toolId: string) => boolean, onOpen: (toolId: string, view: string, section?: string) => void }} */
   let { tools, problems, hasPage, onOpen } = $props();
 
   const COLUMNS = [...MAIN_COUNTS.map((count) => ({ ...count, main: true })), ...MORE_COUNTS.map((count) => ({ ...count, main: false }))];
@@ -28,7 +28,7 @@
             <div class="agent">
               <ToolIcon toolId={tool.tool_id} size={24} />
               {#if opens}
-                <button type="button" class="name" onclick={() => onOpen("agents", tool.tool_id)}>{tool.tool_name}</button>
+                <button type="button" class="name" onclick={() => onOpen(tool.tool_id, "agents")}>{tool.tool_name}</button>
               {:else}
                 <span class="name">{tool.tool_name}</span>
               {/if}
@@ -41,7 +41,7 @@
               {#if count}
                 <button
                   type="button" class="count" class:main={column.main} aria-label={`${tool.tool_name}: ${$t(column.label)} ${count}`}
-                  onclick={() => onOpen(column.view, tool.tool_id)}
+                  onclick={() => onOpen(tool.tool_id, ...placeOf(column, tool.tool_id))}
                 >{count}</button>
               {:else}
                 <span class="count zero" aria-label="0">–</span>
