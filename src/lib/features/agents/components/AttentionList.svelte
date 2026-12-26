@@ -5,8 +5,13 @@
   import { t } from "$lib/shared/i18n/index.js";
   import { groupProblems } from "../domain/attention.js";
 
-  /** @type {{ problems: any[], toolName: (id: string) => string, onOpen: (problem: any) => void, onIgnore: (problem: any) => void }} */
-  let { problems, toolName, onOpen, onIgnore } = $props();
+  /**
+   * `single` is for a page about one agent, where naming the agents involved adds nothing.
+   * @type {{ problems: any[], toolName: (id: string) => string, single?: boolean, onOpen: (problem: any) => void, onIgnore: (problem: any) => void }}
+   */
+  let { problems, toolName, single = false, onOpen, onIgnore } = $props();
+
+  const IGNORABLE = ["different_copies", "hooks"];
 
   let groups = $derived(groupProblems(problems));
   let expanded = $state(/** @type {Record<string, boolean>} */ ({}));
@@ -20,7 +25,25 @@
   }
 
   /** @param {any} problem */
+  function subject(problem) {
+    return problem.name || agents(problem.toolIds);
+  }
+
+  /** The page already says which agent it is. @param {any} problem */
+  function named(problem) {
+    return single && Boolean(problem.hooks);
+  }
+
+  /** @param {any} problem */
+  function hookDetail({ hooks }) {
+    if (hooks.length > 1) return $t("home.problem.hooks_detail", { count: hooks.length });
+    return $t(`agents.reason.${hooks[0].reason}`, { path: formatPath(hooks[0].missing || "") });
+  }
+
+  /** @param {any} problem */
   function detail(problem) {
+    if (problem.kind === "hooks") return hookDetail(problem);
+    if (single && ["broken_link", "rules"].includes(problem.kind)) return "";
     const key = problem.toolIds.length ? `home.problem.${problem.kind}_detail` : "home.problem.shared_detail";
     const versions = problem.count ? [$t("home.versions", { count: problem.count })] : [];
     return [...versions, $t(key, { agents: agents(problem.toolIds), path: formatPath(problem.path || "") })].join(" · ");
@@ -28,12 +51,12 @@
 </script>
 
 {#snippet actions(/** @type {any} */ problem)}
-  {#if problem.kind === "different_copies"}
-    <button type="button" class="ignore" aria-label={$t("home.action_for", { action: $t("home.action.ignore"), name: problem.name })} onclick={() => onIgnore(problem)}>{$t("home.action.ignore")}</button>
+  {#if IGNORABLE.includes(problem.kind)}
+    <button type="button" class="ignore" aria-label={$t("home.action_for", { action: $t("home.action.ignore"), name: subject(problem) })} onclick={() => onIgnore(problem)}>{$t("home.action.ignore")}</button>
   {/if}
   <button
     type="button" class="file-viewer-btn"
-    aria-label={problem.name ? $t("home.action_for", { action: $t(`home.action.${problem.kind}`), name: problem.name }) : undefined}
+    aria-label={problem.name || problem.hooks ? $t("home.action_for", { action: $t(`home.action.${problem.kind}`), name: subject(problem) }) : undefined}
     onclick={() => onOpen(problem)}
   >{$t(`home.action.${problem.kind}`)}</button>
 {/snippet}
@@ -53,7 +76,7 @@
           {#if expanded[group.kind]}
             {#each group.problems as problem (problem.key)}
               <div class="problem nested">
-                <div class="text"><span>{problem.name}</span> <small>{detail(problem)}</small></div>
+                <div class="text"><span>{subject(problem)}</span> <small>{detail(problem)}</small></div>
                 {@render actions(problem)}
               </div>
             {/each}
@@ -62,8 +85,8 @@
           <div class="problem">
             <TriangleAlert size={15} strokeWidth={1.8} />
             <div class="text">
-              <span>{group.grouped ? $t(`home.group.${group.kind}`, { count: 1 }) : $t(`home.problem.${group.kind}`, { agents: agents(first.toolIds) })}</span>
-              <small>{group.grouped ? `${first.name} · ${detail(first)}` : detail(first)}</small>
+              <span>{group.grouped && !named(first) ? $t(`home.group.${group.kind}`, { count: 1 }) : $t(`home.problem.${group.kind}`, { agents: agents(first.toolIds) })}</span>
+              <small>{group.grouped && !named(first) ? [subject(first), detail(first)].filter(Boolean).join(" · ") : detail(first)}</small>
             </div>
             {@render actions(first)}
           </div>

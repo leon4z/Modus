@@ -13,11 +13,12 @@
    *   kind: "rules" | "skills" | "mcp", items: any[], fromPlugins?: any[], unknown: any[], agent: string, projectName: string,
    *   hidesBuiltin?: boolean, listFull?: boolean, onOpen: (kind: string, item: any) => (() => void) | null,
    *   actionFor?: (item: any) => { label: string, run: () => void } | null,
+   *   compareFor?: (item: any) => (() => void) | null,
    * }}
    */
   let {
     kind, items, fromPlugins = [], unknown, agent, projectName, hidesBuiltin = false, listFull = false, onOpen,
-    actionFor = () => null,
+    actionFor = () => null, compareFor = () => null,
   } = $props();
 
   let split = $derived(splitItems(items));
@@ -75,15 +76,16 @@
     <div class="item-list">
       {#if kind === "skills"}
         {#each groups as group (group.key)}
+          {@const versions = group.items.filter(compareFor).length}
           <div class="group">
             <button type="button" aria-expanded={isOpen(group.key)} onclick={() => toggle(group.key)}>
-              <ChevronRight size={14} strokeWidth={1.8} />{groupTitle(group)} <span class="count">{group.items.length}</span>
+              <ChevronRight size={14} strokeWidth={1.8} />{groupTitle(group)} <span class="count">{group.items.length}{versions ? ` · ${$t("agents.versions.count", { count: versions })}` : ""}</span>
             </button>
             {#if group.tokens}<span class="tokens">{$t("agents.tokens_short", { count: formatTokens(group.tokens) })}</span>{/if}
           </div>
           {#if isOpen(group.key)}
             {#each group.items as item (item.path)}
-              <ContextRow {item} {agent} detail={usableDetail(item)} nested showOrigin={false} showTokens onOpen={onOpen(kind, item)} />
+              <ContextRow {item} {agent} detail={usableDetail(item)} nested showOrigin={false} showTokens onOpen={onOpen(kind, item)} onCompare={compareFor(item)} />
             {/each}
           {/if}
         {/each}

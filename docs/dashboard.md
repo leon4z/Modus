@@ -10,6 +10,7 @@ This list appears only when Modus finds a definite problem. Home never changes a
 | --- | --- |
 | A Skill's symlink is broken | Opens the Skill so you can remove the broken link. |
 | Skills with the same name have different content | Compares the copies. Choose **Ignore** to hide it until one of them changes. |
+| An agent's hook points to a missing script, a script without permission to run, or repeats another. | Opens that agent, where the hook is explained. Choose **Ignore** to hide it until its hooks change. |
 | Global rules are out of sync or were changed elsewhere | Opens Rules, where you can review the differences first. |
 | An agent's configuration folder is missing or cannot be read | Opens that agent in Settings. |
 | A configuration or MCP file cannot be read | Opens the file in Config or MCP. |
@@ -18,6 +19,6 @@ This list appears only when Modus finds a definite problem. Home never changes a
 
 Home counts the rule files, Skills, MCP servers, hooks, plugins and configuration files Modus found for each agent. Select a number to open that page. Hooks and plugins open the [Agents page](./agents.md), as does selecting a built-in agent itself.
 
-Choose **Cards** or **Table** under **Home view** in Settings. Agents with a problem listed above are marked in both.
+Choose **Cards** or **Table** under **Home view** in Settings. Both mark agents with a problem of their own, and the number matches the list at the top of that agent's page. Different versions of a Skill are not counted there, because each agent still works with the copy it has.
 
 A zero means Modus found no supported file on this Mac. The agent itself may still have the feature.

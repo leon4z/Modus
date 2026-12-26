@@ -848,6 +848,9 @@ function dashboardFixture() {
       mcp_count: index === 0 ? 2 : 0,
       hook_count: index === 0 ? 3 : 0,
       plugin_count: index === 1 ? 4 : 0,
+      hook_problems: getVisualVerificationState() === "home-problems" && tool.id === "claude-code"
+        ? [{ events: ["PostToolUse"], matcher: "Edit|Write", command: "node ~/.claude/hooks/format.js", path: "/Users/visual/.claude/settings.json",
+          origin: "personal", state: "blocked", reason: "script_missing", missing: "/Users/visual/.claude/hooks/format.js" }] : [],
       config_count: index === 2 ? 0 : 2,
       unreadable_files: getVisualVerificationState() === "home-problems" && index === 0
         ? [{ path: "/Users/visual/.codex/config.toml", view: "config" }] : [],

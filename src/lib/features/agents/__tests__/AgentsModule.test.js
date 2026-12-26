@@ -4,12 +4,14 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn() }));
+const overviewApi = vi.hoisted(() => ({ getDashboard: vi.fn(), scanProblemSources: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
 const rulesApi = vi.hoisted(() => ({ readRuleContent: vi.fn() }));
 const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn() }));
 
 vi.mock("$lib/features/agents/api/agents.js", () => api);
+vi.mock("$lib/features/agents/api/overview.js", () => overviewApi);
 vi.mock("$lib/features/rules/api/rules.js", async (original) => ({ ...(await original()), ...rulesApi }));
 vi.mock("$lib/features/mcp/api/mcp.js", async (original) => ({ ...(await original()), ...mcpApi }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
@@ -19,7 +21,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
-import { formatTokens, groupBySource, groupProjects, hasAgentPage } from "$lib/features/agents/index.js";
+import { formatTokens, groupBySource, groupProjects, hasAgentPage, keepOverview } from "$lib/features/agents/index.js";
 import { agentProject, recentProjects } from "$lib/features/agents/stores/agentProject.js";
 import { requestedServer } from "$lib/features/mcp/index.js";
 import { requestedRule } from "$lib/features/rules/index.js";
@@ -55,6 +57,9 @@ describe("AgentsModule", () => {
     activeToolId.set("claude-code");
     activeView.set("agents");
     localStorage.clear();
+    keepOverview(null);
+    overviewApi.getDashboard.mockResolvedValue({ tools: [] });
+    overviewApi.scanProblemSources.mockResolvedValue({ skills: [], ruleTargets: [] });
     recentProjects.set([]);
     agentProject.set(null);
     requestedSkill.set(null);
@@ -109,6 +114,43 @@ describe("AgentsModule", () => {
     expect(get(requestedSkill)).toMatchObject({ name: "shared-one", tab: "install", action: "add:claude-code" });
   });
 
+  it("starts with the problems of this agent and only those", async () => {
+    const tool = { detected: true, primary_config_health: "ok" };
+    overviewApi.getDashboard.mockResolvedValue({ tools: [
+      { ...tool, tool_id: "claude-code", hook_problems: [{ events: ["Stop"], command: "a", path: "/s.json", reason: "script_missing", missing: "/a.sh" }] },
+      { ...tool, tool_id: "codex", primary_config_health: "missing" },
+    ] });
+    overviewApi.scanProblemSources.mockResolvedValue({ ruleTargets: [], skills: [
+      { name: "gone", tool_statuses: [{ tool_id: "claude-code", status: "broken_symlink", path: "/home/.claude/skills/gone" }] },
+    ] });
+    render(AgentsModule);
+    expect(await screen.findByRole("heading", { name: "Needs attention 2" })).toBeInTheDocument();
+    expect(screen.getByText(/\/a\.sh/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Resolve gone" }));
+    expect(get(requestedSkill)).toMatchObject({ name: "gone", tab: "install" });
+    expect(get(activeView)).toBe("agents");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Ignore Claude Code" }));
+    expect(screen.getByRole("heading", { name: "Needs attention 1" })).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+    expect(await screen.findByText("The configuration folder for Codex is missing")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resolve gone" })).not.toBeInTheDocument();
+    expect(overviewApi.getDashboard).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks a skill with other versions without calling it a problem", async () => {
+    overviewApi.scanProblemSources.mockResolvedValue({ ruleTargets: [], skills: [{ name: "tidy", tool_statuses: [
+      { tool_id: "claude-code", status: "variant_installed_file", path: "/home/.claude/skills/tidy", content_hash: "a" },
+      { tool_id: "codex", status: "variant_installed_file", path: "/home/.codex/skills/tidy", content_hash: "b" },
+    ] }] });
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: "Personal 1 · 1 with other versions" }));
+    expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Compare tidy" }));
+    expect(get(requestedSkill)).toMatchObject({ name: "tidy", action: "compare" });
+  });
+
   it("lists what a plugin brings only with the plugin", async () => {
     api.getAgentContext.mockResolvedValue(context({
       plugins: [{ name: "old", path: "/plugins/old", enabled: false, apps: 0 }, { name: "cloud", path: "/plugins/cloud", enabled: true, apps: 1 }],
@@ -132,7 +174,7 @@ describe("AgentsModule", () => {
     render(AgentsModule);
     expect(await screen.findByRole("button", { name: "Plugin elsewhere 1" })).toBeInTheDocument();
     expect(screen.getAllByText(/problems 1/)).toHaveLength(2);
-    await fireEvent.click(screen.getByRole("button", { name: /^cloud/ }));
+    expect(screen.getByRole("button", { name: /^cloud/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Script not found: /work/x.sh")).toBeInTheDocument();
   });
 

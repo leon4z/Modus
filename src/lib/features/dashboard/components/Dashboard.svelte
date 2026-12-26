@@ -2,25 +2,29 @@
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import { RefreshCw } from "lucide-svelte";
   import { onDestroy, onMount } from "svelte";
-  import { getDashboard } from "$lib/features/dashboard/api/dashboard.js";
   import AgentCards from "./AgentCards.svelte";
   import AgentTable from "./AgentTable.svelte";
-  import AttentionList from "./AttentionList.svelte";
-  import { collectProblems, ignoreProblem, ignoredProblems } from "../domain/attention.js";
-  import { problemsByAgent } from "../domain/agentCounts.js";
-  import { homeSnapshot, keepHomeSnapshot } from "../stores/homeSnapshot.js";
-  import { hasAgentPage } from "$lib/features/agents/index.js";
-  import { getManagedRulesState } from "$lib/features/rules/index.js";
-  import { getSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
+  import {
+    AttentionList,
+    collectProblems,
+    getDashboard,
+    hasAgentPage,
+    ignoreProblem,
+    ignoredProblems,
+    keepOverview,
+    lastOverview,
+    openProblem,
+    problemsOf,
+    scanProblemSources,
+  } from "$lib/features/agents/index.js";
   import {
     activeView,
     activeToolId,
     pendingSubTab,
     managedToolIds,
-    loadTools,
     sortToolsByDisplayName,
   } from "$lib/features/tools/index.js";
-  import { activeSettingsTab, focusedSettingsToolId, homeView } from "$lib/features/settings/index.js";
+  import { homeView } from "$lib/features/settings/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import {
     beginModulePerformanceRun,
@@ -39,7 +43,7 @@
 
   let managedKey = $derived($managedToolIds.join("|"));
   let lastManagedKey = $managedToolIds.join("|");
-  const last = homeSnapshot(lastManagedKey);
+  const last = lastOverview(lastManagedKey);
   /** @type {any} */
   let data = $state.raw(last?.data || null);
   let loading = $state(!last);
@@ -51,18 +55,8 @@
   let ignored = $state(ignoredProblems());
   let allProblems = $derived(collectProblems({ tools: data?.tools || [], skills, ruleTargets }));
   let problems = $derived(allProblems.filter((problem) => !ignored.includes(problem.key)));
-  let agentProblems = $derived(problemsByAgent(problems));
+  let agentProblems = $derived(Object.fromEntries(visibleTools.map((tool) => [tool.tool_id, problemsOf(problems, tool.tool_id).length])));
   let request = 0;
-
-  // A failed scan reports nothing rather than guessing.
-  /** @param {boolean} force */
-  async function loadProblems(force) {
-    const [inventory, rules] = await Promise.all([
-      getSkillInventory({ force, ttl: 0 }).catch(() => null),
-      getManagedRulesState().catch(() => null),
-    ]);
-    return { skills: inventory?.skills || [], ruleTargets: rules?.targets || [] };
-  }
 
   /** @param {string} reason */
   function startDashboardRun(reason) {
@@ -90,10 +84,10 @@
     const run = startDashboardRun(options.reason || "entry");
     const current = ++request;
     const key = managedKey;
-    const scan = loadProblems(options.reason === "manual-refresh").then((found) => {
+    const scan = scanProblemSources(options.reason === "manual-refresh").then((found) => {
       if (current !== request) return;
       ({ skills, ruleTargets } = found);
-      if (data) keepHomeSnapshot({ managedKey: key, data, skills, ruleTargets });
+      if (data) keepOverview({ managedKey: key, data, skills, ruleTargets });
     });
     try {
       const res = await trackModulePerformanceRequest(run, "dashboard", () => getDashboard());
@@ -103,7 +97,7 @@
         return;
       }
       data = res;
-      keepHomeSnapshot({ managedKey: key, data, skills, ruleTargets });
+      keepOverview({ managedKey: key, data, skills, ruleTargets });
       setModulePerformanceCounters(run, dashboardCounters(res));
       markModulePerformance(run, "dashboard-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
       markModulePerformance(run, "dashboard-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -160,31 +154,9 @@
   }
 
   /** @param {any} problem */
-  function openProblem(problem) {
-    const [toolId] = problem.toolIds;
-    if (problem.kind === "rules") goToView("rules", null);
-    else if (problem.kind === "unreadable_file") goToView(problem.view, toolId);
-    else if (problem.kind.startsWith("config_")) void goToToolSettings(toolId);
-    else {
-      const compare = problem.kind === "different_copies";
-      requestedSkill.set({ path: problem.path, name: problem.skill, tab: "install", action: compare ? "compare" : "" });
-    }
-  }
-
-  /** @param {any} problem */
   function ignore(problem) {
     ignored = ignoreProblem(problem.key, allProblems);
   }
-
-  /** @param {string} toolId */
-  async function goToToolSettings(toolId) {
-    activeToolId.set(toolId);
-    activeSettingsTab.set("tools");
-    focusedSettingsToolId.set(toolId);
-    activeView.set("settings");
-    await loadTools().catch(() => {});
-  }
-
 </script>
 
 <div class="view-panel dashboard">

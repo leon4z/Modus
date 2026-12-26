@@ -37,7 +37,7 @@
   }
 </script>
 
-<div class="row" class:nested class:off={hook.state === "blocked" && !isHookProblem(hook)}>
+<div class="row" data-hook-problem={isHookProblem(hook) || undefined} class:nested class:off={hook.state === "blocked" && !isHookProblem(hook)}>
   <div class="body">
     <span class="name" title={hook.events.length > SHOWN_EVENTS ? allEvents(hook) : undefined}>{title(hook)}</span>
     <span class="detail">

@@ -99,6 +99,16 @@ pub struct Hook {
     pub(super) exact: u64,
 }
 
+impl Hook {
+    /// Something the user can fix, unlike a hook that is only switched off.
+    pub(super) fn is_problem(&self) -> bool {
+        matches!(
+            self.reason,
+            Some(Reason::ScriptMissing | Reason::ScriptNotExecutable | Reason::SameHook)
+        )
+    }
+}
+
 /// An installed plugin. `name` matches `ContextItem::plugin` on everything it brings.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PluginSummary {

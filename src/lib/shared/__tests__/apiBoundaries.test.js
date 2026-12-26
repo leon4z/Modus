@@ -8,7 +8,7 @@ vi.mock("$lib/shared/api/invoke.js", () => ({
 
 import { getAgentContext, listAgentProjects } from "$lib/features/agents/index.js";
 import { listConfigFiles, readConfigFile, saveConfigFile } from "$lib/features/config/api/config.js";
-import { getDashboard } from "$lib/features/dashboard/api/dashboard.js";
+import { getDashboard } from "$lib/features/agents/api/overview.js";
 import {
   exportApplicationLogs,
   exportModulePerformanceLogs,

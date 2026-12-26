@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectProblems } from "$lib/features/dashboard/domain/attention.js";
+import { collectProblems, problemsOf } from "$lib/features/agents/index.js";
 
 /** @param {any[]} problems */
 const kinds = (problems) => problems.map((problem) => problem.kind);
@@ -12,6 +12,22 @@ describe("home problems", () => {
     }];
     const [problem] = collectProblems({ tools: [], skills, ruleTargets: [] });
     expect(problem).toMatchObject({ kind: "broken_link", skill: "old", path: "/codex/old", toolIds: ["codex", "claude-code"] });
+  });
+
+  it("counts a broken link for its owner only, and not one in the shared folder", () => {
+    const shared = { path: "/shared/old", status: "broken_symlink", path_origin: "generic" };
+    const skills = [{
+      name: "old",
+      shared_sources: [shared],
+      tool_statuses: [
+        { tool_id: "codex", sources: [shared, { path: "/codex/old", status: "broken_symlink" }] },
+        { tool_id: "kiro", sources: [shared] },
+      ],
+    }];
+    const problems = collectProblems({ tools: [], skills, ruleTargets: [] });
+    expect(problems).toHaveLength(1);
+    expect(problemsOf(problems, "codex")).toHaveLength(1);
+    expect(problemsOf(problems, "kiro")).toEqual([]);
   });
 
   it("does not report copies with equal content", () => {

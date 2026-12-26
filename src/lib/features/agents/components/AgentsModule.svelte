@@ -1,22 +1,27 @@
 <script>
   // Purpose: Show what one agent loads, with or without a project, without changing any file.
   import { RefreshCw } from "lucide-svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
-  import { activeToolId, activeView, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeToolId, activeView, managedToolIds, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { requestedSkill } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { requestedServer } from "$lib/features/mcp/index.js";
   import { requestedRule } from "$lib/features/rules/index.js";
+  import AttentionList from "./AttentionList.svelte";
   import ContextFileDialog from "./ContextFileDialog.svelte";
   import ContextSection from "./ContextSection.svelte";
   import HookSection from "./HookSection.svelte";
   import PluginSection from "./PluginSection.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
+  import { getDashboard, scanProblemSources } from "../api/overview.js";
   import { folderName, hasAgentPage, skillFolder } from "../domain/agentContext.js";
+  import { collectProblems, ignoreProblem, ignoredProblems, problemsOf } from "../domain/attention.js";
   import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
+  import { compareCopies, openProblem } from "../stores/openProblem.js";
+  import { keepOverview, lastOverview } from "../stores/overview.js";
 
   let agents = $derived($managedTools.filter((tool) => hasAgentPage(tool.id)));
   let agent = $derived(agents.find((tool) => tool.id === $activeToolId) || agents[0] || null);
@@ -29,8 +34,20 @@
   let refreshing = $state(false);
   let projects = $state(/** @type {string[]} */ ([]));
   let request = 0;
+  let pageLoad = Promise.resolve();
   /** @type {any} */
   let showing = $state.raw(null);
+
+  let managedKey = $derived($managedToolIds.join("|"));
+  let overview = $state.raw(lastOverview($managedToolIds.join("|")));
+  let overviewRequest = 0;
+  let ignored = $state(ignoredProblems());
+  let allProblems = $derived(overview
+    ? collectProblems({ tools: overview.data.tools, skills: overview.skills, ruleTargets: overview.ruleTargets }) : []);
+  let problems = $derived(allProblems.filter((problem) => !ignored.includes(problem.key)));
+  // The same list Home counts on the card of this agent, whatever project is chosen here.
+  let agentProblems = $derived(problemsOf(problems, agentId));
+  let differing = $derived(new Map(problems.flatMap((problem) => (problem.paths || []).map((/** @type {string} */ path) => [path, problem]))));
 
   /** @param {string} toolId @param {string | null} project */
   async function load(toolId, project) {
@@ -50,6 +67,19 @@
     }
   }
 
+  /** Reads every agent, so it follows what the page itself needs. @param {string} key @param {boolean} [force] */
+  async function loadOverview(key, force = false) {
+    const current = ++overviewRequest;
+    try {
+      const [data, sources] = await Promise.all([getDashboard(), scanProblemSources(force)]);
+      if (current !== overviewRequest) return;
+      overview = { managedKey: key, data, ...sources };
+      keepOverview(overview);
+    } catch (cause) {
+      console.error("Agent problems error:", cause);
+    }
+  }
+
   async function loadProjects() {
     projects = await listAgentProjects().catch(() => projects);
   }
@@ -63,14 +93,24 @@
     if (!agentId) return;
     context = null;
     showing = null;
-    void load(agentId, $agentProject);
+    pageLoad = load(agentId, $agentProject);
+  });
+
+  $effect(() => {
+    const key = managedKey;
+    untrack(() => {
+      overview = lastOverview(key);
+      void pageLoad.then(() => { if (key === managedKey) return loadOverview(key); });
+    });
+    // An answer that arrives after leaving must not replace what a later visit has kept.
+    return () => { overviewRequest += 1; };
   });
 
   export async function refreshModule() {
     if (refreshing || !agentId) return;
     refreshing = true;
     try {
-      await Promise.all([load(agentId, $agentProject), loadProjects()]);
+      await Promise.all([load(agentId, $agentProject).then(() => loadOverview(managedKey, true)), loadProjects()]);
     } finally {
       setTimeout(() => (refreshing = false), 400);
     }
@@ -110,6 +150,22 @@
       return { label: $t("agents.action.resolve"), run: () => openSkill(item, "install") };
     }
     return null;
+  }
+
+  /** @param {any} item */
+  function compareFor(item) {
+    const problem = differing.get(skillFolder(item));
+    return problem ? () => compareCopies(problem) : null;
+  }
+
+  /** @type {HTMLElement | null} */
+  let content = $state(null);
+
+  /** @param {any} problem */
+  async function resolve(problem) {
+    if (problem.kind !== "hooks") return openProblem(problem);
+    await tick();
+    content?.querySelector("[data-hook-problem]")?.scrollIntoView({ block: "center" });
   }
 
   /** Whether the plugin list shows it. Anything else must stay visible in its own section. @param {any} item */
@@ -163,7 +219,7 @@
     </div>
   {/if}
 
-  <div class="view-scroll-content">
+  <div class="view-scroll-content" bind:this={content}>
     {#if !agent}
       <PrimaryState message={$t("agents.unsupported")} detail={$t("agents.unsupported_detail")} />
     {:else if error}
@@ -171,11 +227,17 @@
     {:else if !context}
       <PrimaryState message={$t("common.loading")} />
     {:else}
+      {#if agentProblems.length}
+        <AttentionList
+          problems={agentProblems} toolName={() => agent.name} single onOpen={resolve}
+          onIgnore={(problem) => (ignored = ignoreProblem(problem.key, allProblems))}
+        />
+      {/if}
       {#key `${agentId}:${$agentProject}`}
         <ContextSection kind="rules" items={context.rules} unknown={unknownFor("rules")} agent={agent.name} {projectName} onOpen={openerFor} />
         <ContextSection
           kind="skills" {...apart(context.skills)} unknown={unknownFor("skills")} agent={agent.name} {projectName}
-          hidesBuiltin={agentId === "claude-code"} listFull={context.skillListFull} onOpen={openerFor} actionFor={skillAction}
+          hidesBuiltin={agentId === "claude-code"} listFull={context.skillListFull} onOpen={openerFor} actionFor={skillAction} {compareFor}
         />
         <ContextSection kind="mcp" {...apart(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName} onOpen={openerFor} />
         {#if context.hooks}

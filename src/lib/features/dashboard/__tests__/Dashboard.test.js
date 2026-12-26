@@ -14,7 +14,7 @@ const skillsApiMocks = vi.hoisted(() => ({ scanSkillInventory: vi.fn() }));
 
 vi.mock("$lib/features/rules/api/rules.js", async (original) => ({ ...(await original()), ...rulesApiMocks }));
 vi.mock("$lib/features/skills/api/skills.js", async (original) => ({ ...(await original()), ...skillsApiMocks }));
-vi.mock("$lib/features/dashboard/api/dashboard.js", () => apiMocks);
+vi.mock("$lib/features/agents/api/overview.js", async (original) => ({ ...(await original()), ...apiMocks }));
 vi.mock("$lib/features/tools/api/tools.js", () => toolApiMocks);
 vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
   const mod = await import("../../../../test/stubs/EmptyStub.svelte");
@@ -24,7 +24,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 import Dashboard from "$lib/features/dashboard/components/Dashboard.svelte";
 import { activeToolId, activeView, managedToolIds, tools } from "$lib/features/tools/index.js";
 import { invalidateSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
-import { homeSnapshot, keepHomeSnapshot } from "$lib/features/dashboard/stores/homeSnapshot.js";
+import { keepOverview, lastOverview } from "$lib/features/agents/index.js";
 import { activeSettingsTab, changeHomeView, focusedSettingsToolId } from "$lib/features/settings/index.js";
 import {
   modulePerformanceSummaries,
@@ -70,7 +70,7 @@ describe("Dashboard", () => {
     locale.set("en");
     localStorage.clear();
     changeHomeView("cards");
-    keepHomeSnapshot(null);
+    keepOverview(null);
     requestedSkill.set(null);
     invalidateSkillInventory();
     rulesApiMocks.getManagedRulesState.mockResolvedValue({ targets: [] });
@@ -159,7 +159,7 @@ describe("Dashboard", () => {
     await screen.findByRole("button", { name: "Codex: Skills 2" });
     finish({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], skill_count: 9 }] });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(homeSnapshot("codex")?.data.tools[0].skill_count).toBe(2);
+    expect(lastOverview("codex")?.data.tools[0].skill_count).toBe(2);
   });
 
   it("does not reuse contents of other agents", async () => {
@@ -173,7 +173,8 @@ describe("Dashboard", () => {
   });
 
   it("lists agents as cards or as a table, with the problems of each", async () => {
-    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b")] });
+    apiMocks.getDashboard.mockReset();
+    apiMocks.getDashboard.mockResolvedValue({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], primary_config_health: "missing" }] });
     render(Dashboard);
     expect(await screen.findByText("1 to handle")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -182,6 +183,40 @@ describe("Dashboard", () => {
     expect(row).toHaveTextContent("Codex");
     expect(row).toHaveTextContent("1 to handle");
     expect(localStorage.getItem("modus.home.view")).toBe("table");
+  });
+
+  it("mentions different versions once, without marking the agents that use them", async () => {
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b")] });
+    render(Dashboard);
+    expect(await screen.findByText("Skills with different versions: 1")).toBeInTheDocument();
+    expect(screen.queryByText(/to handle/)).not.toBeInTheDocument();
+  });
+
+  it("reports hooks that cannot work until they are ignored or change", async () => {
+    /** @param {string} missing */
+    const broken = (missing) => ({
+      ...dashboardData(["codex"]),
+      tools: [{ ...dashboardData(["codex"]).tools[0], hook_problems: [
+        { events: ["Stop"], command: missing, path: "/hooks.json", origin: "personal", state: "blocked", reason: "script_missing", missing },
+      ] }],
+    });
+    apiMocks.getDashboard.mockReset();
+    apiMocks.getDashboard.mockResolvedValue(broken("/a.sh"));
+    render(Dashboard);
+    expect(await screen.findByText("Agents with hook problems: 1")).toBeInTheDocument();
+    expect(screen.getByText(/Codex · .*\/a\.sh/)).toBeInTheDocument();
+    expect(screen.getByText("1 to handle")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Review Codex" }));
+    expect(get(activeView)).toBe("agents");
+    expect(get(activeToolId)).toBe("codex");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Ignore Codex" }));
+    expect(screen.queryByText("1 to handle")).not.toBeInTheDocument();
+    cleanup();
+    keepOverview(null);
+    apiMocks.getDashboard.mockResolvedValue(broken("/b.sh"));
+    render(Dashboard);
+    expect(await screen.findByText("1 to handle")).toBeInTheDocument();
   });
 
   it("lists agents alphabetically", async () => {

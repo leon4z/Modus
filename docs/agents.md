@@ -8,6 +8,8 @@ Without a project, the page shows what works everywhere. Choose a project to add
 
 ## Read the results
 
+**Needs attention** comes first when something is wrong with this agent, with the same number and buttons as on [Home](./dashboard.md). It covers what works everywhere, not the chosen project. A Skill marked **Other versions** has copies with different content elsewhere. Select the label to compare them.
+
 - **Labels** show where each item comes from: Personal, Shared, Project, Parent folder, Plugin or Built-in.
 - **Hooks** lists the commands an agent runs by itself, and when. Modus never runs them. It points out scripts that are missing or cannot run, and commands that repeat. Keys and full web addresses are hidden.
 - **Plugins** lists each plugin, what it adds and whether it is on. Select one to unfold its Skills, MCP servers and hooks. They count in the totals of the other sections but are listed only here. Plugins that are off come last. A section is left out when an agent has no such feature.

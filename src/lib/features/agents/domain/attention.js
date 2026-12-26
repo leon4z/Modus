@@ -1,4 +1,4 @@
-// Purpose: Collect the certain problems the home page can send the user to fix.
+// Purpose: Collect the certain problems Home and Agents can send the user to fix.
 import { classifyRuleIssues } from "$lib/features/rules/index.js";
 import { entryMode, sharedEntries, skillEntries } from "$lib/features/skills/index.js";
 
@@ -20,6 +20,8 @@ function allEntries(skill) {
 function skillProblems(skill) {
   const problems = [];
   const broken = allEntries(skill).filter(({ entry }) => entryMode(entry) === "broken");
+  // A link in the shared folder belongs to no single agent, whoever reads it.
+  const own = broken.filter(({ entry }) => (entry.pathOrigin || entry.path_origin) !== "generic");
   if (broken.length) {
     problems.push({
       kind: "broken_link",
@@ -28,13 +30,16 @@ function skillProblems(skill) {
       name: skill.display_name || skill.name,
       path: broken[0].entry.path,
       toolIds: [...new Set(broken.map((item) => item.toolId).filter(Boolean))],
+      agentIds: [...new Set(own.map((item) => item.toolId).filter(Boolean))],
     });
   }
   const copies = new Map();
+  const paths = new Set();
   for (const { entry, toolId: id } of allEntries(skill)) {
     const hash = entry.contentHash || entry.content_hash;
     if (!hash || !["direct", "link", "local"].includes(entryMode(entry))) continue;
     copies.set(hash, [...(copies.get(hash) || []), id]);
+    paths.add(entry.path);
   }
   if (copies.size > 1) {
     problems.push({
@@ -44,10 +49,18 @@ function skillProblems(skill) {
       name: skill.display_name || skill.name,
       path: "",
       count: copies.size,
+      paths: [...paths],
       toolIds: [...new Set([...copies.values()].flat().filter(Boolean))],
+      // Every agent still works with the copy it has, so it is no problem of any of them.
+      agentIds: [],
     });
   }
   return problems;
+}
+
+/** @param {any} hook */
+function hookKey(hook) {
+  return [hook.reason, hook.path, hook.events.join(), hook.matcher, hook.command].join("|");
 }
 
 /** @param {any} tool */
@@ -58,6 +71,10 @@ function toolProblems(tool) {
   }
   for (const file of tool.unreadable_files || []) {
     problems.push({ kind: "unreadable_file", key: `file:${file.path}`, toolIds: [tool.tool_id], path: file.path, view: file.view });
+  }
+  const hooks = tool.hook_problems || [];
+  if (hooks.length) {
+    problems.push({ kind: "hooks", key: `hooks:${tool.tool_id}:${hooks.map(hookKey).sort().join("\n")}`, toolIds: [tool.tool_id], hooks });
   }
   return problems;
 }
@@ -77,7 +94,12 @@ export function collectProblems({ tools, skills, ruleTargets }) {
   ];
 }
 
-const GROUPED_KINDS = ["broken_link", "different_copies"];
+/** What is wrong with one agent itself. Its mark on Home and its own page both show exactly these. @param {any[]} problems @param {string} agentId */
+export function problemsOf(problems, agentId) {
+  return problems.filter((problem) => (problem.agentIds || problem.toolIds).includes(agentId));
+}
+
+const GROUPED_KINDS = ["broken_link", "different_copies", "hooks"];
 
 /**
  * Problems of the same kind share one row, placed where the first of them was.
@@ -107,7 +129,7 @@ export function ignoredProblems() {
 }
 
 /**
- * The key holds the content hashes, so a changed copy is reported again.
+ * The key holds what was wrong, such as the content hashes, so a change is reported again.
  * @param {string} key @param {any[]} problems
  */
 export function ignoreProblem(key, problems) {

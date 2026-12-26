@@ -544,6 +544,28 @@ fn claude_hooks_come_from_settings_and_working_plugins() {
 }
 
 #[test]
+fn home_hears_about_hooks_that_need_fixing_but_not_about_those_switched_off() {
+    let home = Home::new();
+    let gone = home.root.join("gone.sh").to_string_lossy().to_string();
+    let settings = |off: bool| {
+        serde_json::json!({ "disableAllHooks": off, "hooks": { "Stop": [
+            { "hooks": [{ "type": "command", "command": gone }] },
+            { "hooks": [{ "type": "command", "command": "say hi" }] },
+        ] } })
+        .to_string()
+    };
+    home.write(".claude/settings.json", &settings(false));
+    let found = super::commands::summary(home.claude(None));
+    assert_eq!(found.hooks, 1);
+    assert_eq!(found.hook_problems.len(), 1);
+    assert_eq!(found.hook_problems[0].reason, Some(Reason::ScriptMissing));
+
+    home.write(".claude/settings.json", &settings(true));
+    let found = super::commands::summary(home.claude(None));
+    assert_eq!((found.hooks, found.hook_problems.len()), (0, 0));
+}
+
+#[test]
 fn codex_hooks_wait_until_each_command_is_approved() {
     let home = Home::new();
     home.repository("app")

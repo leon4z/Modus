@@ -1,7 +1,7 @@
 // Purpose: Tauri command adapters for the read-only agent view.
 
 use super::general::{self, Personal, Scene};
-use super::{claude_code, codex, profiles, projects, AgentContext, LoadState, Origin};
+use super::{claude_code, codex, profiles, projects, AgentContext, Hook, LoadState, Origin};
 use crate::adapters::{DetectedTool, RuleFormat, ToolRegistry};
 use crate::domains::mcp::list_mcp_config_sources_domain;
 use crate::domains::skills::{detected_tool_can_read_shared_skills, list_detected_tool_skills};
@@ -95,23 +95,36 @@ fn skills(tool: &DetectedTool, shared: &Path) -> Vec<(PathBuf, Origin)> {
         .collect()
 }
 
-/// How many hooks work and how many plugins are installed, without a project.
-pub(crate) fn hook_and_plugin_counts(tool_id: &str) -> (usize, usize) {
+/// What the home page says about an agent's hooks and plugins, without a project.
+#[derive(Default)]
+pub(crate) struct Extras {
+    /// Hooks that run.
+    pub hooks: usize,
+    pub plugins: usize,
+    pub hook_problems: Vec<Hook>,
+}
+
+pub(crate) fn hooks_and_plugins(tool_id: &str) -> Extras {
     let home = env::home_dir();
     let context = match tool_id {
         "claude-code" => claude_code::extras(&home),
         "codex" => codex::extras(&home),
         id => match profiles::profile(id) {
             Some(profile) => general::extras(&Scene::new(&home, profile, None)),
-            None => return (0, 0),
+            None => return Extras::default(),
         },
     };
+    summary(context)
+}
+
+pub(super) fn summary(context: AgentContext) -> Extras {
     let hooks = context.hooks.unwrap_or_default();
-    (
-        hooks
+    Extras {
+        hooks: hooks
             .iter()
             .filter(|hook| hook.state != LoadState::Blocked)
             .count(),
-        context.plugins.map_or(0, |plugins| plugins.len()),
-    )
+        plugins: context.plugins.map_or(0, |plugins| plugins.len()),
+        hook_problems: hooks.into_iter().filter(Hook::is_problem).collect(),
+    }
 }

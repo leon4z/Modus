@@ -9,10 +9,10 @@
   /**
    * @type {{
    *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean,
-   *   onOpen?: (() => void) | null, action?: { label: string, run: () => void } | null,
+   *   onOpen?: (() => void) | null, onCompare?: (() => void) | null, action?: { label: string, run: () => void } | null,
    * }}
    */
-  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, onOpen = null, action = null } = $props();
+  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, onOpen = null, onCompare = null, action = null } = $props();
 </script>
 
 {#snippet text()}
@@ -33,6 +33,11 @@
   {:else if item.state === "active" && item.reason}
     <Tooltip label={$t(`agents.reason.${item.reason}`, { agent })} placement="left">
       <span class="tag warning">{$t(`agents.state.${item.reason}`)}</span>
+    </Tooltip>
+  {/if}
+  {#if onCompare}
+    <Tooltip label={$t("agents.versions.hint")} placement="left">
+      <button type="button" class="tag" aria-label={$t("home.action_for", { action: $t("home.action.different_copies"), name: item.name })} onclick={onCompare}>{$t("agents.versions.tag")}</button>
     </Tooltip>
   {/if}
   {#if showOrigin && item.origin !== "personal"}<span class="tag">{$t(`agents.origin.${item.origin}`)}</span>{/if}
@@ -61,6 +66,8 @@
     flex: none; padding: 2px 8px; border: 0; border-radius: 999px; background: var(--bg-subtle);
     color: var(--color-text-muted); font: inherit; font-size: 11px; white-space: nowrap;
   }
+  button.tag { cursor: pointer; }
+  button.tag:hover { color: var(--color-text-main); background: var(--bg-hover); }
   .tag.warning { color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 12%, transparent); }
   .tokens { flex: none; min-width: 56px; text-align: right; font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
   .end { display: inline-flex; justify-content: center; width: 36px; flex: none; }

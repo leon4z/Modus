@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::adapters::PrimaryConfigHealth;
+use crate::domains::agents::Hook;
 
 #[derive(Serialize)]
 pub struct ToolStats {
@@ -17,6 +18,7 @@ pub struct ToolStats {
     pub mcp_count: usize,
     pub hook_count: usize,
     pub plugin_count: usize,
+    pub hook_problems: Vec<Hook>,
     pub unreadable_files: Vec<UnreadableFile>,
 }
 

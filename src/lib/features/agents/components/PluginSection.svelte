@@ -16,7 +16,13 @@
    */
   let { plugins, unknown, agent, contentOf } = $props();
 
-  let expanded = $state(/** @type {Record<number, boolean>} */ ({}));
+  let expanded = $state(/** @type {Record<string, boolean>} */ ({}));
+
+  /** A plugin with a problem starts unfolded, so the problem is in sight. @param {any} row */
+  function isOpen(row) {
+    return expanded[`${row.name}:${row.path}`] ?? row.problems > 0;
+  }
+
   // Those in use first. The rest keeps its order.
   let rows = $derived([...plugins].sort((a, b) => Number(a.enabled === false) - Number(b.enabled === false)).map((plugin) => {
     const { skills, mcp, hooks } = contentOf(plugin.name);
@@ -56,7 +62,7 @@
       {#each rows as row, index (index)}
         <div class="row" class:openable={row.groups.length} class:off={row.enabled === false}>
           {#if row.groups.length}
-            <button type="button" class="body" aria-expanded={Boolean(expanded[index])} onclick={() => (expanded[index] = !expanded[index])}>
+            <button type="button" class="body" aria-expanded={isOpen(row)} onclick={() => (expanded[`${row.name}:${row.path}`] = !isOpen(row))}>
               <ChevronRight size={14} strokeWidth={1.8} />{@render text(row)}
             </button>
           {:else}
@@ -67,7 +73,7 @@
           <span class="tokens">{row.tokens ? $t("agents.tokens_short", { count: formatTokens(row.tokens) }) : ""}</span>
           <span class="end"><FileLocationMenu path={row.path} /></span>
         </div>
-        {#if expanded[index]}
+        {#if row.groups.length && isOpen(row)}
           {#each row.groups as group (group.kind)}
             {#if row.groups.length > 1}<div class="kind">{$t(`agents.${group.kind}.title`)}</div>{/if}
             {#each group.items as item, position (position)}
