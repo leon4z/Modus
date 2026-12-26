@@ -1,12 +1,12 @@
 <script>
   // Purpose: Offer the ways out of the app for the file on screen.
-  import { Copy, Ellipsis, FolderOpen, SquarePen } from "lucide-svelte";
+  import { AppWindow, Copy, Ellipsis, FolderOpen, SquarePen } from "lucide-svelte";
   import { openInTextEditor, revealInFinder } from "$lib/shared/api/openFile.js";
   import { APP_CONTEXT_MENU_OPEN_EVENT } from "$lib/shared/utils/contextMenuEvents.js";
   import { t } from "$lib/shared/i18n/index.js";
 
-  /** @type {{ path: string }} */
-  let { path } = $props();
+  /** `page` leads to the page of Modus that manages the file. @type {{ path: string, page?: { label: string, open: () => void } | null }} */
+  let { path, page = null } = $props();
   /** @type {HTMLButtonElement | undefined} */
   let trigger = $state();
   /** @type {{ top: number, right: number } | null} */
@@ -82,6 +82,11 @@
   </button>
   {#if place}
     <div class="app-context-menu" role="menu" style:top={`${place.top}px`} style:right={`${place.right}px`}>
+      {#if page}
+        <button type="button" role="menuitem" class="app-context-menu__item" onclick={page.open}>
+          <AppWindow size={14} /><span>{page.label}</span>
+        </button>
+      {/if}
       <button type="button" role="menuitem" class="app-context-menu__item" onclick={() => run(revealInFinder, "file_location.reveal_failed")}>
         <FolderOpen size={14} /><span>{$t("skills.ui.reveal")}</span>
       </button>

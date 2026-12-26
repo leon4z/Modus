@@ -1,15 +1,16 @@
 import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn(), readAgentServer: vi.fn() }));
+const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn(), readAgentItem: vi.fn(), saveAgentItem: vi.fn(), readAgentHook: vi.fn() }));
 const skillsApi = vi.hoisted(() => ({ listSkillFiles: vi.fn(), readSkillFile: vi.fn() }));
 const overviewApi = vi.hoisted(() => ({ getDashboard: vi.fn(), scanProblemSources: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
-const rulesApi = vi.hoisted(() => ({ readRuleContent: vi.fn() }));
-const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn() }));
+const rulesApi = vi.hoisted(() => ({ readRuleContent: vi.fn(), previewRuleChange: vi.fn(), writeRule: vi.fn() }));
+const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn(), saveMcpServerConfigFragment: vi.fn() }));
 
 vi.mock("$lib/features/agents/api/agents.js", () => api);
 vi.mock("$lib/features/agents/api/overview.js", () => overviewApi);
@@ -28,6 +29,7 @@ import { agentProject, recentProjects } from "$lib/features/agents/stores/agentP
 import { requestedServer } from "$lib/features/mcp/index.js";
 import { requestedRule } from "$lib/features/rules/index.js";
 import { requestedSkill } from "$lib/features/skills/index.js";
+import { setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
 import { activeToolId, activeView, managedToolIds, pendingSubTab, tools } from "$lib/features/tools/index.js";
 import { locale } from "$lib/shared/i18n/index.js";
 
@@ -187,7 +189,7 @@ describe("AgentsModule", () => {
   });
 
   it("puts broken hooks first and says when the rest run", async () => {
-    const hook = { path: "/home/.claude/settings.json", origin: "personal", state: "active" };
+    const hook = { id: "a1", path: "/home/.claude/settings.json", origin: "personal", state: "active" };
     api.getAgentContext.mockResolvedValue(context({ hooks: [
       { ...hook, events: ["SessionStart", "Stop"], command: "notify.sh" },
       { ...hook, events: ["CustomEvent"], command: "waiting", state: "blocked", reason: "turned_off" },
@@ -226,10 +228,11 @@ describe("AgentsModule", () => {
     expect(api.getAgentContext).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves for the Rules page only to edit, and opens that file", async () => {
+  it("leads to the Rules page from the menu, and opens that file", async () => {
     render(AgentsModule);
     await fireEvent.click(await screen.findByRole("button", { name: /^CLAUDE.md/ }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Edit in Rules" }));
+    await fireEvent.click(within(await screen.findByRole("dialog", { name: "CLAUDE.md" })).getByRole("button", { name: "More" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open in Rules" }));
     expect(get(activeView)).toBe("rules");
     expect(get(pendingSubTab)).toBe("tool");
     expect(get(requestedRule)).toEqual({ toolId: "claude-code", path: "/home/.claude/CLAUDE.md" });
@@ -243,9 +246,107 @@ describe("AgentsModule", () => {
     render(AgentsModule);
     await fireEvent.click(await screen.findByRole("button", { name: /^docs/ }));
     await waitFor(() => expect(mcpApi.readMcpServerConfigFragment).toHaveBeenCalledWith("claude-code", "user", "docs"));
-    await fireEvent.click(screen.getByRole("button", { name: "Edit in MCP" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "docs" })).getByRole("button", { name: "More" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Open in MCP" }));
     expect(get(activeView)).toBe("mcp");
     expect(get(requestedServer)).toEqual({ toolId: "claude-code", path, name: "docs" });
+  });
+
+  /** @param {HTMLElement} dialog @param {string} text */
+  async function rewrite(dialog, text) {
+    const user = userEvent.setup();
+    await user.click(await within(dialog).findByRole("button", { name: "Edit" }));
+    await user.click(within(dialog).getByRole("textbox"));
+    await user.keyboard("{Control>}a{/Control}");
+    await user.paste(text);
+  }
+
+  it("edits the user's own rule in place, and keeps the draft when the file changed", async () => {
+    rulesApi.readRuleContent.mockResolvedValue({ content: "old", identity: "id-1" });
+    rulesApi.previewRuleChange.mockResolvedValue({ identity: "id-1", revision: "rev-1" });
+    rulesApi.writeRule.mockRejectedValueOnce("configuration_changed").mockResolvedValueOnce("id-2");
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^CLAUDE.md/ }));
+    const dialog = await screen.findByRole("dialog", { name: "CLAUDE.md" });
+    await rewrite(dialog, "new");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByRole("alert")).toBeVisible();
+    expect(within(dialog).getByRole("textbox")).toHaveTextContent("new");
+
+    // Cancelling reads the file again, so the next edit starts from what is there.
+    rulesApi.readRuleContent.mockResolvedValue({ content: "from elsewhere", identity: "id-1" });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(await within(dialog).findByText("from elsewhere")).toBeVisible();
+    await rewrite(dialog, "newer");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByText("Saved")).toBeVisible();
+    expect(rulesApi.writeRule).toHaveBeenLastCalledWith("claude-code", "/home/.claude/CLAUDE.md", "newer", "from elsewhere", "rev-1");
+    expect(get(activeView)).toBe("agents");
+    await waitFor(() => expect(api.getAgentContext).toHaveBeenCalledTimes(2));
+  });
+
+  it("does not offer to edit a rule Modus may not write", async () => {
+    rulesApi.readRuleContent.mockResolvedValue({ content: "imported", identity: "id-1" });
+    rulesApi.previewRuleChange.mockRejectedValue("not writable");
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^CLAUDE.md/ }));
+    const dialog = await screen.findByRole("dialog", { name: "CLAUDE.md" });
+    expect(await within(dialog).findByText("imported")).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("edits a project's server, and asks before dropping the draft", async () => {
+    const server = { name: "site", description: "", path: "/work/app/.mcp.json", origin: "project", state: "active" };
+    api.getAgentContext.mockResolvedValue(context({ mcp: [server] }));
+    api.readAgentItem.mockResolvedValue({ content: "{}", revision: "r1" });
+    api.saveAgentItem.mockResolvedValue({ content: '{ "url": "x" }', revision: "r2" });
+    const agree = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    setDiscardPrompt(agree);
+    agentProject.set("/work/app");
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^site/ }));
+    const dialog = await screen.findByRole("dialog", { name: "site" });
+    await rewrite(dialog, '{ "url": "x" }');
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByText("Saved")).toBeVisible();
+    expect(api.saveAgentItem).toHaveBeenCalledWith("claude-code", "/work/app", "mcp", expect.objectContaining({ name: "site" }), '{ "url": "x" }', "r1");
+
+    await rewrite(dialog, "{ }");
+    await fireEvent.click(within(dialog).getByRole("button", { name: /^Close/ }));
+    await waitFor(() => expect(agree).toHaveBeenCalledTimes(1));
+    expect(within(dialog).getByRole("textbox")).toHaveTextContent("{ }");
+    await fireEvent.click(within(dialog).getByRole("button", { name: /^Close/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "site" })).toBeNull());
+    setDiscardPrompt(null);
+  });
+
+  it("keeps what is typed while a save is running", async () => {
+    api.getAgentContext.mockResolvedValue(context({ mcp: [{ name: "site", description: "", path: "/work/app/.mcp.json", origin: "project", state: "active" }] }));
+    api.readAgentItem.mockResolvedValue({ content: "{}", revision: "r1" });
+    /** @type {(value: any) => void} */
+    let finish = () => {};
+    api.saveAgentItem.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    agentProject.set("/work/app");
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^site/ }));
+    const dialog = await screen.findByRole("dialog", { name: "site" });
+    await rewrite(dialog, "first");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await userEvent.setup().type(within(dialog).getByRole("textbox"), "!");
+    const typed = within(dialog).getByRole("textbox").textContent;
+    finish({ content: "first", revision: "r2" });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled());
+    expect(typed).not.toBe("first");
+    expect(within(dialog).getByRole("textbox")).toHaveTextContent(String(typed));
+
+    api.saveAgentItem.mockRejectedValueOnce("item_gone");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByRole("alert")).toBeVisible();
+    expect(api.saveAgentItem).toHaveBeenLastCalledWith("claude-code", "/work/app", "mcp", expect.anything(), typed, "r2");
+    api.readAgentItem.mockRejectedValue("item_gone");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(await within(dialog).findByText("This item is no longer in the file")).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
   it("reads what a plugin brings, keys included, without offering to change it", async () => {
@@ -253,7 +354,7 @@ describe("AgentsModule", () => {
       { relative_path: "references", is_dir: true }, { relative_path: "SKILL.md", is_dir: false }, { relative_path: "references/api.md", is_dir: false },
     ]);
     skillsApi.readSkillFile.mockImplementation(async (_folder, path) => `Text of ${path}`);
-    api.readAgentServer.mockResolvedValue('{ "docs": { "env": { "KEY": "value-1" } } }');
+    api.readAgentItem.mockResolvedValue({ content: '{ "docs": { "env": { "KEY": "value-1" } } }', revision: null });
     render(AgentsModule);
     await fireEvent.click(await screen.findByRole("button", { name: /^cloud/ }));
 
@@ -270,8 +371,21 @@ describe("AgentsModule", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^docs/ }));
     const server = await screen.findByRole("dialog", { name: "docs" });
     await waitFor(() => expect(server.textContent).toContain("value-1"));
-    expect(api.readAgentServer).toHaveBeenCalledWith("claude-code", null, expect.objectContaining({ name: "docs", plugin: "cloud" }));
+    expect(api.readAgentItem).toHaveBeenCalledWith("claude-code", null, "mcp", expect.objectContaining({ name: "docs", plugin: "cloud" }));
     expect(within(server).queryByRole("button", { name: /Edit/ })).toBeNull();
+  });
+
+  it("opens a hook as written", async () => {
+    const hook = { path: "/home/.claude/settings.json", origin: "personal", events: ["Stop"], command: "notify --token •••", state: "active" };
+    api.getAgentContext.mockResolvedValue(context({ hooks: [hook, { ...hook, id: "b2", state: "blocked", reason: "script_missing", missing: "/work/x.sh" }] }));
+    api.readAgentHook.mockResolvedValue('{ "Stop": [{ "command": "notify --token value-1" }] }');
+    const { container } = render(AgentsModule);
+    await waitFor(() => expect(container.querySelector("[data-hook-problem] button")).not.toBeNull());
+    await fireEvent.click(/** @type {Element} */ (container.querySelector("[data-hook-problem] button")));
+    const opened = await screen.findByRole("dialog");
+    await waitFor(() => expect(opened.textContent).toContain("value-1"));
+    expect(api.readAgentHook).toHaveBeenCalledWith("claude-code", null, expect.objectContaining({ id: "b2" }));
+    expect(within(opened).queryByRole("button", { name: /Edit/ })).toBeNull();
   });
 
   it("opens what is not available, except broken links", async () => {
@@ -286,7 +400,7 @@ describe("AgentsModule", () => {
     expect(screen.queryByRole("button", { name: /^gone/ })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: /^notes/ }));
     expect(await screen.findByRole("dialog", { name: "notes" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Edit in MCP" })).toBeVisible();
+    expect(await screen.findByText("This item is no longer in the file")).toBeVisible();
   });
 
   it("keeps two plugins with the same name apart", async () => {

@@ -80,7 +80,7 @@
             {#if row.groups.length > 1}<div class="kind">{$t(`agents.${group.kind}.title`)}</div>{/if}
             {#each group.items as item, position (position)}
               {#if group.kind === "hooks"}
-                <HookRow hook={item} {agent} nested showOrigin={false} />
+                <HookRow hook={item} {agent} nested showOrigin={false} onOpen={() => onOpen("hooks", item)?.()} />
               {:else}
                 <ContextRow {item} {agent} detail={detailOf(item)} nested showOrigin={false} showTokens={group.kind === "skills"} onOpen={onOpen(group.kind, item)} />
               {/if}

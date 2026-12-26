@@ -1,10 +1,10 @@
 <script>
-  // Purpose: Show what one agent loads, with or without a project, without changing any file.
+  // Purpose: Show what one agent loads, with or without a project.
   import { RefreshCw } from "lucide-svelte";
   import { onMount, tick, untrack } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
-  import { activeToolId, activeView, managedToolIds, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeToolId, activeView, loadTools, managedToolIds, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { requestedSkill } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { requestedServer } from "$lib/features/mcp/index.js";
@@ -17,7 +17,7 @@
   import ProjectPicker from "./ProjectPicker.svelte";
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
   import { getDashboard, scanProblemSources } from "../api/overview.js";
-  import { folderName, hasAgentPage, skillFolder } from "../domain/agentContext.js";
+  import { folderName, hasAgentPage, hookTitle, skillFolder } from "../domain/agentContext.js";
   import { collectProblems, ignoreProblem, ignoredProblems, problemsOf } from "../domain/attention.js";
   import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
   import { compareCopies, openProblem } from "../stores/openProblem.js";
@@ -119,8 +119,15 @@
     }
   }
 
-  /** Leaves this page for the one that can edit the file. */
-  function editShown() {
+  /** The window stays open. What is behind it follows the file. */
+  function afterSave() {
+    // The Rules page takes its files from the list of tools.
+    if (showing.kind === "rules" && showing.item.origin === "personal") void loadTools().catch(() => {});
+    void load(agentId, $agentProject).then(() => loadOverview(managedKey, true));
+  }
+
+  /** Leaves this page for the one that can also create, share or remove. */
+  function manageShown() {
     const { kind, item } = showing;
     if (kind === "rules") requestedRule.set({ toolId: agentId, path: item.path });
     else requestedServer.set({ toolId: agentId, path: item.path, name: item.name });
@@ -137,6 +144,7 @@
   // The user's own skills open where they can be changed. Everything else opens for reading.
   /** @param {string} kind @param {any} item */
   function openerFor(kind, item) {
+    if (kind === "hooks") return () => (showing = { kind, item: { ...item, name: hookTitle($t, item) } });
     if (item.reason === "broken_link") return null;
     const managed = kind === "skills" && (item.origin === "personal" || item.origin === "shared")
       && item.path.endsWith("/SKILL.md") && !["nested", "missing_header"].includes(item.reason);
@@ -245,7 +253,7 @@
         <ContextSection kind="mcp" {...apart(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName} onOpen={openerFor} />
         {#if context.hooks}
           {@const { items, fromPlugins } = apart(context.hooks)}
-          <HookSection hooks={items} {fromPlugins} unknown={unknownFor("hooks")} agent={agent.name} />
+          <HookSection hooks={items} {fromPlugins} unknown={unknownFor("hooks")} agent={agent.name} onOpen={openerFor} />
         {/if}
         {#if context.plugins}
           <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={openerFor} />
@@ -257,7 +265,7 @@
 </div>
 
 {#if showing}
-  <ContextFileDialog kind={showing.kind} item={showing.item} {agent} project={$agentProject} onClose={() => (showing = null)} onEdit={editShown} />
+  <ContextFileDialog kind={showing.kind} item={showing.item} {agent} project={$agentProject} onClose={() => (showing = null)} onManage={manageShown} onSaved={afterSave} />
 {/if}
 
 <style>

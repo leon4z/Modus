@@ -3,7 +3,7 @@
 use super::general::{self, Personal, Scene};
 use super::projects::{recorded, Project};
 use super::{
-    claude_code, codex, profiles, AgentContext, ContextItem, LoadState, Origin, Reason,
+    claude_code, codex, editing, profiles, AgentContext, ContextItem, LoadState, Origin, Reason,
     UnknownReason,
 };
 use std::fs;
@@ -1109,4 +1109,219 @@ fn a_broken_link_in_a_plugin_that_is_off_stays_a_broken_link() {
         names(&context.skills),
         [is("gone", off(Reason::BrokenLink))]
     );
+}
+
+fn find<'a>(items: &'a [ContextItem], name: &str) -> &'a ContextItem {
+    items.iter().find(|item| item.name == name).unwrap()
+}
+
+#[test]
+fn project_rules_are_saved_in_place_with_a_backup() {
+    let home = Home::new();
+    home.repository("app")
+        .write("app/AGENTS.md", "one\r\ntwo\r\n")
+        .link("app/AGENTS.md", "app/CLAUDE.md");
+    let project = home.project(Some("app")).unwrap();
+    let context = home.claude(Some("app"));
+    let item = find(&context.rules, "CLAUDE.md");
+    let backups = home.root.join("backups");
+    let opened = editing::open(Some(&project), item).unwrap();
+    let revision = opened.revision.unwrap();
+
+    let saved = editing::save(&project, item, "one\nthree\n", &revision, &backups).unwrap();
+    // The link stays, and so do the line breaks of the file.
+    assert!(home.root.join("app/CLAUDE.md").is_symlink());
+    let text = || fs::read_to_string(home.root.join("app/AGENTS.md")).unwrap();
+    assert_eq!(text(), "one\r\nthree\r\n");
+    let backup = fs::read_dir(&backups).unwrap().next().unwrap().unwrap();
+    assert_eq!(fs::read_to_string(backup.path()).unwrap(), "one\r\ntwo\r\n");
+
+    // The old draft cannot overwrite what is there now, while the new one can go on.
+    let late = editing::save(&project, item, "late", &revision, &backups);
+    assert_eq!(late.unwrap_err(), "configuration_changed");
+    let next = saved.revision.unwrap();
+    home.write("app/AGENTS.md", "from elsewhere");
+    assert!(editing::save(&project, item, "late", &next, &backups).is_err());
+    assert_eq!(text(), "from elsewhere");
+}
+
+#[test]
+fn files_a_project_borrows_and_files_with_two_names_stay_read_only() {
+    let home = Home::new();
+    home.repository("app")
+        .write("elsewhere/notes.md", "private")
+        .link("elsewhere/notes.md", "app/AGENTS.md")
+        .write("app/.claude/rules/a.md", "a")
+        .write(".claude/CLAUDE.md", "mine");
+    fs::hard_link(
+        home.root.join("app/.claude/rules/a.md"),
+        home.root.join("other.md"),
+    )
+    .unwrap();
+    let project = home.project(Some("app")).unwrap();
+    let context = home.claude(Some("app"));
+    assert_eq!(context.rules.len(), 3);
+    for item in &context.rules {
+        let opened = editing::open(Some(&project), item).unwrap();
+        assert_eq!(opened.revision, None, "{}", item.path);
+        let saved = editing::save(&project, item, "x", "", &home.root.join("backups"));
+        assert_eq!(saved.unwrap_err(), "read_only");
+    }
+}
+
+#[test]
+fn above_a_project_only_the_files_found_there_can_change() {
+    let home = Home::new();
+    home.repository("work/app")
+        .write("work/CLAUDE.md", "@~/private/a.md\n@notes.md")
+        .write("work/notes.md", "n")
+        .write("private/a.md", "a")
+        .write("work/.claude/rules/own.md", "own")
+        .write("private/rules/b.md", "b")
+        .link("private/rules", "work/.claude/rules/linked");
+    let project = home.project(Some("work/app")).unwrap();
+    let context = home.claude(Some("work/app"));
+    let mut can: Vec<_> = context
+        .rules
+        .iter()
+        .filter(|item| item.origin == Origin::Parent)
+        .map(|item| {
+            let opened = editing::open(Some(&project), item).unwrap();
+            (item.name.as_str(), opened.revision.is_some())
+        })
+        .collect();
+    can.sort();
+    assert_eq!(
+        can,
+        [
+            ("CLAUDE.md", true),
+            ("a.md", false),
+            ("b.md", false),
+            ("notes.md", false),
+            ("own.md", true)
+        ]
+    );
+}
+
+#[test]
+fn a_server_edit_keeps_windows_line_breaks_and_hard_links() {
+    let home = Home::new();
+    let app = home.root.join("app").display().to_string();
+    let state = serde_json::json!({ "projects": { &app: { "mcpServers": { "local": { "command": "x" } } } } });
+    let before = "model = \"m\"\r\n# note\r\n\r\n[mcp_servers.t]\r\ncommand = \"x\"\r\n\r\n[tail]\r\na = 1\r\n";
+    home.repository("app")
+        .write(".claude.json", &state.to_string())
+        .write("app/.codex/config.toml", before)
+        .write(
+            ".codex/config.toml",
+            &format!("[projects.\"{app}\"]\ntrust_level = \"trusted\"\n"),
+        );
+    let project = home.project(Some("app")).unwrap();
+    let codex = home.codex(Some("app"));
+    let server = find(&codex.mcp, "t");
+    let opened = editing::open(Some(&project), server).unwrap();
+    assert!(!opened.content.contains('\r'));
+    let next = opened.content.replace("\"x\"", "\"y\"");
+    let revision = opened.revision.unwrap();
+    let saved = editing::save(&project, server, &next, &revision, &home.root.join("b")).unwrap();
+    let text = fs::read_to_string(home.root.join("app/.codex/config.toml")).unwrap();
+    assert_eq!(text, before.replace("\"x\"", "\"y\""));
+    let again = editing::open(Some(&project), server).unwrap();
+    assert_eq!(again.revision, saved.revision);
+
+    let claude = home.claude(Some("app"));
+    let local = find(&claude.mcp, "local");
+    let editable = || {
+        editing::open(Some(&project), local)
+            .unwrap()
+            .revision
+            .is_some()
+    };
+    assert!(editable());
+    fs::hard_link(home.root.join(".claude.json"), home.root.join("copy.json")).unwrap();
+    assert!(!editable());
+}
+
+#[test]
+fn one_project_server_changes_and_the_rest_of_the_file_stays() {
+    let home = Home::new();
+    let app = home.root.join("a.b/app").display().to_string();
+    let state = serde_json::json!({
+        "mcpServers": { "docs": { "command": "mine" } },
+        "projects": { &app: { "mcpServers": { "docs": { "command": "local" } } } },
+    });
+    home.repository("a.b/app")
+        .write(
+            ".claude.json",
+            &serde_json::to_string_pretty(&state).unwrap(),
+        )
+        .write(
+            "a.b/app/.mcp.json",
+            r#"{ "mcpServers": { "a": { "command": "x" }, "b": {} } }"#,
+        )
+        .write(
+            ".codex/config.toml",
+            &format!("[projects.\"{app}\"]\ntrust_level = \"trusted\"\n"),
+        )
+        .write(
+            "a.b/app/.codex/config.toml",
+            "# keep\nmodel = \"m\"\n\n[mcp_servers.t]\ncommand = \"x\"\n",
+        )
+        .write(
+            "a.b/app/.zcode/config.json",
+            r#"{ "mcp": { "servers": { "z": { "command": "x" } } } }"#,
+        );
+    let project = home.project(Some("a.b/app")).unwrap();
+    let backups = home.root.join("backups");
+    let edit = |item: &ContextItem, content: &str| {
+        let revision = editing::open(Some(&project), item)?.revision;
+        editing::save(
+            &project,
+            item,
+            content,
+            &revision.ok_or("read_only")?,
+            &backups,
+        )
+    };
+    let text = |path: &str| fs::read_to_string(home.root.join(path)).unwrap();
+
+    let claude = home.claude(Some("a.b/app"));
+    let own = |origin| {
+        let mut found = claude.mcp.iter();
+        found
+            .find(|item| item.name == "docs" && item.origin == origin)
+            .unwrap()
+    };
+    edit(own(Origin::Project), r#"{ "command": "new" }"#).unwrap();
+    let state: serde_json::Value = serde_json::from_str(&text(".claude.json")).unwrap();
+    assert_eq!(
+        state["projects"][&app]["mcpServers"]["docs"]["command"],
+        "new"
+    );
+    assert_eq!(state["mcpServers"]["docs"]["command"], "mine");
+    assert_eq!(edit(own(Origin::Personal), "{}").unwrap_err(), "read_only");
+
+    let a = find(&claude.mcp, "a");
+    for wrong in ["", "[]", "{", "{} // note", r#"{ "x": 1, }"#] {
+        assert!(edit(a, wrong).is_err(), "{wrong}");
+    }
+    let saved = edit(a, r#"{ "url": "https://a.dev" }"#).unwrap();
+    assert_eq!(saved.content, r#"{ "url": "https://a.dev" }"#);
+    assert_eq!(
+        text("a.b/app/.mcp.json"),
+        r#"{ "mcpServers": { "a": { "url": "https://a.dev" }, "b": {} } }"#
+    );
+
+    let codex = home.codex(Some("a.b/app"));
+    let server = find(&codex.mcp, "t");
+    let before = editing::open(Some(&project), server).unwrap().content;
+    edit(server, &before.replace("\"x\"", "\"y\"")).unwrap();
+    assert_eq!(
+        text("a.b/app/.codex/config.toml"),
+        "# keep\nmodel = \"m\"\n\n[mcp_servers.t]\ncommand = \"y\"\n"
+    );
+
+    let zcode = home.agent("zcode", Some("a.b/app"));
+    edit(find(&zcode.mcp, "z"), r#"{ "command": "y" }"#).unwrap();
+    assert!(text("a.b/app/.zcode/config.json").contains(r#""z": { "command": "y" }"#));
 }

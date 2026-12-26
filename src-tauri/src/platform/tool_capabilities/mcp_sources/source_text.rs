@@ -25,20 +25,28 @@ pub(super) fn json_range(
     name: &str,
 ) -> Result<Range<usize>, String> {
     let value = parse_json_value_for_format(format, content)?;
-    let normalized = normalize_jsonc(content)?;
-    let raw = if let Some(key) = jsonc_mcp_key(format, raw_source_path) {
-        json_mcp_section(&normalized, &key)?.0.get(name).copied()
-    } else {
-        let (_, path) = json_mcp_servers(&value, raw_source_path)
-            .ok_or("MCP server collection was not found")?;
-        let mut section = normalized.as_str();
-        for key in &path {
-            section = unique_object(section)?.get(key).ok_or(NOT_FOUND)?.get();
-        }
-        unique_object(section)?.get(name).copied()
+    if let Some(key) = jsonc_mcp_key(format, raw_source_path) {
+        let normalized = normalize_jsonc(content)?;
+        let (entries, _) = json_mcp_section(&normalized, &key)?;
+        let raw = entries.get(name).ok_or(NOT_FOUND)?.get();
+        let start = raw.as_ptr() as usize - normalized.as_ptr() as usize;
+        return Ok(start..start + raw.len());
     }
-    .ok_or(NOT_FOUND)?
-    .get();
+    let (_, path) =
+        json_mcp_servers(&value, raw_source_path).ok_or("MCP server collection was not found")?;
+    json_range_at(&path, content, name)
+}
+
+pub(super) fn json_range_at(
+    path: &[String],
+    content: &str,
+    name: &str,
+) -> Result<Range<usize>, String> {
+    let normalized = normalize_jsonc(content)?;
+    let mut raw = normalized.as_str();
+    for key in path.iter().map(String::as_str).chain([name]) {
+        raw = unique_object(raw)?.get(key).ok_or(NOT_FOUND)?.get();
+    }
     let start = raw.as_ptr() as usize - normalized.as_ptr() as usize;
     Ok(start..start + raw.len())
 }
@@ -51,6 +59,15 @@ pub(super) fn replace_json(
     next: &str,
 ) -> Result<String, String> {
     let range = json_range(format, raw_source_path, content, name)?;
+    replace_json_range(format, content, range, next)
+}
+
+pub(super) fn replace_json_range(
+    format: &ToolCapabilityFormat,
+    content: &str,
+    range: Range<usize>,
+    next: &str,
+) -> Result<String, String> {
     let fragment = next.trim();
     let normalized = normalize_jsonc(fragment)?;
     // Only the object belongs to the editable range. Outer comments would be

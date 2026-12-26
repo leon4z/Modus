@@ -720,6 +720,36 @@ pub fn extract_server_fragment(
     }
 }
 
+/// One entry below `section`, for files no tool declares, such as those of a project.
+pub(crate) fn entry_at(
+    format: &ToolCapabilityFormat,
+    section: &[String],
+    content: &str,
+    name: &str,
+) -> Result<String, String> {
+    match format {
+        ToolCapabilityFormat::Toml => source_text::toml_fragment(content, section, name),
+        _ => source_text::json_range_at(section, content, name)
+            .map(|range| content[range].to_string()),
+    }
+}
+
+pub(crate) fn replace_entry_at(
+    format: &ToolCapabilityFormat,
+    section: &[String],
+    content: &str,
+    name: &str,
+    next: &str,
+) -> Result<String, String> {
+    match format {
+        ToolCapabilityFormat::Toml => source_text::replace_toml(content, section, name, next, true),
+        _ => {
+            let range = source_text::json_range_at(section, content, name)?;
+            source_text::replace_json_range(format, content, range, next)
+        }
+    }
+}
+
 pub(crate) fn extract_capability_fragment(
     capability: &ToolCapability,
     content: &str,

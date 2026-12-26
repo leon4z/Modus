@@ -1252,7 +1252,12 @@ const commandFixtures = {
     "/Users/visual/work/clients/mobile-app",
     "/Users/visual/work/site",
   ],
-  read_agent_server: ({ name } = {}) => JSON.stringify({ [name]: { command: "npx", args: ["-y", "@example/server"], env: { API_KEY: "demo-key" } } }, null, 2),
+  read_agent_item: ({ item = {} } = {}) => ({
+    content: item.kind === "rules" ? "# Project rules\n\nRun the tests before you commit.\n" : JSON.stringify({ command: "npx", args: ["-y", "@example/server"], env: { API_KEY: "demo-key" } }, null, 2),
+    revision: item.plugin ? null : "rev",
+  }),
+  save_agent_item: ({ content = "" } = {}) => ({ content, revision: "rev-2" }),
+  read_agent_hook: () => JSON.stringify({ SessionStart: [{ hooks: [{ type: "command", command: "~/.claude/hooks/notify.sh --token demo-token" }] }] }, null, 2),
   get_agent_context: ({ toolId, project } = {}) => agentContextFixture(toolId, project),
   discover_search: () => [
     { repo: "anthropics/skills", skill: "pdf", name: "pdf", installs: 257305, taken: true },

@@ -1,13 +1,16 @@
-// Purpose: Tauri command adapters for the read-only agent view.
+// Purpose: Tauri command adapters for the Agents page.
 
+use super::editing::{self, OpenedItem};
 use super::general::{self, Personal, Scene};
 use super::{
     claude_code, codex, profiles, projects, AgentContext, ContextItem, Hook, LoadState, Origin,
+    Section,
 };
 use crate::adapters::{DetectedTool, RuleFormat, ToolRegistry};
 use crate::domains::mcp::list_mcp_config_sources_domain;
 use crate::domains::skills::{detected_tool_can_read_shared_skills, list_detected_tool_skills};
 use crate::platform::env;
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::State;
@@ -25,40 +28,98 @@ pub fn get_agent_context(
     tool_id: String,
     project: Option<String>,
 ) -> Result<AgentContext, String> {
-    inspect(&registry, &tool_id, project)
+    inspect(&registry, &tool_id, opened(project)?.as_ref())
 }
 
-/// How one MCP server is set up, for the servers the MCP page does not manage.
-#[tauri::command(async)]
-pub fn read_agent_server(
-    registry: State<'_, Mutex<ToolRegistry>>,
-    tool_id: String,
-    project: Option<String>,
+/// Names one listed item. One file may hold servers of the user and of a project with equal names.
+#[derive(Deserialize)]
+pub struct ItemRef {
+    kind: Section,
     path: String,
     name: String,
     origin: Origin,
     plugin: Option<String>,
+}
+
+impl ItemRef {
+    fn find<'a>(&self, context: &'a AgentContext) -> Result<&'a ContextItem, String> {
+        let items = match self.kind {
+            Section::Rules => &context.rules,
+            Section::Mcp => &context.mcp,
+            _ => return Err(editing::READ_ONLY.into()),
+        };
+        items
+            .iter()
+            .find(|item| {
+                (item.path == self.path && item.name == self.name)
+                    && (item.origin == self.origin && item.plugin == self.plugin)
+            })
+            .ok_or_else(|| "item_gone".into())
+    }
+}
+
+/// The text of a rule or an MCP server the Rules and MCP pages do not manage.
+#[tauri::command(async)]
+pub fn read_agent_item(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    tool_id: String,
+    project: Option<String>,
+    item: ItemRef,
+) -> Result<OpenedItem, String> {
+    let project = opened(project)?;
+    let context = inspect(&registry, &tool_id, project.as_ref())?;
+    editing::open(project.as_ref(), item.find(&context)?)
+}
+
+#[tauri::command(async)]
+pub fn save_agent_item(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    tool_id: String,
+    project: String,
+    item: ItemRef,
+    content: String,
+    revision: String,
+) -> Result<OpenedItem, String> {
+    let config = crate::platform::config::load_config();
+    let id = {
+        let registry = registry.lock().unwrap();
+        crate::domains::tools::canonical_active_tool_id(&registry, &config, &tool_id)?
+    };
+    let project = projects::Project::open(Path::new(&project))?;
+    let context = inspect(&registry, &id, Some(&project))?;
+    let backups = env::backups_dir().join("projects").join(&id);
+    let item = item.find(&context)?;
+    editing::save(&project, item, &content, &revision, &backups)
+}
+
+/// One hook as written, keys included.
+#[tauri::command(async)]
+pub fn read_agent_hook(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    tool_id: String,
+    project: Option<String>,
+    id: String,
 ) -> Result<String, String> {
-    inspect(&registry, &tool_id, project)?
-        .mcp
+    let hooks = inspect(&registry, &tool_id, opened(project)?.as_ref())?.hooks;
+    hooks
         .iter()
-        // One file may hold the user's servers and a project's, under the same name.
-        .find(|item| {
-            (item.path == path && item.name == name)
-                && (item.origin == origin && item.plugin == plugin)
-        })
-        .and_then(ContextItem::definition_text)
-        .ok_or_else(|| "server_gone".into())
+        .flatten()
+        .find(|hook| hook.id == id)
+        .and_then(Hook::definition_text)
+        .ok_or_else(|| "hook_gone".into())
+}
+
+fn opened(project: Option<String>) -> Result<Option<projects::Project>, String> {
+    project
+        .map(|path| projects::Project::open(Path::new(&path)))
+        .transpose()
 }
 
 fn inspect(
     registry: &Mutex<ToolRegistry>,
     id: &str,
-    project: Option<String>,
+    project: Option<&projects::Project>,
 ) -> Result<AgentContext, String> {
-    let project = project
-        .map(|path| projects::Project::open(Path::new(&path)))
-        .transpose()?;
     // Only the registry needs the lock, so reading a large project does not hold up other pages.
     let personal = {
         let registry = registry.lock().unwrap();
@@ -69,7 +130,7 @@ fn inspect(
         tool.map(|tool| personal(&registry, &tool))
             .unwrap_or_default()
     };
-    context(id, project.as_ref(), personal).ok_or_else(|| "unsupported_agent".into())
+    context(id, project, personal).ok_or_else(|| "unsupported_agent".into())
 }
 
 fn context(

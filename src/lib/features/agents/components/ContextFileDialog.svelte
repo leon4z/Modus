@@ -1,25 +1,28 @@
 <script>
-  // Purpose: Read a rule, a skill or an MCP server over the Agents page, without changing it.
-  import { Blocks, PlugZap, ScrollText } from "lucide-svelte";
+  // Purpose: Read a rule, a skill, an MCP server or a hook over the Agents page, and edit a rule or a server there.
+  import { Blocks, Pencil, PlugZap, ScrollText, Webhook } from "lucide-svelte";
+  import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
+  import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import DetailDialog from "$lib/shared/components/DetailDialog.svelte";
   import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
   import FileWorkspaceNavigation from "$lib/shared/components/FileWorkspaceNavigation.svelte";
-  import { buildMcpEntries, listMcpConfigSources, readMcpServerConfigFragment } from "$lib/features/mcp/index.js";
-  import { readRuleContent } from "$lib/features/rules/index.js";
+  import { confirmImpact, readRuleContent } from "$lib/features/rules/index.js";
   import { DocumentView, listSkillFiles, readSkillFile } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { fileRows } from "$lib/shared/utils/fileRows.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
-  import { readAgentServer } from "../api/agents.js";
+  import { readAgentHook } from "../api/agents.js";
   import { skillFolder } from "../domain/agentContext.js";
+  import { openItem } from "../domain/editableItem.js";
 
-  /** @type {{ kind: "rules" | "skills" | "mcp", item: any, agent: any, project: string | null, onClose: () => void, onEdit: () => void }} */
-  let { kind, item, agent, project, onClose, onEdit } = $props();
+  /** @type {{ kind: "rules" | "skills" | "mcp" | "hooks", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void }} */
+  let { kind, item, agent, project, onClose, onManage, onSaved } = $props();
 
-  const ICONS = { rules: ScrollText, skills: Blocks, mcp: PlugZap };
+  const ICONS = { rules: ScrollText, skills: Blocks, mcp: PlugZap, hooks: Webhook };
   let Icon = $derived(ICONS[kind]);
   let own = $derived(item.origin === "personal");
-  let editable = $derived(own && kind !== "skills");
+  let managed = $derived(own && (kind === "rules" || kind === "mcp"));
   let source = $derived(item.plugin ? $t("agents.mcp.from_plugin", { name: item.plugin }) : own ? "" : $t(`agents.origin.${item.origin}`));
 
   // A command of Claude Code is a single file without a folder of its own.
@@ -27,8 +30,8 @@
   let files = $state.raw(/** @type {{ path: string }[]} */ ([]));
   let file = $state("SKILL.md");
   let folded = $state(/** @type {Record<string, boolean>} */ ({}));
-  // An MCP server written into a plugin's own description has no file name to go by.
-  let shown = $derived(folder ? file : kind === "mcp" && !/\.\w+$/.test(item.path) ? "server.json" : item.path);
+  // An MCP server or a hook written into a plugin's own description has no file name to go by.
+  let shown = $derived(folder ? file : (kind === "mcp" || kind === "hooks") && !/\.\w+$/.test(item.path) ? "settings.json" : item.path);
 
   $effect(() => {
     if (!folder) return;
@@ -40,34 +43,90 @@
     return () => { gone = true; };
   });
 
-  async function readServer() {
-    if (!own) return readAgentServer(agent.id, project, item);
-    const sources = await listMcpConfigSources(agent.id);
-    const entries = buildMcpEntries(sources, agent.id, agent.capabilities);
-    const entry = entries.find((/** @type {any} */ row) => row.path === item.path && row.label === item.name);
-    if (!entry) throw "server_gone";
-    return (await readMcpServerConfigFragment(agent.id, entry.sourceId, item.name)).content;
-  }
+  /** @type {any} */
+  let confirmDialog = $state(null);
+  let opened = $state.raw(/** @type {import("../domain/editableItem.js").Opened | null} */ (null));
+  // Counts what has been read, so the reading view starts again after a change.
+  let version = $state(0);
+  let editing = $state(false);
+  let draft = $state("");
+  let saving = $state(false);
+  let saved = $state(false);
+  let problem = $state("");
+  let dirty = $derived(editing && draft !== opened?.content);
+
+  $effect(() => (dirty ? holdUnsavedChanges() : undefined));
 
   /** @param {string} path */
   async function read(path) {
-    if (kind === "mcp") return readServer();
-    return folder ? readSkillFile(folder, path) : (await readRuleContent(item.path)).content;
+    if (kind === "hooks") return readAgentHook(agent.id, project, item);
+    if (kind === "skills") return folder ? readSkillFile(folder, path) : (await readRuleContent(item.path)).content;
+    opened ??= await openItem({ kind, item, agent, project, confirm: (preview, before) => confirmImpact($t, confirmDialog, preview, before) });
+    return opened.content;
+  }
+
+  function edit() {
+    draft = opened?.content || "";
+    problem = "";
+    saved = false;
+    editing = true;
+  }
+
+  function cancel() {
+    editing = false;
+    // After a refused save, the file may no longer be what the draft started from.
+    if (problem) opened = null;
+    problem = "";
+    version += 1;
+  }
+
+  async function save() {
+    if (saving || !dirty || !opened?.save) return;
+    saving = true;
+    const sent = draft;
+    try {
+      const next = await opened.save(sent);
+      problem = "";
+      if (!next) return;
+      opened = next;
+      onSaved();
+      // What was typed in the meantime is not in the file yet.
+      if (draft !== sent) return;
+      editing = false;
+      saved = true;
+      version += 1;
+    } catch (cause) {
+      problem = String(cause) === "configuration_changed" ? $t("global.msg.configuration_changed") : explain(cause);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function close() {
+    if (!saving && await confirmDiscard(dirty)) onClose();
   }
 
   /** @param {unknown} cause */
   function explain(cause) {
-    return cause === "server_gone" ? $t("agents.detail.gone") : $t("agents.failed", { err: String(cause) });
+    if (cause === "hook_gone") return $t("agents.detail.hook_gone");
+    if (cause === "read_only") return $t("agents.detail.read_only");
+    return cause === "item_gone" ? $t("agents.detail.gone") : $t("agents.failed", { err: String(cause) });
   }
 </script>
 
-<DetailDialog title={item.name} subtitle={[agent.name, source].filter(Boolean).join(" · ")} {onClose}>
+<DetailDialog title={item.name} subtitle={[agent.name, source].filter(Boolean).join(" · ")} onClose={close}>
   {#snippet icon()}<Icon size={18} strokeWidth={1.8} />{/snippet}
   {#snippet actions()}
-    {#if editable}
-      <button type="button" class="file-viewer-btn" onclick={onEdit}>{$t(`agents.detail.edit_${kind}`)}</button>
+    {#if editing}
+      {#if dirty}<span class="status dirty">{$t("rules.editor.unsaved")}</span>{/if}
+      <button type="button" class="file-viewer-btn" onclick={cancel} disabled={saving}>{$t("rules.editor.cancel")}</button>
+      <button type="button" class="file-viewer-primary-btn" onclick={save} disabled={saving || !dirty}>{$t(saving ? "rules.editor.saving" : "rules.editor.save")}</button>
     {:else}
-      <FileLocationMenu path={item.path} />
+      {#if saved}<span class="status" role="status">{$t("agents.detail.saved")}</span>{/if}
+      {#if opened?.save}
+        <button type="button" class="file-viewer-btn" onclick={edit}><Pencil size={14} strokeWidth={1.8} />{$t("rules.editor.edit")}</button>
+      {/if}
+      <FileLocationMenu path={item.path} page={managed ? { label: $t(`agents.detail.page_${kind}`), open: onManage } : null} />
     {/if}
   {/snippet}
   <div class="content">
@@ -81,11 +140,34 @@
         />
       </div>
     {/if}
-    <DocumentView file={shown} label={formatPath(folder ? `${folder}/${file}` : item.path)} {read} {explain} images={own} />
+    {#if editing}
+      <div class="editor">
+        <p class="path" title={formatPath(item.path)}>{formatPath(item.path)}</p>
+        {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+        <ContentEditor
+          bind:value={draft} originalValue={opened?.content || ""} editing filename={shown} {saving} ariaLabel={item.name}
+          fill={true} minHeight="0" framed={false} showModeToggle={false} showActions={false} showFooter={false} onSave={save}
+        />
+      </div>
+    {:else}
+      {#key version}
+        <DocumentView file={shown} label={formatPath(folder ? `${folder}/${file}` : item.path)} {read} {explain} images={own} />
+      {/key}
+    {/if}
   </div>
 </DetailDialog>
+
+<ConfirmDialog bind:this={confirmDialog} layer="nested" />
 
 <style>
   .content { display: flex; flex: 1; min-height: 0; --file-viewer-header-height: 48px; }
   .files { display: flex; flex: none; width: 230px; min-height: 0; border-right: 1px solid var(--border-color); }
+  .editor { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .path {
+    flex: none; height: 48px; margin: 0; padding: 0 20px; box-sizing: border-box; overflow: hidden; line-height: 48px;
+    text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--color-text-muted);
+  }
+  .problem { margin: 0; padding: 0 20px 8px; font-size: 12px; color: var(--color-danger); }
+  .status { font-size: 12px; color: var(--color-text-muted); white-space: nowrap; }
+  .status.dirty { color: var(--color-warning); }
 </style>

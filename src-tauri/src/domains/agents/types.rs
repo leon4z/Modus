@@ -76,12 +76,20 @@ pub struct ContextItem {
     /// How an MCP server is set up, keys included. It leaves only when the user opens the server.
     #[serde(skip)]
     pub(super) definition: Option<serde_json::Value>,
+    /// Where the file lists the server, as keys from the outside in.
+    #[serde(skip)]
+    pub(super) section: Vec<String>,
+    /// Another rule names this file, which may be anywhere.
+    #[serde(skip)]
+    pub(super) imported: bool,
 }
 
-/// A command the agent runs by itself. It never carries keys or full addresses.
+/// A command the agent runs by itself. Lists never carry its keys or full addresses.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hook {
+    /// Names this entry with its current content, to open it later.
+    pub id: String,
     pub events: Vec<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub matcher: String,
@@ -100,6 +108,9 @@ pub struct Hook {
     /// Stands for the matcher and command before masking, to tell hooks apart.
     #[serde(skip)]
     pub(super) exact: u64,
+    /// The entry as written, keys included. It leaves only when the user opens the hook.
+    #[serde(skip)]
+    pub(super) written: Vec<super::written::Entry>,
 }
 
 impl Hook {
@@ -123,7 +134,7 @@ pub struct PluginSummary {
     pub apps: usize,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     Rules,

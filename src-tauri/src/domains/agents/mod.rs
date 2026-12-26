@@ -3,6 +3,7 @@
 mod claude_code;
 mod codex;
 mod commands;
+mod editing;
 mod general;
 mod hooks;
 mod plugins;
@@ -10,6 +11,7 @@ mod profiles;
 mod projects;
 mod sources;
 mod types;
+mod written;
 
 pub use commands::*;
 pub use types::*;

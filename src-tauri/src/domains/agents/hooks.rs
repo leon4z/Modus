@@ -1,15 +1,16 @@
 // Purpose: Read the commands an agent runs by itself, and find the ones that cannot work.
-//! Nothing here runs a hook. Commands leave this file only after `masked` has removed anything
-//! that may be a password.
+//! Nothing here runs a hook. Lists get commands only after `masked` has removed anything that may
+//! be a password. The entry as written is for the one hook the user opens.
 
 use super::projects::{guarded, tidy, Project};
+use super::written::{Around, Entry, Set};
 use super::{Hook, LoadState, Origin, Reason};
 use crate::platform::tool_adapters::is_executable_file;
 use regex::{Captures, Regex};
 use serde_json::Value;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 const LONGEST: usize = 400;
 const LONGEST_NAME: usize = 80;
@@ -96,6 +97,7 @@ impl<'a> Source<'a> {
     /// `words` is what certainly runs, when that can be told.
     fn hook(&self, event: &str, matcher: &str, command: &str, words: Option<Vec<Word>>) -> Hook {
         let mut hook = Hook {
+            id: String::new(),
             events: vec![name(event)],
             matcher: masked(matcher),
             command: masked(command),
@@ -110,6 +112,7 @@ impl<'a> Source<'a> {
                 (matcher, command).hash(&mut hasher);
                 hasher.finish()
             },
+            written: Vec::new(),
         };
         if hook.state != LoadState::Blocked {
             if let Some((reason, path)) = words.and_then(|words| self.problem(&words)) {
@@ -280,11 +283,11 @@ fn is_assignment(word: &str) -> bool {
 pub(super) fn collect(value: &Value, shape: Shape, source: &Source) -> Vec<Hook> {
     let mut found = Vec::new();
     match shape {
-        Shape::Events => events(value, source, &mut found),
+        Shape::Events => events(value, None, source, &mut found),
         Shape::Named => {
-            for set in value.as_object().into_iter().flat_map(|sets| sets.values()) {
+            for (name, set) in value.as_object().into_iter().flatten() {
                 let before = found.len();
-                events(set, source, &mut found);
+                events(set, Some(&Set::new(name, set)), source, &mut found);
                 if set.get("enabled") == Some(&Value::Bool(false)) {
                     found[before..].iter_mut().for_each(turn_off);
                 }
@@ -297,6 +300,9 @@ pub(super) fn collect(value: &Value, shape: Shape, source: &Source) -> Vec<Hook>
                 if let Some(event) = event {
                     let before = found.len();
                     add(event, entry, handler, source, &mut found);
+                    for hook in &mut found[before..] {
+                        hook.written.push(Entry::listed(entry));
+                    }
                     if entry.get("enabled") == Some(&Value::Bool(false)) {
                         found[before..].iter_mut().for_each(turn_off);
                     }
@@ -313,16 +319,26 @@ pub(super) fn turn_off(hook: &mut Hook) {
     hook.missing = None;
 }
 
-fn events(value: &Value, source: &Source, found: &mut Vec<Hook>) {
+fn events(value: &Value, set: Option<&Arc<Set>>, source: &Source, found: &mut Vec<Hook>) {
     for (event, groups) in value.as_object().into_iter().flatten() {
+        let name: Arc<str> = event.as_str().into();
         for group in groups.as_array().into_iter().flatten() {
-            match group.get("hooks").and_then(Value::as_array) {
-                Some(handlers) => {
-                    for handler in handlers {
-                        add(event, group, handler, source, found);
-                    }
+            if found.len() >= MOST {
+                return;
+            }
+            let around = Around::new(set, &name, group);
+            let mut put = |handler: &Value, own: Option<&Value>| {
+                let before = found.len();
+                add(event, group, handler, source, found);
+                for hook in &mut found[before..] {
+                    hook.written.push(Entry::within(&around, own));
                 }
-                None => add(event, group, group, source, found),
+            };
+            match group.get("hooks").and_then(Value::as_array) {
+                Some(handlers) => handlers
+                    .iter()
+                    .for_each(|handler| put(handler, Some(handler))),
+                None => put(group, None),
             }
         }
     }
@@ -408,10 +424,14 @@ pub(super) fn arranged(hooks: Vec<Hook>) -> Vec<Hook> {
         });
         match row {
             Some(row) if !row.events.contains(&hook.events[0]) => {
-                row.events.append(&mut hook.events)
+                row.events.append(&mut hook.events);
+                row.written.append(&mut hook.written);
             }
             _ => rows.push(hook),
         }
+    }
+    for row in &mut rows {
+        row.id = row.fingerprint();
     }
     rows
 }
@@ -693,6 +713,71 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert!(rows.iter().all(|row| row.reason.is_none()));
         assert!(!serde_json::to_string(&rows).unwrap().contains("a.dev/a"));
+        // Opening one shows it as written, without the command next to it.
+        let opened = |url: &str| {
+            let texts = rows.iter().filter_map(Hook::definition_text);
+            texts.filter(|text| text.contains(url)).count()
+        };
+        assert_eq!(
+            [opened("a.dev/a"), opened("a.dev/b"), opened("a.dev/c")],
+            [1, 1, 1]
+        );
+    }
+
+    #[test]
+    fn an_opened_hook_shows_every_time_it_runs_in_the_format_of_its_file() {
+        let home = Path::new("/nobody");
+        let path = home.join("config.toml");
+        let source = Source::new(home, &path, Origin::Personal, None);
+        let handler = serde_json::json!({ "command": "notify --token abc", "timeout": 5 });
+        let value = serde_json::json!({
+            "Stop": [{ "matcher": null, "hooks": [handler, { "command": "other" }] }],
+            "Start": [{ "matcher": "Bash|Edit", "hooks": [{ "command": "x" }] }, { "hooks": [handler] }],
+        });
+        let rows = arranged(collect(&value, Shape::Events, &source));
+        let row = rows.iter().find(|row| row.events.len() == 2).unwrap();
+        assert!(!row.command.contains("abc"));
+        let opened: Value = toml::from_str(&row.definition_text().unwrap()).unwrap();
+        let group = serde_json::json!([{ "hooks": [handler] }]);
+        assert_eq!(
+            opened,
+            serde_json::json!({ "hooks": { "Stop": group, "Start": group } })
+        );
+    }
+
+    #[test]
+    fn an_old_list_never_opens_another_hook() {
+        let home = Path::new("/nobody");
+        let path = home.join("hooks.yaml");
+        let source = Source::new(home, &path, Origin::Personal, None);
+        let read = |shape, value| arranged(collect(&value, shape, &source));
+        let call = |key: &str, limit: u32| serde_json::json!({ "command": format!("run --token {key}"), "timeout": limit });
+        let all = [call("a", 1), call("b", 1), call("a", 2)].map(|call| {
+            let rows = read(Shape::Events, serde_json::json!({ "Stop": [call] }));
+            assert_eq!(rows[0].command, "run --token •••");
+            rows[0].id.clone()
+        });
+        assert!(all[0] != all[1] && all[0] != all[2]);
+
+        // Named sets keep their name and switch, in the format of the file.
+        let call = call("a", 1);
+        let sets = serde_json::json!({
+            "off": { "enabled": false, "Stop": [call] },
+            "one": { "Stop": [call] },
+            "two": { "Start": [{ "hooks": [call] }] },
+        });
+        let rows = read(Shape::Named, sets.clone());
+        let opened = |row: &Hook| {
+            let text = row.definition_text().unwrap();
+            assert!(text.starts_with("hooks:"));
+            serde_yaml::from_str::<Value>(&text).unwrap()["hooks"].clone()
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(opened(&rows[0]), serde_json::json!({ "off": sets["off"] }));
+        assert_eq!(
+            opened(&rows[1]),
+            serde_json::json!({ "one": sets["one"], "two": sets["two"] })
+        );
     }
 
     #[test]
@@ -706,5 +791,7 @@ mod tests {
         let rows = collect(&value, Shape::Events, &source);
         assert_eq!(rows.len(), MOST);
         assert_eq!(rows[0].events[0].chars().count(), LONGEST_NAME + 1);
+        // Opening one never falls back to the whole file.
+        assert!(!rows[0].definition_text().unwrap().contains("run 1"));
     }
 }

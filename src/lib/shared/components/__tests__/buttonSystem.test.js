@@ -96,7 +96,6 @@ describe("button visual system", () => {
     for (const path of [
       "src/lib/features/config/components/ConfigPanel.svelte",
       "src/lib/features/mcp/components/McpPanel.svelte",
-      "src/lib/features/rules/components/RuleEditor.svelte",
       "src/lib/features/rules/components/RulesModule.svelte",
     ]) {
       const source = readSource(path);

@@ -5,8 +5,8 @@
   import UnknownRow from "./UnknownRow.svelte";
   import { isHookProblem, sortHooks } from "../domain/agentContext.js";
 
-  /** @type {{ hooks: any[], fromPlugins?: any[], unknown: any[], agent: string }} */
-  let { hooks, fromPlugins = [], unknown, agent } = $props();
+  /** @type {{ hooks: any[], fromPlugins?: any[], unknown: any[], agent: string, onOpen: (kind: string, item: any) => (() => void) | null }} */
+  let { hooks, onOpen, fromPlugins = [], unknown, agent } = $props();
 
   let rows = $derived(sortHooks(hooks));
   let summary = $derived.by(() => {
@@ -27,7 +27,7 @@
   <h3>{$t("agents.hooks.title")} <span>{summary}</span></h3>
   {#if rows.length || unknown.length}
     <div class="item-list">
-      {#each rows as hook, index (index)}<HookRow {hook} {agent} />{/each}
+      {#each rows as hook, index (index)}<HookRow {hook} {agent} onOpen={() => onOpen("hooks", hook)?.()} />{/each}
       {#each unknown as source (`${source.reason}:${source.path || ""}`)}<UnknownRow {source} {agent} />{/each}
     </div>
   {:else if !fromPlugins.length}

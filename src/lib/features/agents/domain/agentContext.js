@@ -160,3 +160,16 @@ export function groupProjects(recorded, recent, query = "") {
     { key: "other", options: others.filter(matches).map((path) => option(path)) },
   ].filter((group) => group.options.length);
 }
+
+const SHOWN_EVENTS = 3;
+
+/** When a hook runs, in words. @param {any} t @param {any} hook @param {number} [most] */
+export function hookTitle(t, hook, most = SHOWN_EVENTS) {
+  const names = hook.events.map((/** @type {string} */ event) => {
+    const key = hookEvent(event);
+    return key ? t(`agents.event.${key}`) : event;
+  });
+  const shown = names.slice(0, most).join(t("home.problem.separator"));
+  const events = names.length > most ? t("agents.hooks.more_events", { events: shown, count: names.length }) : shown;
+  return hook.matcher ? `${events} · ${hook.matcher}` : events;
+}

@@ -471,10 +471,17 @@ fn servers(scene: &Scene, personal: &Personal, plugins: &[Plugin], context: &mut
                         break;
                     }
                 };
-                let listed = source.keys.iter().find_map(|key| at(&file, key));
-                let Some(listed) = listed else { continue };
+                let listed = source
+                    .keys
+                    .iter()
+                    .find_map(|key| Some((key, at(&file, key)?)));
+                let Some((key, listed)) = listed else {
+                    continue;
+                };
                 for (name, server, on) in listed_servers(listed) {
-                    let entry = item(name, &path, scene.origin(dir)).defined(server);
+                    let entry = item(name, &path, scene.origin(dir))
+                        .defined(server)
+                        .listed_at(key.split('.'));
                     project.push(if on {
                         gated(entry, scene.gate(Section::Mcp))
                     } else {

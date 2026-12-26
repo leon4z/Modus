@@ -4392,7 +4392,7 @@
     flex-shrink: 0;
   }
   .crm-header-left { display: flex; gap: 16px; min-width: 0; align-items: flex-start; }
-  /* 与 RuleEditor 工具规则弹窗 .icon-box 一致的中性色块 */
+  /* 中性色块 */
   .crm-icon-box {
     width: 40px;
     height: 40px;

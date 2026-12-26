@@ -106,7 +106,20 @@ pub(super) fn item(name: impl Into<String>, path: &Path, origin: Origin) -> Cont
         reason: None,
         tokens: None,
         definition: None,
+        section: Vec::new(),
+        imported: false,
     }
+}
+
+/// Settings in the format of the file they come from. `table` is where TOML and YAML keep them.
+pub(super) fn as_written(path: &str, table: &str, value: &impl serde::Serialize) -> Option<String> {
+    let whole = HashMap::from([(table, value)]);
+    let text = match Path::new(path).extension().and_then(|end| end.to_str()) {
+        Some("toml") => toml::to_string_pretty(&whole).ok(),
+        Some("yaml" | "yml") => serde_yaml::to_string(&whole).ok(),
+        _ => None,
+    };
+    text.or_else(|| serde_json::to_string_pretty(value).ok())
 }
 
 impl ContextItem {
@@ -115,16 +128,15 @@ impl ContextItem {
         self
     }
 
+    pub(super) fn listed_at<'a>(mut self, keys: impl IntoIterator<Item = &'a str>) -> Self {
+        self.section = keys.into_iter().map(str::to_string).collect();
+        self
+    }
+
     /// The server as its own file would write it.
     pub(super) fn definition_text(&self) -> Option<String> {
         let server = HashMap::from([(&self.name, self.definition.as_ref()?)]);
-        if self.path.ends_with(".toml") {
-            let table = HashMap::from([("mcp_servers", &server)]);
-            if let Ok(text) = toml::to_string_pretty(&table) {
-                return Some(text);
-            }
-        }
-        serde_json::to_string_pretty(&server).ok()
+        as_written(&self.path, "mcp_servers", &server)
     }
 
     pub(super) fn blocked(mut self, reason: Reason) -> Self {

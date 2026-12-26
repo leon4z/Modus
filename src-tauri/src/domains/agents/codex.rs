@@ -642,7 +642,9 @@ fn mcp(
                     let servers = at(&config, &["mcp_servers"]).and_then(Value::as_table);
                     for (name, server) in servers.into_iter().flatten() {
                         let server = serde_json::to_value(server).unwrap_or_default();
-                        let entry = item(name, &path, Origin::Project).defined(&server);
+                        let entry = item(name, &path, Origin::Project)
+                            .defined(&server)
+                            .listed_at(["mcp_servers"]);
                         untrusted.push(entry.blocked(Reason::Untrusted));
                     }
                 }
@@ -654,7 +656,9 @@ fn mcp(
     context.mcp = found
         .into_iter()
         .map(|(name, server)| {
-            let mut entry = item(name, &server.path, server.origin).defined(&server.definition);
+            let mut entry = item(name, &server.path, server.origin)
+                .defined(&server.definition)
+                .listed_at(["mcp_servers"]);
             entry.plugin = server.plugin;
             if server.enabled {
                 entry

@@ -4,12 +4,13 @@
 
 - New Agents page. See which rules, Skills, MCP servers, hooks and plugins each built-in agent can use, where they come from, roughly how many tokens they take, and why others are not available. Choose a project to include what it adds, with search and projects grouped by folder.
 - On the Agents page, what a plugin brings is listed only with the plugin. Select it to unfold its Skills, MCP servers and hooks.
-- The Agents page checks hooks, the commands an agent runs by itself, without running them. It points out missing scripts, scripts without permission to run and repeated commands. Keys and full web addresses are hidden.
+- The Agents page checks hooks, the commands an agent runs by itself, without running them. It points out missing scripts, scripts without permission to run and repeated commands. The list hides keys and full web addresses.
 - New Discover page. Browse a selection of Skills grouped by what they are for, search skills.sh or paste a GitHub link. You can read and translate every file before adding a Skill to the shared folder or to the agents you select. Repositories you have opened are kept on your Mac, so they open at once next time. Modus points out scripts and never replaces a Skill with the same name.
 - Discover also has MCP servers and plugins. Add an MCP server to several agents at once, after reviewing what will be written with keys covered. Browse the official plugins of Claude Code and Codex, see what each contains, and add or remove it with the agent's own command.
 - The Agents page starts with what needs attention for that agent, with the same number as on Home. Home also reports hooks that cannot work, and no longer marks every agent that uses a Skill with several versions.
 - A Skill now names the clients of an agent, such as APP or CLI, only when the agent has separate copies for them. The Manage page also marks folders that only some clients read, for example "CLI only".
-- On the Agents page, select any rule, Skill or MCP server to read it, including those from plugins and projects and those that are not available. Skills show all their files.
+- On the Agents page, select any rule, Skill, MCP server or hook to read it, including those from plugins and projects and those that are not available. Skills show all their files.
+- Edit your own rules and MCP servers, and those of a project, without leaving the Agents page. The file is backed up first, and a file that changed in the meantime is not overwritten.
 - Numbers on Home now count what an agent can use, including what plugins bring, and match the Agents page. Selecting one opens that section. They also fill the whole card.
 - The MCP page can remove a server. Only that entry is deleted, and the file is backed up first.
 - CodeBuddy's separate MCP file for the command line is now listed when it exists.

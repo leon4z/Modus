@@ -58,6 +58,8 @@ struct Settings {
     /// `~/.claude.json`, which also holds per-project choices.
     state: Value,
     record: Value,
+    /// The name `record` has among the projects.
+    record_key: String,
 }
 
 impl Settings {
@@ -91,17 +93,21 @@ impl Settings {
         let shared = inside(".claude/settings.json");
         let local = inside(".claude/settings.local.json");
         let state = read(home.join(".claude.json"), &[Section::Mcp]);
-        let record = project
+        let (record_key, record) = project
             .into_iter()
             .flat_map(Project::keys)
-            .find_map(|key| state.get("projects")?.get(&key).cloned())
-            .unwrap_or(Value::Null);
+            .find_map(|key| {
+                let record = state.get("projects")?.get(&key)?.clone();
+                Some((key, record))
+            })
+            .unwrap_or_default();
         Self {
             user,
             project: shared,
             local,
             state,
             record,
+            record_key,
         }
     }
 
@@ -199,12 +205,16 @@ impl RuleReader<'_> {
                 continue;
             }
             let target = real(&target);
+            let before = self.items.len();
             if self.needs_approval(&target, origin) {
                 self.seen.insert(target.clone());
                 self.items
                     .push(item(file_name(&target), &target, origin).blocked(Reason::NeedsApproval));
             } else {
                 self.add(&target, origin, imports - 1);
+            }
+            for item in &mut self.items[before..] {
+                item.imported = true;
             }
         }
     }
@@ -762,6 +772,11 @@ fn mcp(
     let mut add =
         |name: &str, server: &Value, path: &Path, origin: Origin, gate: Option<Reason>| {
             let entry = item(name, path, origin).defined(server);
+            let entry = if origin == Origin::Project && path == state_path {
+                entry.listed_at(["projects", &settings.record_key, "mcpServers"])
+            } else {
+                entry.listed_at(["mcpServers"])
+            };
             items.push(if !names.insert(name.to_string()) {
                 entry.blocked(Reason::Overridden)
             } else if turned_off.iter().any(|off| off == name) {
