@@ -4,7 +4,7 @@
   import { managedTools } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { findSkill } from "../domain/skillDomain.js";
-  import { clientLabelsForSkills, mapInventoryToOverview, updateViewedSkill } from "../domain/skillOverview.js";
+  import { mapInventoryToOverview, updateViewedSkill } from "../domain/skillOverview.js";
   import { getSkillInventory, invalidateSkillInventory } from "../queries/skillInventoryQuery.js";
   import { requestedSkill } from "../stores/requestedSkill.js";
 
@@ -19,7 +19,6 @@
   let viewer = $state(null);
   let changed = false;
   let request = 0;
-  let labels = $derived(clientLabelsForSkills($managedTools, overview));
 
   /** @param {{ force?: boolean, ttl?: number }} [options] */
   async function load(options) {
@@ -96,5 +95,5 @@
 </script>
 
 {#if viewing}
-  <SkillViewer bind:this={viewer} skill={viewing} skillClientLabels={labels} initialTab={tab} initialAction={action} onClose={close} onChanged={update} />
+  <SkillViewer bind:this={viewer} skill={viewing} initialTab={tab} initialAction={action} onClose={close} onChanged={update} />
 {/if}

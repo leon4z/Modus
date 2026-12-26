@@ -104,6 +104,12 @@ function setToolsForTest(nextTools) {
   managedToolIds.set(nextTools.filter((tool) => tool.detected).map((tool) => tool.id));
 }
 
+/** @param {Record<string, string>} roots */
+function clientRoots(roots) {
+  return Object.entries(roots).map(([id, source_path]) =>
+    ({ id, kind: "skill", scope: "tool", access: "writable", format: "skill_directory", source_path }));
+}
+
 function createSkill(overrides = {}) {
   return {
     name: "demo-skill",
@@ -1304,7 +1310,9 @@ describe("SkillViewer local-source behavior", () => {
   it("keeps distinct client sources selectable and labels the active file", async () => {
     const id = "cursor";
     const name = "Grok Build";
-    setToolsForTest([{ id, name, detected: true }]);
+    setToolsForTest([{ id, name, detected: true, capabilities: clientRoots({
+      "dedicated-skills": "/test/.cursor/skills", "grok-skills": "/test/.grok/skills",
+    }) }]);
     const first = "/test/.cursor/skills/demo";
     const second = "/test/.grok/skills/demo";
     const status = { tool_id: id, tool_name: name, status: "installed", path_origin: "tool", path: first };
@@ -1312,13 +1320,37 @@ describe("SkillViewer local-source behavior", () => {
       skill: createSkill({ path: first, tool_statuses: [
         { ...status, sources: [status, { ...status, path: second }] },
       ] }),
-      skillClientLabels: new Map([[id, new Map([[first, "APP / CLI"], [second, "CLI"]])]]),
       initialTab: "content", onClose: vi.fn(), onDelete: vi.fn(), onChanged: vi.fn(),
     });
     const group = await screen.findByRole("group", { name: "来源" });
     expect(within(group).getByRole("button", { name: /Grok Build · APP \/ CLI/ })).toBeVisible();
     await fireEvent.click(within(group).getByRole("button", { name: /Grok Build · CLI/ }));
     expect(await screen.findByText("CLI")).toBeVisible();
+  });
+
+  it("does not name clients when an agent has a single copy of the skill", async () => {
+    const id = "antigravity-2";
+    const name = "Antigravity";
+    setToolsForTest([{ id, name, detected: true, capabilities: clientRoots({
+      skills: "/test/config/skills", "cli-skills": "/test/cli/skills",
+    }) }]);
+    const path = "/test/config/skills/demo";
+    const status = { tool_id: id, tool_name: name, status: "installed", path_origin: "tool", path };
+    const shared = { path: "/test/shared/demo", pathOrigin: "generic", status: "direct_read" };
+    render(SkillViewer, {
+      skill: createSkill({ path, sharedSources: [shared], tool_statuses: [{ ...status, sources: [
+        status,
+        { ...status, path: "/test/cli/skills/demo", status: "variant_installed_symlink", symlink_target: shared.path },
+      ] }] }),
+      initialTab: "content", onClose: vi.fn(),
+    });
+    const group = await screen.findByRole("group", { name: "来源" });
+    expect(within(group).getByRole("button", { name: "Antigravity" })).toBeVisible();
+    expect(screen.queryByText(/APP \/ IDE|CLI/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "管理" }));
+    const limited = await screen.findByText("仅 CLI");
+    expect(limited.closest(".tool-status-path-container")).toHaveTextContent("/test/cli/skills/demo");
+    expect(screen.queryByText(/APP/)).toBeNull();
   });
 
   it("distinguishes duplicate content sources with source capsule badges", async () => {
@@ -2240,8 +2272,7 @@ describe("SkillViewer local-source behavior", () => {
       {...sources[0],toolId:"codex",sources,abnormalState:"duplicate_sources"},
       {...direct,toolId:"cursor",sources:[direct]},
     ]});
-    const skillClientLabels = new Map([["codex", new Map([[sources[0].path, "APP / IDE / CLI"], [sources[1].path, "CLI"]])]]);
-    render(SkillViewer,{skill,skillClientLabels,initialTab:"install",onClose:vi.fn()});
+    render(SkillViewer,{skill,initialTab:"install",onClose:vi.fn()});
     const linked = await screen.findByRole("img", {name:/^软链接/});
     expect(within(linked.closest(".tool-status-item")).getByRole("img", {name:/^读取共享目录/})).toBeVisible();
     expect(screen.getByRole("button", { name: "查看" })).toBeVisible();
@@ -2257,12 +2288,9 @@ describe("SkillViewer local-source behavior", () => {
     expect(rows[0]).toHaveTextContent("/shared/demo-skill → /external/demo");
     expect(Array.from(document.querySelectorAll(".symlink-target-path"), node => node.textContent))
       .toEqual(["/external/demo", "/shared/demo-skill"]);
-    for (const [index, label] of ["APP / IDE / CLI", "CLI"].entries()) {
-      const row = screen.getByText(label).closest(".tool-status-path-container");
-      expect(row).toHaveTextContent(sources[index].path);
-      expect(within(row).getByRole("button", {name:"卸载"})).toBeVisible();
-    }
-    await userEvent.click(screen.getByText("CLI").closest(".tool-status-path-container").querySelector("button"));
+    const uninstall = sources.slice(0, 2).map(({ path }) =>
+      within(screen.getByTitle(path).closest(".tool-status-path-container")).getByRole("button", {name:"卸载"}));
+    await userEvent.click(uninstall[1]);
     expect(apiMocks.previewUninstall).toHaveBeenCalledWith("demo-skill", "codex", sources[1].path);
   });
 

@@ -113,15 +113,14 @@ export function clientSourceLabels(toolId, sources) {
 
 /**
  * Rule files and Skill entries carry paths, while the adapter declares their
- * roots. Prefer an exact file or the closest directory, never a filename guess.
+ * roots. Longest root first, so that the closest directory wins.
  * @param {any} tool
  * @param {"rule" | "skill"} kind
- * @param {Iterable<string>} paths
- * @returns {Map<string, string>}
+ * @returns {Array<{ id: string, root: string, directory: boolean }>}
  */
-export function clientLabelsForPaths(tool, kind, paths) {
-  if (!tool || !Object.hasOwn(clients, tool.id)) return new Map();
-  const roots = (tool.capabilities || [])
+function declaredRoots(tool, kind) {
+  if (!tool || !Object.hasOwn(clients, tool.id)) return [];
+  return (tool.capabilities || [])
     .filter((/** @type {any} */ cap) => cap.kind === kind && cap.scope !== "project"
       && cap.source_path && cap.source_confidence !== "user_configured")
     .map((/** @type {any} */ cap) => ({
@@ -129,12 +128,43 @@ export function clientLabelsForPaths(tool, kind, paths) {
       directory: ["directory", "skill_directory", "mdc", "instructions_markdown"].includes(cap.format),
     }))
     .sort((/** @type {any} */ a, /** @type {any} */ b) => b.root.length - a.root.length);
+}
+
+/**
+ * Prefer an exact file or the closest directory, never a filename guess.
+ * @param {ReturnType<typeof declaredRoots>} roots @param {string} path
+ */
+function closestRoot(roots, path) {
+  return roots.find(item => path === item.root || (item.directory && path.startsWith(item.root + "/")));
+}
+
+/**
+ * @param {any} tool
+ * @param {"rule" | "skill"} kind
+ * @param {Iterable<string>} paths
+ * @returns {Map<string, string>}
+ */
+export function clientLabelsForPaths(tool, kind, paths) {
+  const roots = declaredRoots(tool, kind);
   const sources = [];
   for (const path of paths) {
-    if (!path) continue;
-    const match = roots.find((/** @type {any} */ item) =>
-      path === item.root || (item.directory && path.startsWith(item.root + "/")));
+    const match = path && closestRoot(roots, path);
     if (match) sources.push({ id: match.id, path });
   }
-  return clientSourceLabels(tool.id, sources);
+  return clientSourceLabels(tool?.id, sources);
+}
+
+/**
+ * The clients that read this Skill, when others of the same agent do not. Empty when
+ * every client reads it, whatever else is installed.
+ * @param {any} tool
+ * @param {string} path
+ */
+export function limitedSkillClients(tool, path) {
+  const roots = declaredRoots(tool, "skill");
+  const match = path && closestRoot(roots, path);
+  const label = match ? sourceClients(tool.id, match.id) : "";
+  if (!label) return "";
+  const every = new Set(roots.flatMap(({ id }) => sourceClients(tool.id, id).split(" / ").filter(Boolean)));
+  return label.split(" / ").length < every.size ? label : "";
 }

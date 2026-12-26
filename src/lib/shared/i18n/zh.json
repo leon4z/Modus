@@ -375,6 +375,7 @@
   "skills.ui.right": "仅右侧",
   "skills.ui.equal": "内容相同",
   "skills.ui.unreadable": "无法对比此文件",
+  "skills.viewer.only_clients": "仅 {clients}",
   "skills.viewer.source_shared": "共享目录",
   "skills.viewer.source_version_current": "当前来源",
   "skills.viewer.shared_in_use_by": "当前被 {tools} 使用",

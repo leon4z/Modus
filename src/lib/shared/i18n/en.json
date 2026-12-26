@@ -375,6 +375,7 @@
   "skills.ui.right": "Right only",
   "skills.ui.equal": "Identical",
   "skills.ui.unreadable": "Unable to compare this file",
+  "skills.viewer.only_clients": "{clients} only",
   "skills.viewer.source_shared": "Shared Directory",
   "skills.viewer.source_version_current": "Current Source",
   "skills.viewer.shared_in_use_by": "Currently used by {tools}",

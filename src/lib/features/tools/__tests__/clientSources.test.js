@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientLabelsForPaths, clientSourceLabels, uniqueSourceFiles } from "../domain/clientSources.js";
+import { clientLabelsForPaths, clientSourceLabels, limitedSkillClients, uniqueSourceFiles } from "../domain/clientSources.js";
 
 describe("client differences within a tool module", () => {
   it.each([
@@ -46,6 +46,22 @@ describe("client differences within a tool module", () => {
       [paths[0], "CLI"], [paths[1], "APP / CLI"],
     ]);
     expect(clientLabelsForPaths(tool, "skill", paths).size).toBe(0);
+  });
+
+  it("names the clients of a Skill directory only when other clients of the agent cannot read it", () => {
+    /** @param {string} id @param {Record<string, string>} roots */
+    const agent = (id, roots) => ({ id, capabilities: Object.entries(roots).map(([root, source_path]) =>
+      ({ id: root, kind: "skill", source_path, format: "skill_directory" })) });
+    const antigravity = agent("antigravity-2", { "shared-skills": "/shared", skills: "/all", "cli-skills": "/cli", "gemini-skills": "/gemini" });
+    expect(["/shared/a", "/all/a", "/cli/a", "/gemini/a", "/elsewhere/a", ""].map(path => limitedSkillClients(antigravity, path)))
+      .toEqual(["", "", "CLI", "CLI", "", ""]);
+    const grok = agent("cursor", { "dedicated-skills": "/cursor", "grok-skills": "/grok" });
+    expect(["/cursor/a", "/grok/a"].map(path => limitedSkillClients(grok, path))).toEqual(["", "CLI"]);
+    const trae = agent("trae", { skills: "/app", "trae-cli-skills": "/cli" });
+    expect(["/app/a", "/cli/a"].map(path => limitedSkillClients(trae, path))).toEqual(["APP", "CLI"]);
+    expect(limitedSkillClients(agent("trae", { skills: "/app" }), "/app/a")).toBe("");
+    expect(limitedSkillClients(agent("codex", { skills: "/codex" }), "/codex/a")).toBe("");
+    expect(limitedSkillClients(null, "/codex/a")).toBe("");
   });
 
   it("does not treat two CLI roots or two desktop MCP sections as different clients", () => {

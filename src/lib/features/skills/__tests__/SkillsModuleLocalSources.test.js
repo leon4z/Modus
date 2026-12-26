@@ -57,6 +57,7 @@ vi.mock("$lib/features/tools/index.js", async (importOriginal) => {
   const pendingSubTab = writable(null);
   return {
     clientLabelsForPaths: (await importOriginal()).clientLabelsForPaths,
+    limitedSkillClients: (await importOriginal()).limitedSkillClients,
     loadTools: toolStoreMocks.loadTools,
     activeTool,
     activeToolId,

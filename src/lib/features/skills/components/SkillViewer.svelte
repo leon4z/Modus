@@ -32,13 +32,13 @@
   import { getSkillInventory, invalidateSkillInventory } from "$lib/features/skills/queries/skillInventoryQuery.js";
   import { entryMode, hasDuplicateSources, normalizeSkillStatus, parseOperationPreview, statusToInstallMode } from "$lib/features/skills/domain/skillDomain.js";
   import { translationTargetFor } from "$lib/features/skills/domain/translationTarget.js";
-  import { detectedTools, managedTools, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
+  import { clientLabelsForPaths, detectedTools, limitedSkillClients, managedTools, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { buildFileWorkspaceSearchGroups } from "$lib/shared/utils/fileWorkspaceSearch.js";
   import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { formatFrontmatterForMarkdown, formatPath } from "$lib/shared/utils/utils.js";
 
-  let { skill = null, skillClientLabels = new Map(), initialTab = "content", initialAction = "", onClose, onChanged = () => {} } = $props();
+  let { skill = null, initialTab = "content", initialAction = "", onClose, onChanged = () => {} } = $props();
 
   // A skill picked from "Add existing" starts the same add action once its row is ready.
   let pendingAddTool = "";
@@ -518,11 +518,20 @@
     return `${scope}:${source?.path || ""}`;
   }
 
+  // Names the clients only to tell copies of this Skill in one agent apart.
+  let copyClients = $derived.by(() => new Map(getRawToolStatuses(skill).map((/** @type {any} */ status) => {
+    const id = status.tool_id || status.toolId;
+    const paths = normalizeSourceEntries(status)
+      .filter((source) => contentPathOriginForSource(source) === "tool" && isSkillStatusInstalledLike(normalizeSkillStatus(source.status)))
+      .map((source) => source.path);
+    return [id, clientLabelsForPaths($tools.find((tool) => tool.id === id), "skill", paths)];
+  })));
+
   /** @param {any} source */
   function sourceLabel(source) {
     if (source?.pathOrigin === "generic") return $t("skills.viewer.source_shared");
     const name = source?.tool_name || getToolName(source?.tool_id, $tools) || source?.tool_id || $t("skills.viewer.source_diff_unknown");
-    const client = skillClientLabels.get(source?.tool_id)?.get(source?.path);
+    const client = copyClients.get(source?.tool_id)?.get(source?.path);
     return [name, client].filter(Boolean).join(" · ");
   }
 
@@ -843,7 +852,7 @@
 
   let selectedClient = $derived.by(() => {
     const selected = contentSourceOptions.find(option => option.key === selectedVariant);
-    return selected && skillClientLabels.get(selected.toolId)?.get(selected.path);
+    return selected && copyClients.get(selected.toolId)?.get(selected.path);
   });
   let skillVariants = $derived.by(() => contentSourceOptions.map((source) => source.key));
   let hasExtraVariants = $derived.by(() => skillVariants.length > 1);
@@ -2604,9 +2613,9 @@
                       <div class="tool-status-path-list">
                         {#each toolSources as source (sourceKey(source))}
                           {@const target = fullLinkTarget(source.path, source.rawLinkTarget || source.target_path)}
-                          {@const client = skillClientLabels.get(ts.tool_id)?.get(source.path)}
+                          {@const client = limitedSkillClients(getDetectedTool(ts.tool_id), source.path)}
                           <div class="tool-status-path-container">
-                            {#if client}<span class="path-client">{client}</span>{/if}
+                            {#if client}<span class="path-client">{$t("skills.viewer.only_clients", { clients: client })}</span>{/if}
                             <div class="tool-status-path" title={source.path}>{formatPath(source.path)}</div>
                             {#if target}
                               <span class="symlink-arrow">→</span>

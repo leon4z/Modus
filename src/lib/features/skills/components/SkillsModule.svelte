@@ -11,10 +11,10 @@
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
   import SkillViewer from "$lib/features/skills/components/SkillViewer.svelte";
-  import { activeTool, hasProjectionAction, activeToolId, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeTool, hasProjectionAction, activeToolId, limitedSkillClients, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { listSkills } from "$lib/features/skills/api/skills.js";
   import SkillCreate from "./SkillCreate.svelte";
-  import { clientLabelsForSkills, compareByName, hasSharedSkillSource, mapInventoryToOverview, updateViewedSkill } from "$lib/features/skills/domain/skillOverview.js";
+  import { compareByName, hasSharedSkillSource, mapInventoryToOverview, updateViewedSkill } from "$lib/features/skills/domain/skillOverview.js";
   import { entryMode, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
   import {
     beginModulePerformanceRun,
@@ -472,8 +472,6 @@
     await refresh;
   }
 
-  let skillClientLabels = $derived(clientLabelsForSkills($managedTools, skillsOverview, toolSkillsById));
-
   /**
    * @param {any} skill
    * @param {string | null | undefined} toolId
@@ -621,7 +619,7 @@
       item?.name,
       item?.description,
       item?.path,
-      ...(item?.sourcePaths ? [...item.sourcePaths].map(path => currentToolId && skillClientLabels.get(currentToolId)?.get(path)) : []),
+      ...(item?.sourcePaths ? [...item.sourcePaths].map(path => limitedSkillClients(currentTool, path)) : []),
       packageNote(item),
       memberText,
       ...sharedEntries(item).map((/** @type {any} */ s) => s.path),
@@ -968,7 +966,7 @@
     </section>
   </div>
 {/if}
-<SkillViewer bind:this={skillViewerRef} {skillClientLabels} skill={viewingSkill} initialTab={skillViewerInitialTab} initialAction={skillViewerInitialAction} onClose={closeSkillViewer} onChanged={async (/** @type {any} */ changedSkill = null) => {
+<SkillViewer bind:this={skillViewerRef} skill={viewingSkill} initialTab={skillViewerInitialTab} initialAction={skillViewerInitialAction} onClose={closeSkillViewer} onChanged={async (/** @type {any} */ changedSkill = null) => {
   try {
     invalidateToolSkillsCache();
     if (changedSkill?.name) {

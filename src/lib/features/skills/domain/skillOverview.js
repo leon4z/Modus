@@ -1,5 +1,4 @@
 // Purpose: Turn the inventory into the Skills the pages list and the viewer opens.
-import { clientLabelsForPaths } from "$lib/features/tools/index.js";
 import { entryMode, normalizeSkillStatus, sharedEntries } from "./skillDomain.js";
 
 /** @param {string} status */
@@ -118,30 +117,4 @@ export function updateViewedSkill(viewing, entry) {
     variant_paths: entry.variant_paths || viewing.variant_paths || {},
     package: entry.package || viewing.package || null,
   };
-}
-
-/**
- * Compares all visible roots of each tool, not just variants of the open Skill. Filtering the
- * list must not change the scope shown in the viewer.
- * @param {any[]} tools @param {any[]} overview @param {Record<string, any[]>} [listed]
- */
-export function clientLabelsForSkills(tools, overview, listed = {}) {
-  /** @type {Map<string, Set<string>>} */
-  const paths = new Map(tools.map((tool) => [tool.id, new Set()]));
-  for (const skill of overview) {
-    for (const status of skill.tool_statuses || []) {
-      const group = paths.get(status.tool_id || status.toolId);
-      if (!group) continue;
-      for (const source of status.sources?.length ? status.sources : [status]) {
-        if (source.path && (source.path_origin || source.pathOrigin) !== "generic") group.add(source.path);
-      }
-    }
-  }
-  return new Map(tools.map((tool) => {
-    const group = paths.get(tool.id) || new Set();
-    for (const skill of listed[tool.id] || []) {
-      if (skill.path && skill.tool_id !== "generic") group.add(skill.path);
-    }
-    return [tool.id, clientLabelsForPaths(tool, "skill", group)];
-  }));
 }
