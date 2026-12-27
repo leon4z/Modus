@@ -1856,7 +1856,7 @@ describe("SettingsModule", () => {
     });
   });
 
-  it("shows the editability and fixed native MCP paths for the new tools", async () => {
+  it("shows fixed native MCP paths without a field for the new tools", async () => {
     activeSettingsTab.set("tools");
     const mcp = (id, path, access, format) => ({
       id, kind: "mcp", scope: "global", access, format, source_path: path,
@@ -1882,14 +1882,61 @@ describe("SettingsModule", () => {
     const antigravity = await expandSettingsToolRow("antigravity-2");
     const dsh = await expandSettingsToolRow("deepseek-harness");
     expect(antigravity).toHaveTextContent("/test/.gemini/config/mcp_config.json");
-    expect(antigravity).toHaveTextContent("Editable");
     expect(dsh).toHaveTextContent("/test/.dsh/profiles/desktop/cordis.patch.yml");
     expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
-    expect(dsh).toHaveTextContent("Read-only");
+    expect(dsh).not.toHaveTextContent("Fixed location");
+    expect(within(dsh).getByText(/desktop\/cordis\.patch\.yml/).textContent).toBe("/test/.dsh/profiles/desktop/cordis.patch.yml\n/test/.dsh/cordis.patch.yml");
     expect(dsh).not.toHaveTextContent("/ignored/mcp.json");
     await fireEvent.click(within(dsh).getByRole("button", { name: "Edit" }));
     expect(dsh.querySelector('input[placeholder="Enter MCP configuration path"]')).toBeNull();
+    expect(within(dsh).getAllByText("Fixed location").length).toBeGreaterThan(1);
     expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
+  });
+
+  it("lists several default files and never saves them as one path", async () => {
+    activeSettingsTab.set("tools");
+    const paths = ["/home/a/settings.json", "/home/b/settings.json"];
+    toolStores.tools.set([{
+      id: "cursor", name: "Grok Build", detected: true, config_dir: "/home/.cursor",
+      capabilities: paths.map((path, i) => ({
+        id: `config-${i}`, kind: "ordinary_config", scope: "global", access: "writable", format: "json", source_path: path,
+        source_confidence: "official_docs",
+        action_evidence: ["read", "write"].map((action) => ({ action, supported: true })),
+      })),
+    }]);
+    toolStores.managedToolIds.set(["cursor"]);
+    render(SettingsModule);
+    const row = await expandSettingsToolRow("cursor");
+    expect(within(row).getByText(/a\/settings\.json/).textContent).toBe(paths.join("\n"));
+    await editSettingsToolRow("cursor");
+    expect(within(row).getByText(/a\/settings\.json/).textContent).toBe(paths.join("\n"));
+    const field = within(row).getByPlaceholderText("Enter one file to read instead of these");
+    expect(field).toHaveValue("");
+    await fireEvent.input(field, { target: { value: "/mine.json" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
+      "cursor", expect.objectContaining({ customToolConfigPath: "/mine.json" })
+    ));
+  });
+
+  it("folds a row while editing and keeps what was typed", async () => {
+    activeSettingsTab.set("tools");
+    toolStores.tools.set([{ id: "windsurf", name: "Windsurf", detected: true, config_dir: "/w", skills_dir: "/w/skills", default_skills_dir: "/w/skills", capabilities: [] }]);
+    toolStores.managedToolIds.set(["windsurf"]);
+    render(SettingsModule);
+    const row = await editSettingsToolRow("windsurf");
+    const toggle = (name) => fireEvent.click(within(row).getByRole("button", { name }));
+    await toggle("Collapse settings");
+    expect(within(row).queryByRole("textbox")).toBeNull();
+    expect(within(row).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+
+    await toggle("Edit");
+    await fireEvent.input(within(row).getByDisplayValue("/w/skills"), { target: { value: "/mine" } });
+    await toggle("Collapse settings");
+    expect(within(row).queryByRole("textbox")).toBeNull();
+    expect(within(row).getByRole("button", { name: "Confirm" })).toBeInTheDocument();
+    await toggle("Expand settings");
+    expect(within(row).getByDisplayValue("/mine")).toBeInTheDocument();
   });
 
   it("does not mark redundant MCP defaults as custom", async () => {

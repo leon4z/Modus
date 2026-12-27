@@ -174,7 +174,7 @@ describe("Dashboard", () => {
 
   it("lists agents as cards or as a table, with the problems of each", async () => {
     apiMocks.getDashboard.mockReset();
-    apiMocks.getDashboard.mockResolvedValue({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], primary_config_health: "missing" }] });
+    apiMocks.getDashboard.mockResolvedValue({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], custom_path_missing: true }] });
     render(Dashboard);
     expect(await screen.findByText("1 to handle")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -183,6 +183,8 @@ describe("Dashboard", () => {
     expect(row).toHaveTextContent("Codex");
     expect(row).toHaveTextContent("1 to handle");
     expect(localStorage.getItem("modus.home.view")).toBe("table");
+    await fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(get(activeView)).toBe("settings");
   });
 
   it("mentions different versions once, without marking the agents that use them", async () => {

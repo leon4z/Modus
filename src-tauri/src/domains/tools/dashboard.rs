@@ -1,17 +1,45 @@
 // Purpose: Own Dashboard aggregation over detected and managed tools.
 
 use super::*;
-use crate::adapters::{DetectedTool, RuleFormat, RuleSource, ToolRegistry};
+use crate::adapters::{DetectedTool, PrimaryConfigHealth, RuleFormat, RuleSource, ToolRegistry};
 use crate::domains::agents::{overview, Overview};
 use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
+use crate::platform::tool_catalog::registry::uses_bounded_user_sources;
 use std::collections::HashSet;
 use std::path::Path;
 
 pub(crate) fn get_dashboard_domain(registry: &ToolRegistry) -> DashboardData {
     let config = app_config::load_config();
     get_dashboard_for_config(registry, &config)
+}
+
+/// Default folders are left out, because an agent that was never opened has none yet.
+/// So is the global rule file, which Modus creates when it syncs the rule.
+fn custom_path_missing(tool: &DetectedTool, config: &app_config::AppConfig) -> bool {
+    let missing = |health| health == PrimaryConfigHealth::Missing;
+    let is_custom_tool = config
+        .custom_tools
+        .iter()
+        .any(|custom| custom.id == tool.id);
+    let overrides = config
+        .tool_capability_overrides
+        .get(&tool.id)
+        .filter(|_| !uses_bounded_user_sources(&tool.id));
+    let chosen = |path: fn(&app_config::ToolCapabilityOverrides) -> Option<String>| {
+        is_custom_tool || overrides.and_then(path).is_some()
+    };
+    let moved = |path: &str, default: &str| is_custom_tool || path != default;
+    missing(tool.primary_config_health)
+        && moved(&tool.primary_config_dir, &tool.default_primary_config_dir)
+        || missing(tool.primary_skills_health) && moved(&tool.skills_dir, &tool.default_skills_dir)
+        || missing(tool.rule_directory_health)
+            && chosen(app_config::ToolCapabilityOverrides::normalized_rule_source_path)
+        || missing(tool.mcp_config_health)
+            && chosen(app_config::ToolCapabilityOverrides::normalized_mcp_config_path)
+        || missing(tool.tool_config_health)
+            && chosen(app_config::ToolCapabilityOverrides::normalized_tool_config_path)
 }
 
 pub(crate) fn get_dashboard_for_config(
@@ -59,6 +87,7 @@ pub(crate) fn get_dashboard_for_config(
             icon: tool.icon.clone(),
             detected: tool.detected,
             primary_config_health: tool.primary_config_health,
+            custom_path_missing: custom_path_missing(tool, config),
             rule_count: found.rules,
             skill_count: found.skills,
             config_count,
@@ -472,7 +501,64 @@ mod tests {
             dashboard.tools[0].primary_config_health,
             PrimaryConfigHealth::Missing
         );
+        // Installed but never opened, which is nothing to fix.
+        assert!(!dashboard.tools[0].custom_path_missing);
         assert_eq!(dashboard.detected_count, 1);
+    }
+
+    #[test]
+    fn dashboard_reports_paths_the_user_chose_that_do_not_exist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gone = tmp.path().join("gone").to_string_lossy().to_string();
+        let registry =
+            ToolRegistry::from_adapters_for_tests(vec![Box::new(DashboardHealthAdapter {
+                id: "tool-a",
+                detected: true,
+                config_dir: tmp.path().join("missing-config"),
+            })]);
+        let missing = |change: &dyn Fn(&mut app_config::AppConfig)| {
+            let mut config = app_config::default_config();
+            config.initialized = true;
+            config.managed_tools = vec!["tool-a".to_string()];
+            change(&mut config);
+            get_dashboard_for_config(&registry, &config).tools[0].custom_path_missing
+        };
+        let with = |overrides: app_config::ToolCapabilityOverrides| {
+            missing(&|config| {
+                config
+                    .tool_capability_overrides
+                    .insert("tool-a".into(), overrides.clone());
+            })
+        };
+
+        assert!(with(app_config::ToolCapabilityOverrides {
+            custom_mcp_config_path: Some(gone.clone()),
+            ..Default::default()
+        }));
+        assert!(with(app_config::ToolCapabilityOverrides {
+            custom_tool_config_path: Some(gone.clone()),
+            ..Default::default()
+        }));
+        assert!(with(app_config::ToolCapabilityOverrides {
+            custom_rule_source_type: Some("directory".into()),
+            custom_rule_source_path: Some(gone.clone()),
+            ..Default::default()
+        }));
+        assert!(!with(app_config::ToolCapabilityOverrides {
+            custom_global_rule_target: Some(gone.clone()),
+            ..Default::default()
+        }));
+        for (config_dir, skills_dir) in [(gone.clone(), String::new()), (String::new(), gone)] {
+            assert!(missing(&|config| {
+                config.tool_paths.insert(
+                    "tool-a".into(),
+                    app_config::ToolPaths {
+                        config_dir: config_dir.clone(),
+                        skills_dir: skills_dir.clone(),
+                    },
+                );
+            }));
+        }
     }
 
     #[test]

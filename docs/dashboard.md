@@ -12,7 +12,7 @@ This list appears only when Modus finds a definite problem. Home never changes a
 | Skills with the same name have different content | Compares the copies. Choose **Ignore** to hide it until one of them changes. |
 | An agent's hook points to a missing script, a script without permission to run, or repeats another. | Opens that agent, where the hook is explained. Choose **Ignore** to hide it until its hooks change. |
 | Global rules are out of sync or were changed elsewhere | Opens Rules, where you can review the differences first. |
-| An agent's configuration folder is missing or cannot be read | Opens that agent in Settings. |
+| A path you set for an agent does not exist, or its configuration folder cannot be read | Opens that agent in Settings. An agent you installed but have not opened yet is not listed. |
 | A configuration or MCP file cannot be read | Opens the Agents page at its config files, or the MCP page. |
 
 ## Agents

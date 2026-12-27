@@ -12,6 +12,8 @@ pub struct ToolStats {
     pub icon: String,
     pub detected: bool,
     pub primary_config_health: PrimaryConfigHealth,
+    /// A folder or file the user chose in Settings does not exist.
+    pub custom_path_missing: bool,
     pub rule_count: usize,
     pub skill_count: usize,
     pub config_count: usize,

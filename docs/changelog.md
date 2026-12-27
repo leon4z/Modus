@@ -18,6 +18,8 @@
 - CodeBuddy's separate MCP file for the command line is now listed when it exists.
 - Dashboard is now Home. It lists problems that need attention, such as broken Skill links, copies with different content, global rules that are out of sync and configuration files that cannot be read. Each one opens the page where you can fix it. Below, cards or a table show what each agent has. Choose the view in Settings.
 - Skills, rules and MCP servers opened from Home, Agents or Discover now appear over that page. Closing them brings you back to where you were.
+- Home no longer reports an agent that is installed but has not been opened yet. It does report a path you set in Settings that does not exist.
+- In Settings, an agent with several MCP or config files lists one per line, and editing no longer joins them into one path. Locations that cannot be changed say so. Click anywhere on an agent's row to open or fold it, also while editing.
 - When agent names do not fit in one row, the selector now keeps the name of the selected agent and shows the others as icons. Point to an icon to see its name.
 - Modus now calls the apps it manages agents instead of tools.
 - Keyboard shortcuts follow the new sidebar order. `⌘2` opens Agents, and Rules, Skills and MCP move to `⌘3` through `⌘5`. `⌘6` opens Discover.

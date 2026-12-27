@@ -711,12 +711,13 @@
 
   /** @param {string} toolId */
   function settingsToolExpanded(toolId) {
-    return settingsEditingId === toolId || expandedSettingsToolIds.has(toolId);
+    return expandedSettingsToolIds.has(toolId);
   }
 
   /** @param {string} toolId */
   function toggleSettingsToolDetails(toolId) {
-    if (settingsEditingId === toolId) return;
+    // Unsaved changes stay, and so do the buttons in the row that save or drop them.
+    if (settingsEditingId === toolId && !settingsDirty) cancelSettingsEdit();
     if (expandedSettingsToolIds.has(toolId)) expandedSettingsToolIds.delete(toolId);
     else expandedSettingsToolIds.add(toolId);
     expandedSettingsToolIds = new Set(expandedSettingsToolIds);
@@ -1424,24 +1425,18 @@
         seen.add(comparable);
         return true;
       });
-    if (projections.length > 0) return projections.join(", ");
+    if (projections.length > 0) return projections.join("\n");
     return "";
+  }
+
+  /** One field holds one path, so several defaults are listed above it instead. @param {string} paths */
+  function onlyPath(paths) {
+    return paths.includes("\n") ? "" : paths;
   }
 
   /** @param {any} tool */
   function mcpConfigDisplayValue(tool) {
     return customMcpConfigPath(tool) || capabilitySourceDisplayValue(tool, "mcp", ["global_config"]);
-  }
-
-  /** @param {any} tool */
-  function nativeMcpAccessLabel(tool) {
-    if (!usesBoundedUserSources(tool?.id)) return "";
-    const sources = listCapabilityProjections(tool, "mcp").filter(
-      (projection) => projection.sourceRole === "global_config" && projection.actions.includes("view"),
-    );
-    if (!sources.length) return "";
-    return sources.some((source) => source.actions.includes("save"))
-      ? $t("mcp.panel.status_editable") : $t("mcp.panel.status_read_only");
   }
 
   /** @param {any} tool */
@@ -1456,7 +1451,7 @@
 
   /** @param {any} tool */
   function mcpConfigInputValue(tool) {
-    return customMcpConfigPath(tool) || capabilitySourcePathValue(tool, "mcp", ["global_config"]);
+    return customMcpConfigPath(tool) || onlyPath(capabilitySourcePathValue(tool, "mcp", ["global_config"]));
   }
 
   /** @param {any} tool */
@@ -1476,7 +1471,7 @@
 
   /** @param {any} tool */
   function ordinaryConfigInputValue(tool) {
-    return customToolConfigPath(tool) || capabilitySourcePathValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"]);
+    return customToolConfigPath(tool) || onlyPath(capabilitySourcePathValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"]));
   }
 
   function validateSettingsBeforeSave() {
@@ -2020,6 +2015,12 @@
     }
   }
 </script>
+
+{#snippet fixedPath(/** @type {any} */ tool)}
+  {#if settingsEditingId === tool.id && usesBoundedUserSources(tool.id)}
+    <Tooltip label={$t("settings.tools.path_fixed_hint", { agent: tool.name })} placement="left"><span class="st-source-badge">{$t("settings.tools.path_fixed")}</span></Tooltip>
+  {/if}
+{/snippet}
 
 <svelte:window onkeydown={handleSettingsKeydown} />
 
@@ -2682,6 +2683,7 @@
                     </div>
                   {:else}
                     <span class="st-field-value">{skillsDisplayValue(tool)}</span>
+                    {@render fixedPath(tool)}
                     {#if primaryToolPathSourceLabel(tool, "skills_dir")}
                       <span class="st-source-badge st-source-badge--override">{primaryToolPathSourceLabel(tool, "skills_dir")}</span>
                     {/if}
@@ -2714,7 +2716,9 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_mcp_config")}</span>
                   {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
-                    <input class="text-field mono" value={mcpConfigInputValue(tool)} oninput={(e) => { if (e.target) setMcpConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.mcp_config_placeholder")} />
+                    {@const defaults = defaultMcpConfigPath(tool)}
+                    {#if defaults.includes("\n")}<span class="st-default-paths">{defaults}</span>{/if}
+                    <input class="text-field mono" value={mcpConfigInputValue(tool)} oninput={(e) => { if (e.target) setMcpConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(defaults.includes("\n") ? "settings.tools.path_replace_all" : "settings.tools.mcp_config_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "mcp_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2726,10 +2730,8 @@
                       {/if}
                     </div>
                   {:else}
-                    <span class="st-field-value">{mcpConfigDisplayValue(tool)}</span>
-                    {#if nativeMcpAccessLabel(tool)}
-                      <span class="st-source-badge">{nativeMcpAccessLabel(tool)}</span>
-                    {/if}
+                    <span class="st-field-value paths">{mcpConfigDisplayValue(tool)}</span>
+                    {@render fixedPath(tool)}
                     {#if customMcpConfigPath(tool)}
                       <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
                     {/if}
@@ -2741,7 +2743,9 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_tool_config_files")}</span>
                   {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
-                    <input class="text-field mono" value={ordinaryConfigInputValue(tool)} oninput={(e) => { if (e.target) setToolConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.tool_config_placeholder")} />
+                    {@const defaults = defaultOrdinaryConfigPath(tool)}
+                    {#if defaults.includes("\n")}<span class="st-default-paths">{defaults}</span>{/if}
+                    <input class="text-field mono" value={ordinaryConfigInputValue(tool)} oninput={(e) => { if (e.target) setToolConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(defaults.includes("\n") ? "settings.tools.path_replace_all" : "settings.tools.tool_config_placeholder")} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
                         <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "tool_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
@@ -2753,7 +2757,8 @@
                       {/if}
                     </div>
                   {:else}
-                    <span class="st-field-value">{ordinaryConfigDisplayValue(tool)}</span>
+                    <span class="st-field-value paths">{ordinaryConfigDisplayValue(tool)}</span>
+                    {@render fixedPath(tool)}
                     {#if customToolConfigPath(tool)}
                       <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
                     {/if}
@@ -3155,7 +3160,10 @@
   .st-row { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; }
   .st-row-block { padding: 4px 16px; transition: background 0.2s, box-shadow 0.2s; }
   .st-row-block--focused { background: color-mix(in srgb, var(--color-warning) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 28%, transparent); }
-  .st-row-block .st-row { padding: 6px 0; }
+  .st-row-block .st-row { position: relative; padding: 6px 0; }
+  /* The expand button covers its whole row. What has its own action or tooltip stays above it. */
+  .st-row-expand-btn::after { content: ""; position: absolute; inset: 0; }
+  .st-row-block .st-row-right, .st-row-title :global(.tooltip-host) { position: relative; z-index: 1; }
   .st-row-left { flex: 1; min-width: 0; }
   .st-row-left--tool { display: flex; align-items: center; gap: 8px; }
   .st-row-main { min-width: 0; }
@@ -3187,6 +3195,10 @@
   .st-field-attention { max-width: 160px; padding: 2px 7px; border-radius: 999px; color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 8%, transparent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st-source-badge { max-width: 140px; justify-self: end; padding: 2px 7px; border-radius: 999px; color: var(--color-text-muted); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--bg-subtle); }
   .st-source-badge--override { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .st-field-value.paths, .st-default-paths { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+  .st-default-paths { grid-column: 2 / -1; font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .st-field-row:has(> .paths) { align-items: baseline; }
+  .st-field-row:has(> .st-default-paths) > .st-field-label { grid-row: span 2; align-self: start; line-height: 1.6; }
   .st-field-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
   .st-inline-segmented { min-width: 0; justify-self: start; }
   .st-presence-badge { flex-shrink: 0; margin-left: 8px; padding: 1px 6px; border-radius: 4px; color: var(--color-text-muted); background: var(--bg-subtle); font-size: 10px; line-height: 1.4; font-weight: 500; }

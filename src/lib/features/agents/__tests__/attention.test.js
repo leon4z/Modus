@@ -51,6 +51,12 @@ describe("home problems", () => {
     expect(problems[0].toolIds).toEqual(["codex", "kiro"]);
   });
 
+  it("mentions a missing path only when the user chose it", () => {
+    const tool = { detected: true, primary_config_health: "missing" };
+    const tools = [{ ...tool, tool_id: "qoder", custom_path_missing: false }, { ...tool, tool_id: "codex", custom_path_missing: true }];
+    expect(collectProblems({ tools, skills: [], ruleTargets: [] })).toEqual([{ kind: "config_missing", key: "config:codex", toolIds: ["codex"] }]);
+  });
+
   it("reports unreadable files of detected agents only", () => {
     const file = { path: "/x/config.toml", view: "config" };
     const tools = [

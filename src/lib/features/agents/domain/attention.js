@@ -66,9 +66,9 @@ function hookKey(hook) {
 /** @param {any} tool */
 function toolProblems(tool) {
   const problems = [];
-  if (["missing", "unreadable"].includes(tool.primary_config_health)) {
-    problems.push({ kind: `config_${tool.primary_config_health}`, key: `config:${tool.tool_id}`, toolIds: [tool.tool_id] });
-  }
+  // A missing default folder only means the agent has not been opened yet.
+  const config = tool.primary_config_health === "unreadable" ? "config_unreadable" : tool.custom_path_missing ? "config_missing" : "";
+  if (config) problems.push({ kind: config, key: `config:${tool.tool_id}`, toolIds: [tool.tool_id] });
   for (const file of tool.unreadable_files || []) {
     problems.push({ kind: "unreadable_file", key: `file:${file.path}`, toolIds: [tool.tool_id], path: file.path, view: file.view });
   }

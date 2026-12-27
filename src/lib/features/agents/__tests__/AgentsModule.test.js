@@ -144,7 +144,7 @@ describe("AgentsModule", () => {
     const tool = { detected: true, primary_config_health: "ok" };
     overviewApi.getDashboard.mockResolvedValue({ tools: [
       { ...tool, tool_id: "claude-code", hook_problems: [{ events: ["Stop"], command: "a", path: "/s.json", reason: "script_missing", missing: "/a.sh" }] },
-      { ...tool, tool_id: "codex", primary_config_health: "missing" },
+      { ...tool, tool_id: "codex", custom_path_missing: true },
     ] });
     overviewApi.scanProblemSources.mockResolvedValue({ ruleTargets: [], skills: [
       { name: "gone", tool_statuses: [{ tool_id: "claude-code", status: "broken_symlink", path: "/home/.claude/skills/gone" }] },
@@ -160,7 +160,7 @@ describe("AgentsModule", () => {
     expect(screen.getByRole("heading", { name: "Needs attention 1" })).toBeInTheDocument();
 
     await fireEvent.click(screen.getByRole("button", { name: "Codex" }));
-    expect(await screen.findByText("The configuration folder for Codex is missing")).toBeInTheDocument();
+    expect(await screen.findByText("A custom path for Codex does not exist")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resolve gone" })).not.toBeInTheDocument();
     expect(overviewApi.getDashboard).toHaveBeenCalledTimes(1);
   });
