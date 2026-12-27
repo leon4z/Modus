@@ -305,7 +305,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             }
             let mut found = Vec::new();
             for dir in dirs {
-                let path = scene.places.settings(dir.join("settings.json"));
+                let path = scene.places.file(dir.join("settings.json"));
                 for entry in array(&read(&path), "packages") {
                     let name = entry.as_str().or_else(|| text(&entry, "source"));
                     found.extend(name.and_then(|name| package(scene, name, &path)));

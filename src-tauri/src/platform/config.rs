@@ -1,7 +1,7 @@
 // Purpose: Persist app configuration and provide shared filesystem helpers.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -230,9 +230,13 @@ pub struct ToolCapabilityOverrides {
     pub custom_rule_source_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_global_rule_target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Where the MCP and config files of a built-in agent are, by built-in location.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_files: BTreeMap<String, String>,
+    /// These two describe an agent the user added. They come from `CustomTool` and are never saved here.
+    #[serde(skip)]
     pub custom_mcp_config_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub custom_tool_config_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_skill_direct_read: Option<bool>,
@@ -269,6 +273,7 @@ impl ToolCapabilityOverrides {
                 .map(str::trim)
                 .unwrap_or("")
                 .is_empty()
+            && self.custom_files.is_empty()
             && self.shared_skill_direct_read.is_none()
     }
 
@@ -710,9 +715,9 @@ mod tests {
                 custom_rule_source_type: Some("single_file".to_string()),
                 custom_rule_source_path: Some("/tmp/CLAUDE.md".to_string()),
                 custom_global_rule_target: Some("/tmp/CLAUDE.md".to_string()),
-                custom_mcp_config_path: Some("/tmp/mcp.json".to_string()),
-                custom_tool_config_path: Some("/tmp/settings.json".to_string()),
+                custom_files: [("/a/mcp.json".into(), "/tmp/mcp.json".into())].into(),
                 shared_skill_direct_read: Some(false),
+                ..Default::default()
             },
         );
 
@@ -779,15 +784,8 @@ mod tests {
             loaded
                 .tool_capability_overrides
                 .get("claude-code")
-                .and_then(|overrides| overrides.custom_mcp_config_path.as_deref()),
-            Some("/tmp/mcp.json")
-        );
-        assert_eq!(
-            loaded
-                .tool_capability_overrides
-                .get("claude-code")
-                .and_then(|overrides| overrides.custom_tool_config_path.as_deref()),
-            Some("/tmp/settings.json")
+                .and_then(|overrides| overrides.custom_files.get("/a/mcp.json")),
+            Some(&"/tmp/mcp.json".to_string())
         );
         assert_eq!(
             loaded

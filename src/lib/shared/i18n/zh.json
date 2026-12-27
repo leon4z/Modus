@@ -619,7 +619,6 @@
   "settings.tools.folder_missing": "缺失",
   "settings.tools.folder_unreadable": "目录不可读",
   "settings.tools.same_file_hint": "MCP 和智能体配置在同一个文件里，改一处，另一处跟着变。",
-  "settings.tools.path_replace_all": "填写后只读取这一个文件",
   "settings.tools.global_rule_missing_guidance": "全局规则同步需要配置精确目标文件",
   "settings.tools.rule_prompt_global_rule_file_unsupported": "此智能体不支持全局规则文件",
   "settings.tools.rule_prompt_custom_global_rule_target_unavailable": "自定义全局规则文件不可用",

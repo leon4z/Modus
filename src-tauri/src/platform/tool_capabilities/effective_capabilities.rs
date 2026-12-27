@@ -85,8 +85,11 @@ pub(crate) fn resolve_capability_layers<'a>(
             }
         } else {
             apply_rule_source_override(&mut capabilities, overrides, &canonical_tool_id);
-            apply_mcp_config_override(&mut capabilities, overrides, &canonical_tool_id);
-            apply_tool_config_override(&mut capabilities, overrides, &canonical_tool_id);
+            apply_mcp_config_override(&mut capabilities, overrides);
+            apply_tool_config_override(&mut capabilities, overrides);
+        }
+        if !crate::platform::tool_catalog::registry::moves_as_one_folder(&canonical_tool_id) {
+            move_files(&mut capabilities, overrides);
         }
     }
     if let Some(skill_dir) =
@@ -255,93 +258,51 @@ fn apply_tool_skill_directory_override(
     }
 }
 
-/// The built-in MCP source of an agent that keeps MCP servers in its one settings file. The file
-/// the user names instead has the same format and section, also while it has no servers yet.
-fn mcp_in_the_settings_file(capabilities: &[ToolCapability]) -> Option<&ToolCapability> {
-    let only = |kind: ToolCapabilityKind| {
-        let mut own = capabilities.iter().filter(|cap| {
-            cap.kind == kind
-                && cap.source_confidence != ToolCapabilitySourceConfidence::UserConfigured
-        });
-        own.next().filter(|_| own.next().is_none())
-    };
-    let (mcp, settings) = (only(ToolCapabilityKind::Mcp)?, only(ToolCapabilityKind::OrdinaryConfig)?);
-    (mcp.source_path.split('#').next() == Some(settings.source_path.as_str())).then_some(mcp)
+/// Every source in a file moves with it and keeps its format, section and allowed actions.
+fn move_files(capabilities: &mut [ToolCapability], overrides: &ToolCapabilityOverrides) {
+    for capability in capabilities.iter_mut().filter(|cap| is_movable_file(cap)) {
+        let (file, section) = split_section(&capability.source_path);
+        let Some(chosen) = overrides.custom_files.get(file) else {
+            continue;
+        };
+        capability.source_path = format!("{}{section}", split_section(chosen).0);
+        capability.source_confidence = ToolCapabilitySourceConfidence::UserConfigured;
+    }
+}
+
+fn is_movable_file(capability: &ToolCapability) -> bool {
+    matches!(capability.kind, ToolCapabilityKind::Mcp | ToolCapabilityKind::OrdinaryConfig)
+        && capability.scope == ToolCapabilityScope::Global
+        && capability.access == ToolCapabilityAccess::Writable
+        && matches!(
+            capability.format,
+            ToolCapabilityFormat::Json
+                | ToolCapabilityFormat::Jsonc
+                | ToolCapabilityFormat::Toml
+                | ToolCapabilityFormat::Yaml
+        )
+}
+
+/// The file, and the rest starting at `#`.
+pub(crate) fn split_section(source_path: &str) -> (&str, &str) {
+    source_path.split_at(source_path.find('#').unwrap_or(source_path.len()))
 }
 
 fn apply_mcp_config_override(
     capabilities: &mut Vec<ToolCapability>,
     overrides: &ToolCapabilityOverrides,
-    tool_id: &str,
 ) {
-    let Some(source_path) = overrides.normalized_mcp_config_path() else {
-        return;
-    };
-    if tool_id == "antigravity-2" {
-        let file = source_path.split('#').next().unwrap_or_default();
-        let section = format!("{file}#mcpServers");
-        if let Some(mut custom) = antigravity_source_at(capabilities, "antigravity-mcp", section) {
-            custom.id = "antigravity-custom-mcp".into();
-            capabilities.push(custom);
-            return;
-        }
-    }
-    let mut custom = user_configured_mcp_config(source_path);
-    if let Some(own) = mcp_in_the_settings_file(capabilities) {
-        custom.format = own.format.clone();
-        if let Some((_, section)) = own.source_path.split_once('#') {
-            if !custom.source_path.contains('#') {
-                custom.source_path = format!("{}#{section}", custom.source_path);
-            }
-        }
-        capabilities.push(custom);
-        return;
-    }
-    // A Pi path override changes the file location, not the native JSON schema.
-    if tool_id == "pi-agent" {
-        custom.id = "pi-custom-mcp-config".into();
-        custom.format = ToolCapabilityFormat::Json;
-        capabilities.push(custom);
-    } else if is_trae_desktop(tool_id)
-        && matches!(custom.format, ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc)
-    {
-        if let Some((_, section)) = custom.source_path.split_once('#') {
-            if matches!(section, "mcpServers" | "servers") {
-                custom.format = ToolCapabilityFormat::Jsonc;
-                custom.label = section.into();
-            }
-            capabilities.push(custom);
-            return;
-        }
-        for (id, section) in [
-            ("user-configured-mcp-config", "mcpServers"),
-            ("user-configured-launcher-mcp", "servers"),
-        ] {
-            let mut source = custom.clone();
-            source.id = id.into();
-            source.source_path = format!("{}#{section}", custom.source_path);
-            source.format = ToolCapabilityFormat::Jsonc;
-            source.label = section.into();
-            capabilities.push(source);
-        }
-    } else {
-        capabilities.push(custom);
+    if let Some(source_path) = overrides.normalized_mcp_config_path() {
+        capabilities.push(user_configured_mcp_config(source_path));
     }
 }
 
 fn apply_tool_config_override(
     capabilities: &mut Vec<ToolCapability>,
     overrides: &ToolCapabilityOverrides,
-    tool_id: &str,
 ) {
     if let Some(source_path) = overrides.normalized_tool_config_path() {
-        let mut custom = user_configured_tool_config(source_path);
-        if tool_id == "pi-agent" {
-            custom.format = ToolCapabilityFormat::Json;
-        } else if let Some(own) = mcp_in_the_settings_file(capabilities) {
-            custom.format = own.format.clone();
-        }
-        capabilities.push(custom);
+        capabilities.push(user_configured_tool_config(source_path));
     }
 }
 
@@ -1076,9 +1037,9 @@ mod tests {
     }
 
     #[test]
-    fn user_configured_mcp_and_tool_config_paths_project_as_writable_sources() {
+    fn mcp_and_config_paths_of_an_added_agent_project_as_writable_sources() {
         let config = config_with_override(
-            "codex",
+            "my-agent",
             ToolCapabilityOverrides {
                 custom_mcp_config_path: Some("/tmp/custom/mcp.json".to_string()),
                 custom_tool_config_path: Some("/tmp/custom/settings.toml".to_string()),
@@ -1086,8 +1047,8 @@ mod tests {
             },
         );
 
-        let effective = resolve_effective_capabilities("codex", &[], &config);
-        let mcp_projections = project_capabilities("codex", ToolCapabilityModule::Mcp, &effective);
+        let effective = resolve_effective_capabilities("my-agent", &[], &config);
+        let mcp_projections = project_capabilities("my-agent", ToolCapabilityModule::Mcp, &effective);
         let mcp_projection = mcp_projections
             .iter()
             .find(|projection| projection.evidence.id == "user-configured-mcp-config")
@@ -1099,7 +1060,7 @@ mod tests {
         assert!(mcp_projection.allows(&ToolCapabilityAction::Save));
 
         let config_projections =
-            project_capabilities("codex", ToolCapabilityModule::OrdinaryConfig, &effective);
+            project_capabilities("my-agent", ToolCapabilityModule::OrdinaryConfig, &effective);
         let config_projection = config_projections
             .iter()
             .find(|projection| projection.evidence.id == "user-configured-tool-config")

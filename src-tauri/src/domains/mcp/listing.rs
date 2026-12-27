@@ -7,7 +7,7 @@ use crate::adapters::{
         project_capabilities, ToolCapabilityAction, ToolCapabilityModule, ToolCapabilityProjection,
         ToolCapabilitySourceRole,
     },
-    ToolCapability, ToolCapabilityAccess, ToolCapabilityFormat, ToolCapabilityKind,
+    ToolCapability, ToolCapabilityAccess, ToolCapabilityFormat,
     ToolCapabilitySourceConfidence, ToolRegistry,
 };
 use crate::platform::config as app_config;
@@ -137,42 +137,15 @@ fn mcp_capability_projections_for_config(
         &adapter.capabilities(),
         config,
     );
-    let has_user_override = capabilities.iter().any(|capability| {
-        capability.kind == ToolCapabilityKind::Mcp
-            && capability.source_confidence == ToolCapabilitySourceConfidence::UserConfigured
-    });
-    project_capabilities(adapter.id(), ToolCapabilityModule::Mcp, &capabilities)
-        .into_iter()
-        .filter(|projection| {
-            !has_user_override
-                || projection.evidence.source_confidence
-                    == ToolCapabilitySourceConfidence::UserConfigured
-        })
-        .filter(|projection| {
-            matches!(
-                projection.source_role,
-                ToolCapabilitySourceRole::McpGlobalConfig
-                    | ToolCapabilitySourceRole::McpNonActionableEvidence
-            )
-        })
-        .collect()
+    mcp_capability_projections_for_capabilities(adapter.id(), &capabilities)
 }
 
 fn mcp_capability_projections_for_capabilities(
     tool_id: &str,
     capabilities: &[ToolCapability],
 ) -> Vec<ToolCapabilityProjection> {
-    let has_user_override = capabilities.iter().any(|capability| {
-        capability.kind == ToolCapabilityKind::Mcp
-            && capability.source_confidence == ToolCapabilitySourceConfidence::UserConfigured
-    });
     project_capabilities(tool_id, ToolCapabilityModule::Mcp, capabilities)
         .into_iter()
-        .filter(|projection| {
-            !has_user_override
-                || projection.evidence.source_confidence
-                    == ToolCapabilitySourceConfidence::UserConfigured
-        })
         .filter(|projection| {
             matches!(
                 projection.source_role,
@@ -775,11 +748,19 @@ pub(super) fn entry_revision(
     snapshot.revision(Some((&section, name)), basis)
 }
 
+/// Such a file may be a link or outside the home folder, whatever the built-in one has to be.
+fn is_chosen_by_user(capability: &ToolCapability) -> bool {
+    capability.source_confidence == ToolCapabilitySourceConfidence::UserConfigured
+}
+
 pub(super) fn entry_snapshot(
     tool_id: &str,
     capability: &ToolCapability,
     path: &Path,
 ) -> Result<Snapshot, String> {
+    if is_chosen_by_user(capability) {
+        return Snapshot::open_registered(path);
+    }
     match tool_id {
         "antigravity-2" if capability.id == "antigravity-mcp" => {
             Snapshot::open(path, &crate::platform::env::home_dir())
@@ -794,6 +775,7 @@ pub(super) fn entry_snapshot(
 /// A new file follows the same rules `entry_snapshot` has for one that exists.
 pub(super) fn may_create(tool_id: &str, capability: &ToolCapability, path: &Path) -> bool {
     match (tool_id, capability.id.as_str()) {
+        _ if is_chosen_by_user(capability) => true,
         ("antigravity-2", "antigravity-mcp") => Snapshot::stays_in(path, &crate::platform::env::home_dir()),
         ("deepseek-harness", _) | (_, "trae-cli-mcp" | "codebuddy-cli-mcp") => {
             Snapshot::is_direct(path)
@@ -1242,7 +1224,7 @@ mod tests {
         let registry = ToolRegistry::for_config_test(crate::adapters::antigravity_2::create(home.path()), true);
         let mut config = app_config::AppConfig::default();
         config.tool_capability_overrides.entry("antigravity-2".into()).or_default()
-            .custom_mcp_config_path = Some(chosen.to_string_lossy().into_owned());
+            .custom_files.insert(own.to_string_lossy().into_owned(), chosen.to_string_lossy().into_owned());
         let tool = || "antigravity-2".to_string();
         let sources = list_mcp_config_sources_for_config_domain(&registry, tool(), &config);
         assert_eq!(sources.len(), 1);
@@ -1453,7 +1435,7 @@ mod tests {
         );
         let mut config = app_config::AppConfig::default();
         config.tool_capability_overrides.entry("deepseek-harness".into()).or_default()
-            .custom_mcp_config_path = Some("/outside/mcp.json".to_string());
+            .custom_files.insert(profile.to_string_lossy().into_owned(), "/outside/mcp.json".into());
         let sources = list_mcp_config_sources_for_config_domain(&registry, "deepseek-harness".into(), &config);
         assert_eq!(sources.len(), 2);
         assert!(sources
@@ -1926,6 +1908,8 @@ mod tests {
     #[test]
     fn trae_override_preserves_other_section_and_never_falls_back_to_default() {
         let tmp = tempfile::tempdir().unwrap();
+        let default = tmp.path().join("Library/Application Support/Trae/User/mcp.json")
+            .to_string_lossy().into_owned();
         let path = tmp.path().join("selected.json");
         let raw = r#"{"mcpServers":{"bad":{},"bad":{}},"servers":{"ok":{"command":"echo"}}}"#;
         fs::write(&path, raw).unwrap();
@@ -1935,7 +1919,7 @@ mod tests {
         config.tool_capability_overrides.insert(
             "trae".into(),
             app_config::ToolCapabilityOverrides {
-                custom_mcp_config_path: Some(path.to_string_lossy().into_owned()),
+                custom_files: [(default, path.to_string_lossy().into_owned())].into(),
                 ..Default::default()
             },
         );
@@ -1946,7 +1930,7 @@ mod tests {
             .iter()
             .any(|s| s.state == McpDiagnosticState::Malformed));
         assert!(sources.iter().any(|s| s.server_count == Some(1)));
-        for source in ["mcp-config", "user-configured-mcp-config"] {
+        for source in ["mcp-config", "launcher-mcp"] {
             assert!(read_mcp_server_config_fragment_for_config_domain(
                 &registry,
                 "trae".into(),
@@ -2521,7 +2505,10 @@ skills = true # keep
             .tool_capability_overrides
             .entry("pi-agent".into())
             .or_default()
-            .custom_mcp_config_path = Some(path.to_string_lossy().into_owned());
+            .custom_files.insert(
+                tmp.path().join(".pi/agent/mcp.json").to_string_lossy().into_owned(),
+                path.to_string_lossy().into_owned(),
+            );
         let sources = list_mcp_config_sources_for_config_domain(&registry, "pi".into(), &config);
         assert_eq!(sources.len(), 1);
         let source = &sources[0];

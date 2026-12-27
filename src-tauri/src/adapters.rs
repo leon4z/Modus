@@ -124,6 +124,8 @@ pub struct DetectedTool {
     pub mcp_config_health: PrimaryConfigHealth,
     #[serde(default = "default_primary_config_health")]
     pub tool_config_health: PrimaryConfigHealth,
+    #[serde(default)]
+    pub moved_files: Vec<MovedFile>,
     pub detected: bool,
     #[serde(default)]
     pub presence_app_detected: bool,
@@ -143,6 +145,16 @@ pub struct DetectedTool {
     pub managed_anchor: String,
     pub allow_external_generic_symlink: bool,
     pub capabilities: Vec<ToolCapability>,
+}
+
+/// An MCP or config file that Settings points to another place.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MovedFile {
+    pub default_path: String,
+    pub path: String,
+    /// The ids of the capabilities this file holds.
+    pub sources: Vec<String>,
+    pub health: PrimaryConfigHealth,
 }
 
 fn default_primary_config_health() -> PrimaryConfigHealth {
@@ -414,6 +426,37 @@ fn configured_source_path_health(
         .map(|path| source_path_health_for_path(&path, detected, kind))
 }
 
+fn moved_files(
+    defaults: &[ToolCapability],
+    effective: &[ToolCapability],
+    detected: bool,
+) -> Vec<MovedFile> {
+    let file = |cap: &ToolCapability| effective_capabilities::split_section(&cap.source_path).0.to_string();
+    let mut moved: Vec<MovedFile> = Vec::new();
+    for default in defaults.iter().filter(|cap| {
+        matches!(cap.kind, ToolCapabilityKind::Mcp | ToolCapabilityKind::OrdinaryConfig)
+    }) {
+        let default_path = file(default);
+        let Some(path) = effective.iter().find(|cap| cap.id == default.id).map(file)
+            .filter(|path| *path != default_path)
+        else {
+            continue;
+        };
+        if let Some(known) = moved.iter_mut().find(|known| known.default_path == default_path) {
+            known.sources.push(default.id.clone());
+            continue;
+        }
+        let expanded = PathBuf::from(shellexpand::tilde(&path).as_ref());
+        moved.push(MovedFile {
+            health: source_path_health_for_path(&expanded, detected, SourcePathKind::File),
+            sources: vec![default.id.clone()],
+            default_path,
+            path,
+        });
+    }
+    moved
+}
+
 fn configured_rule_directory_health(
     overrides: Option<&crate::platform::config::ToolCapabilityOverrides>,
     detected: bool,
@@ -481,6 +524,7 @@ fn custom_tool_scoped_config(
             custom_global_rule_target: global_rule_file,
             custom_mcp_config_path: trimmed_custom_value(&tool.mcp_config),
             custom_tool_config_path: trimmed_custom_value(&tool.tool_config),
+            custom_files: Default::default(),
             shared_skill_direct_read: tool.shared_skill_direct_read.then_some(true),
         },
     );
@@ -598,6 +642,7 @@ fn detected_custom_tool(
             &protected,
         )
         .unwrap_or(PrimaryConfigHealth::Unknown),
+        moved_files: vec![],
         skills_dir,
         default_skills_dir: String::new(),
         detected,
@@ -901,43 +946,23 @@ impl ToolRegistry {
                             detected,
                         )
                     }),
-                    mcp_config_health: configured_source_path_health(
-                        capability_overrides
-                            .filter(|_| !tool_catalog_registry::uses_bounded_user_sources(adapter.id()))
-                            .and_then(|overrides| overrides.normalized_mcp_config_path()),
-                        detected,
+                    mcp_config_health: first_projection_source_health(
+                        adapter.id(),
+                        &capabilities,
+                        capability_projections::ToolCapabilityModule::Mcp,
+                        &[capability_projections::ToolCapabilitySourceRole::McpGlobalConfig],
                         SourcePathKind::File,
-                        &protected,
-                    )
-                    .unwrap_or_else(|| {
-                        first_projection_source_health(
-                            adapter.id(),
-                            &capabilities,
-                            capability_projections::ToolCapabilityModule::Mcp,
-                            &[capability_projections::ToolCapabilitySourceRole::McpGlobalConfig],
-                            SourcePathKind::File,
-                            detected,
-                        )
-                    }),
-                    tool_config_health: configured_source_path_health(
-                        capability_overrides
-                            .and_then(|overrides| overrides.normalized_tool_config_path()),
                         detected,
+                    ),
+                    tool_config_health: first_projection_source_health(
+                        adapter.id(),
+                        &capabilities,
+                        capability_projections::ToolCapabilityModule::OrdinaryConfig,
+                        &[capability_projections::ToolCapabilitySourceRole::OrdinaryConfigFile],
                         SourcePathKind::File,
-                        &protected,
-                    )
-                    .unwrap_or_else(|| {
-                        first_projection_source_health(
-                            adapter.id(),
-                            &capabilities,
-                            capability_projections::ToolCapabilityModule::OrdinaryConfig,
-                            &[
-                                capability_projections::ToolCapabilitySourceRole::OrdinaryConfigFile,
-                            ],
-                            SourcePathKind::File,
-                            detected,
-                        )
-                    }),
+                        detected,
+                    ),
+                    moved_files: moved_files(&base_capabilities, &capabilities, detected),
                     skills_dir,
                     default_skills_dir,
                     detected,
@@ -1438,7 +1463,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_moves_as_one_folder_and_keeps_single_choices() {
+    fn opencode_moves_as_one_folder() {
         let temp = tempfile::tempdir().unwrap();
         let at = |path: &str| temp.path().join(path).to_string_lossy().to_string();
         std::fs::create_dir_all(at("new")).unwrap();
@@ -1448,13 +1473,13 @@ mod tests {
         let mut registry = ToolRegistry::from_adapters_for_tests(vec![opencode::create(temp.path())]);
         let mut config = crate::platform::config::default_config();
         let default = at(".config/opencode");
-        let mut seen = |folder: &str, skills: &str, mcp: Option<String>| {
+        let mut seen = |folder: &str, skills: &str| {
             config.tool_paths.insert("opencode".into(), crate::platform::config::ToolPaths {
                 config_dir: folder.into(),
                 skills_dir: skills.into(),
             });
             config.tool_capability_overrides.entry("opencode".into()).or_default()
-                .custom_mcp_config_path = mcp;
+                .custom_files.insert(at(".config/opencode/opencode.json"), at("ignored.json"));
             registry.follow_settings(temp.path(), &config);
             registry.detect_all_for_config(&config).remove(0)
         };
@@ -1463,12 +1488,12 @@ mod tests {
                 .filter(|cap| cap.scope != ToolCapabilityScope::Shared && cap.scope != ToolCapabilityScope::Project)
                 .map(|cap| cap.source_path.clone()).collect()
         };
-        let before = seen("", "", None);
+        let before = seen("", "");
         assert_eq!(before.config_dir, default);
         let files = own(&before);
         assert!(files.len() > 8 && files.iter().all(|path| path.starts_with(&default)), "{files:?}");
 
-        let tool = seen(&at("new"), "", None);
+        let tool = seen(&at("new"), "");
         let moved: Vec<_> = files.iter().map(|path| path.replacen(&default, &at("new"), 1)).collect();
         assert_eq!(own(&tool)[..moved.len()], moved);
         assert_eq!(tool.skills_dir, at("new/skills"));
@@ -1477,19 +1502,56 @@ mod tests {
         let rules = registry_rules(&at("new"), temp.path());
         assert!(rules.contains(&at("docs/team.md")), "{rules:?}");
 
-        // A single file or Skill folder chosen earlier still counts.
-        let tool = seen(&at("new"), &at("mine"), Some(at("mine.jsonc")));
-        assert_eq!(tool.skills_dir, at("mine"));
-        assert!(own(&tool).contains(&at("mine.jsonc")));
+        assert_eq!(seen(&at("new"), &at("mine")).skills_dir, at("mine"));
 
         for unusable in ["relative/dir", &at("new/opencode.json")] {
-            assert!(own(&seen(unusable, "", None)).is_empty(), "{unusable}");
+            assert!(own(&seen(unusable, "")).is_empty(), "{unusable}");
         }
     }
 
     fn registry_rules(folder: &str, home: &Path) -> Vec<String> {
         opencode::create_at(home, Some(folder)).capabilities().into_iter()
             .filter(|cap| cap.kind == ToolCapabilityKind::Rule).map(|cap| cap.source_path).collect()
+    }
+
+    #[test]
+    fn each_file_of_an_agent_moves_on_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let at = |path: &str| temp.path().join(path).to_string_lossy().to_string();
+        std::fs::write(at("mine"), "").unwrap();
+        type Create = fn(&Path) -> Box<dyn ToolAdapter>;
+        // The file to move and how many sources it holds.
+        let cases: [(&str, Create, &str, usize); 4] = [
+            ("qoder", qoder::create, ".qoder/settings.json", 2),
+            ("antigravity-2", antigravity_2::create, ".gemini/config/mcp_config.json", 1),
+            ("cursor", cursor::create, ".grok/config.toml", 2),
+            ("trae", trae::create, "Library/Application Support/Trae/User/mcp.json", 2),
+        ];
+        for (id, create, file, count) in cases {
+            let before = create(temp.path()).capabilities();
+            let registry = ToolRegistry::for_config_test(create(temp.path()), true);
+            let mut config = crate::platform::config::default_config();
+            config.tool_capability_overrides.entry(id.into()).or_default()
+                .custom_files.insert(at(file), at("mine"));
+            let tool = registry.detect_all_for_config(&config).remove(0);
+
+            assert_eq!(tool.moved_files.len(), 1, "{id}");
+            let moved = &tool.moved_files[0];
+            assert_eq!((&moved.default_path, &moved.path), (&at(file), &at("mine")), "{id}");
+            assert_eq!((moved.sources.len(), moved.health), (count, PrimaryConfigHealth::Ok), "{id}");
+            for old in &before {
+                let Some(now) = tool.capabilities.iter().find(|cap| cap.id == old.id) else {
+                    continue;
+                };
+                assert_eq!(now.format, old.format, "{id}");
+                let expected = if moved.sources.contains(&old.id) {
+                    old.source_path.replacen(&at(file), &at("mine"), 1)
+                } else {
+                    old.source_path.clone()
+                };
+                assert_eq!(now.source_path, expected, "{id}");
+            }
+        }
     }
 
     #[test]
@@ -2134,9 +2196,12 @@ mod tests {
                 custom_rule_source_type: Some("directory".to_string()),
                 custom_rule_source_path: Some(custom_rule_dir.to_string_lossy().to_string()),
                 custom_global_rule_target: Some(custom_global_rule.to_string_lossy().to_string()),
-                custom_mcp_config_path: Some(custom_mcp.to_string_lossy().to_string()),
-                custom_tool_config_path: Some(custom_config.to_string_lossy().to_string()),
-                shared_skill_direct_read: None,
+                custom_files: [(&default_mcp, &custom_mcp), (&default_config, &custom_config)]
+                    .map(|(from, to)| {
+                        (from.to_string_lossy().to_string(), to.to_string_lossy().to_string())
+                    })
+                    .into(),
+                ..Default::default()
             },
         );
         let adapter = ProjectionSkillAdapter {
@@ -2198,6 +2263,8 @@ mod tests {
         assert_eq!(tool.global_rule_file_health, PrimaryConfigHealth::Missing);
         assert_eq!(tool.mcp_config_health, PrimaryConfigHealth::Missing);
         assert_eq!(tool.tool_config_health, PrimaryConfigHealth::Missing);
+        assert_eq!(tool.moved_files.len(), 2);
+        assert!(tool.moved_files.iter().all(|file| file.health == PrimaryConfigHealth::Missing));
     }
 
     #[test]

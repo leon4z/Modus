@@ -16,11 +16,10 @@ pub(super) struct Places {
     /// The global rule file, read next to the built-in one.
     pub rule_file: Option<PathBuf>,
     pub skills: Option<PathBuf>,
-    pub servers: Option<PathBuf>,
     /// The folder of an agent whose files move together.
     pub folder: Option<PathBuf>,
-    /// The built-in settings file and the one to read instead.
-    settings: Option<(PathBuf, PathBuf)>,
+    /// Built-in files and the ones to read instead.
+    files: Vec<(PathBuf, PathBuf)>,
     pub reads_shared: Option<bool>,
 }
 
@@ -30,43 +29,38 @@ impl Places {
             let file = capability.source_path.split('#').next().unwrap_or_default();
             PathBuf::from(shellexpand::tilde(file).as_ref())
         };
-        let find = |kind: ToolCapabilityKind, chosen: bool| {
-            tool.capabilities.iter().filter(move |capability| {
-                let by_user =
-                    capability.source_confidence == ToolCapabilitySourceConfidence::UserConfigured;
-                capability.kind == kind && by_user == chosen
+        let rules = || {
+            tool.capabilities.iter().filter(|capability| {
+                capability.kind == ToolCapabilityKind::Rule
+                    && capability.source_confidence
+                        == ToolCapabilitySourceConfidence::UserConfigured
             })
         };
-        // With several built-in files it is unclear which one the user replaced.
-        let mut defaults = find(ToolCapabilityKind::OrdinaryConfig, false).map(path);
-        let default = defaults.next().filter(|_| defaults.next().is_none());
         Self {
-            rule_folder: find(ToolCapabilityKind::Rule, true)
+            rule_folder: rules()
                 .find(|capability| capability.format == ToolCapabilityFormat::Directory)
                 .map(path),
-            rule_file: find(ToolCapabilityKind::Rule, true)
+            rule_file: rules()
                 .find(|capability| capability.id == CUSTOM_GLOBAL_RULE_FILE)
                 .map(path),
             skills: (tool.skills_dir != tool.default_skills_dir && !tool.skills_dir.is_empty())
                 .then(|| PathBuf::from(&tool.skills_dir)),
             folder: (moves_as_one_folder(&tool.id) && tool.config_dir != tool.default_config_dir)
                 .then(|| PathBuf::from(shellexpand::tilde(&tool.config_dir).as_ref())),
-            servers: find(ToolCapabilityKind::Mcp, true).next().map(path),
-            settings: default.zip(
-                find(ToolCapabilityKind::OrdinaryConfig, true)
-                    .next()
-                    .map(path),
-            ),
+            files: tool.moved_files.iter()
+                .map(|file| {
+                    let chosen = shellexpand::tilde(&file.path);
+                    (PathBuf::from(&file.default_path), PathBuf::from(chosen.as_ref()))
+                })
+                .collect(),
             reads_shared: Some(detected_tool_can_read_shared_skills(tool)),
         }
     }
 
     /// The file to read in place of `default`, which is `default` itself unless the user moved it.
-    pub fn settings(&self, default: PathBuf) -> PathBuf {
-        match &self.settings {
-            Some((from, to)) if *from == default => to.clone(),
-            _ => default,
-        }
+    pub fn file(&self, default: PathBuf) -> PathBuf {
+        let moved = self.files.iter().find(|(from, _)| *from == default);
+        moved.map_or(default, |(_, to)| to.clone())
     }
 
     pub fn skills(&self, default: &Path) -> PathBuf {

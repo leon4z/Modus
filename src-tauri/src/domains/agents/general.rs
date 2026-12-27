@@ -53,7 +53,7 @@ impl<'a> Scene<'a> {
 
     /// A settings file of the user, wherever they moved it.
     pub fn settings(&self, path: &str) -> PathBuf {
-        self.places.settings(self.home.join(path))
+        self.places.file(self.home.join(path))
     }
 
     /// Why content of this kind from the project may not load yet.
@@ -104,7 +104,7 @@ fn gate(home: &Path, trust: Trust, project: &Project, places: &Places) -> Option
         (!known).then_some(Reason::Untrusted)
     };
     let json = |path: &str| {
-        sources::json(&places.settings(home.join(path)))
+        sources::json(&places.file(home.join(path)))
             .ok()
             .flatten()
     };

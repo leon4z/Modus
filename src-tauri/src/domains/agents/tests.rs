@@ -1448,7 +1448,7 @@ fn claude_reads_from_where_the_user_moved_its_files() {
 
     // One moved item leaves the others where they are.
     let one = seen(&moved(&home, adapter(), |at, set, _| {
-        set.custom_mcp_config_path = at("new/mcp.json");
+        set.custom_files.extend(at(".claude.json").zip(at("new/mcp.json")));
     }));
     assert_eq!(one[2], ["new"]);
     assert_eq!([&one[0], &one[1], &one[3]], [&old[0], &old[1], &old[3]]);
@@ -1456,8 +1456,8 @@ fn claude_reads_from_where_the_user_moved_its_files() {
     let all = seen(&moved(&home, adapter(), |at, set, paths| {
         set.custom_global_rule_target = at("new/MINE.md");
         set.custom_rule_source_path = at("new/rules");
-        set.custom_mcp_config_path = at("new/mcp.json");
-        set.custom_tool_config_path = at("new/settings.json");
+        set.custom_files.extend(at(".claude.json").zip(at("new/mcp.json")));
+        set.custom_files.extend(at(".claude/settings.json").zip(at("new/settings.json")));
         set.shared_skill_direct_read = Some(true);
         paths.skills_dir = at("new/skills").unwrap();
     }));
@@ -1504,7 +1504,7 @@ fn codex_reads_from_where_the_user_moved_its_files() {
     let adapter = || Box::new(CodexAdapter::new(home.root.clone()));
     let context = inspect(&moved(&home, adapter(), |at, set, paths| {
         set.custom_rule_source_path = at("new/rules");
-        set.custom_mcp_config_path = at("new/config.toml");
+        set.custom_files.extend(at(".codex/config.toml").zip(at("new/config.toml")));
         set.shared_skill_direct_read = Some(false);
         paths.skills_dir = at("new/skills").unwrap();
     }));
@@ -1524,10 +1524,7 @@ fn codex_reads_from_where_the_user_moved_its_files() {
     );
     assert_eq!(names(&context.mcp), [is("new", ON)]);
 
-    // The general settings moved, so the servers stay in the built-in file.
-    let context = inspect(&moved(&home, adapter(), |at, set, _| {
-        set.custom_tool_config_path = at("new/config.toml");
-    }));
+    let context = inspect(&moved(&home, adapter(), |_, _, _| {}));
     assert_eq!(names(&context.mcp), [is("old", ON)]);
     // Shared skills are on by default.
     assert_eq!(names(&context.skills), [is("common", ON), is("old", ON)]);
@@ -1540,7 +1537,7 @@ fn hooks_follow_a_settings_file_the_user_moved() {
         .write("new/settings.json", &hook("new"));
     let adapter = crate::adapters::github_copilot::create(&home.root);
     let places = moved(&home, adapter, |at, set, _| {
-        set.custom_tool_config_path = at("new/settings.json");
+        set.custom_files.extend(at(".copilot/settings.json").zip(at("new/settings.json")));
     });
     let profile = profiles::profile("github-copilot").unwrap();
     let scene = Scene::new(&home.root, profile, None, &places);

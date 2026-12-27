@@ -7,8 +7,7 @@ use crate::adapters::{
         project_capabilities, ToolCapabilityAction, ToolCapabilityExclusionReason,
         ToolCapabilityModule, ToolCapabilityProjection, ToolCapabilitySourceRole,
     },
-    ToolAdapter, ToolCapability, ToolCapabilityAccess, ToolCapabilityFormat, ToolCapabilityKind,
-    ToolRegistry,
+    ToolAdapter, ToolCapability, ToolCapabilityAccess, ToolCapabilityFormat, ToolRegistry,
 };
 use crate::platform::config as app_config;
 use crate::platform::config_writeback::{Snapshot, STALE_EDIT};
@@ -84,16 +83,6 @@ fn ordinary_config_projections_for_capabilities(
 ) -> Vec<ToolCapabilityProjection> {
     project_capabilities(tool_id, ToolCapabilityModule::OrdinaryConfig, capabilities)
         .into_iter()
-        .filter(|projection| {
-            let has_user_override = capabilities.iter().any(|capability| {
-                capability.kind == ToolCapabilityKind::OrdinaryConfig
-                    && capability.source_confidence
-                        == crate::adapters::ToolCapabilitySourceConfidence::UserConfigured
-            });
-            !has_user_override
-                || projection.evidence.source_confidence
-                    == crate::adapters::ToolCapabilitySourceConfidence::UserConfigured
-        })
         .filter(|projection| {
             matches!(
                 projection.source_role,
@@ -251,14 +240,16 @@ fn registered_config_capability_for_config(
     Ok((capability, projection, path))
 }
 
-fn config_snapshot(tool_id: &str, file_id: &str, path: &Path) -> Result<Snapshot, String> {
+fn config_snapshot(tool_id: &str, capability: &ToolCapability, path: &Path) -> Result<Snapshot, String> {
     // A file the user chose may be a link, as with every other agent.
-    if tool_id == "deepseek-harness"
-        || (tool_id == "antigravity-2" && file_id != "user-configured-tool-config")
-        || matches!(
-            file_id,
-            "trae-cli-config" | "opencode-cli" | "opencode-tui" | "opencode-tui-jsonc"
-        )
+    let chosen = capability.source_confidence
+        == crate::adapters::ToolCapabilitySourceConfidence::UserConfigured;
+    if !chosen
+        && (matches!(tool_id, "deepseek-harness" | "antigravity-2")
+            || matches!(
+                capability.id.as_str(),
+                "trae-cli-config" | "opencode-cli" | "opencode-tui" | "opencode-tui-jsonc"
+            ))
     {
         Snapshot::open_direct(path)
     } else {
@@ -283,7 +274,7 @@ pub(crate) fn read_config_file_domain(
         return Err("Config file registration points to a directory".to_string());
     }
     let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
-    let snapshot = config_snapshot(&canonical, &capability.id, &path)?;
+    let snapshot = config_snapshot(&canonical, &capability, &path)?;
     let revision = Some(snapshot.revision(None, &snapshot.content));
     let content = snapshot.content;
     let editable = projection.allows(&ToolCapabilityAction::Save)
@@ -399,7 +390,7 @@ pub(crate) fn save_config_file_domain(
     } else {
         validate_config_file_content(&capability.format, &content)?;
     }
-    let snapshot = config_snapshot(&tool_id, &capability.id, &path)?;
+    let snapshot = config_snapshot(&tool_id, &capability, &path)?;
     if snapshot.revision(None, &snapshot.content) != expected_revision.ok_or(STALE_EDIT)? {
         return Err(STALE_EDIT.into());
     }
@@ -763,24 +754,37 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_settings_the_user_chose_replace_both_defaults_and_are_backed_up() {
+    fn one_antigravity_settings_file_moves_without_the_other_and_is_backed_up() {
         let tmp = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::for_config_test(crate::adapters::antigravity_2::create(tmp.path()), true);
         let tool = "antigravity-2";
         let own = tmp.path().join(".gemini/antigravity-cli/settings.json");
         fs::create_dir_all(own.parent().unwrap()).unwrap();
         fs::write(&own, "{}").unwrap();
+        let ide = registry.get_adapter(tool).unwrap().capabilities().into_iter()
+            .find(|cap| cap.id == "ide-settings").unwrap().source_path;
+        fs::create_dir_all(Path::new(&ide).parent().unwrap()).unwrap();
+        fs::write(&ide, "{}").unwrap();
         let path = tmp.path().join("chosen.json");
         fs::write(&path, r#"{"a":1}"#).unwrap();
         let mut config = app_config::AppConfig::default();
-        config.tool_capability_overrides.entry(tool.into()).or_default().custom_tool_config_path =
-            Some(path.to_string_lossy().into_owned());
-        let files = list_config_files_for_config_domain(&registry, tool.into(), &config);
-        assert_eq!(files.len(), 1);
-        assert_eq!(files[0].path, path.to_string_lossy());
+        let listed = |config: &app_config::AppConfig| {
+            list_config_files_for_config_domain(&registry, tool.into(), config)
+        };
+        let defaults = listed(&config);
+        assert_eq!(defaults.len(), 2);
+        config.tool_capability_overrides.entry(tool.into()).or_default().custom_files
+            .insert(own.to_string_lossy().into_owned(), path.to_string_lossy().into_owned());
+        let files = listed(&config);
+        assert_eq!(files.len(), 2);
+        let file = files.iter().find(|file| file.path == path.to_string_lossy()).unwrap();
+        let other = |files: &[ConfigFileDescriptor]| {
+            files.iter().find(|other| other.id != file.id).unwrap().clone()
+        };
+        assert_eq!(other(&files), other(&defaults));
         let revision = Snapshot::open_registered(&path).map(|s| s.revision(None, &s.content)).ok();
         let save = |body: &str| save_config_file_domain(
-            &registry, tool.into(), files[0].id.clone(), body.into(), revision.clone(), &config,
+            &registry, tool.into(), file.id.clone(), body.into(), revision.clone(), &config,
         );
         let saved = save(r#"{"a":2}"#).unwrap();
         assert_eq!(fs::read_to_string(saved.backup_path).unwrap(), r#"{"a":1}"#);
@@ -801,7 +805,10 @@ mod tests {
             .tool_capability_overrides
             .entry("pi-agent".into())
             .or_default()
-            .custom_tool_config_path = Some(path.to_string_lossy().into_owned());
+            .custom_files.insert(
+                tmp.path().join(".pi/agent/settings.json").to_string_lossy().into_owned(),
+                path.to_string_lossy().into_owned(),
+            );
         let files = list_config_files_for_config_domain(&registry, "pi-agent".into(), &config);
         assert_eq!(files.len(), 1);
         let snapshot = Snapshot::open_registered(&path).unwrap();

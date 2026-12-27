@@ -106,7 +106,7 @@ impl Settings {
             Section::Mcp,
             Section::Hooks,
         ];
-        let user_path = places.settings(home.join(".claude/settings.json"));
+        let user_path = places.file(home.join(".claude/settings.json"));
         let user = read(user_path.clone(), &all);
         let mut inside = |name: &str| match project {
             Some(project) if project.cwd != home => read(project.cwd.join(name), &all),
@@ -116,11 +116,11 @@ impl Settings {
         let local = inside(".claude/settings.local.json");
         let state_path = home.join(".claude.json");
         let state = read(state_path.clone(), &[Section::Mcp]);
-        let (servers, servers_path) = match &places.servers {
-            Some(path) if *path != state_path => {
-                (read(path.clone(), &[Section::Mcp]), path.clone())
-            }
-            _ => (state.clone(), state_path),
+        let servers_path = places.file(state_path.clone());
+        let servers = if servers_path == state_path {
+            state.clone()
+        } else {
+            read(servers_path.clone(), &[Section::Mcp])
         };
         let (record_key, record) = project
             .into_iter()

@@ -473,11 +473,11 @@ fn safe_literal_summary(name: &str, value: &JsonValue) -> McpServerInfo {
 }
 
 pub(crate) fn is_antigravity_mcp(capability: &ToolCapability) -> bool {
-    matches!(capability.id.as_str(), "antigravity-mcp" | "antigravity-custom-mcp")
+    capability.id == "antigravity-mcp"
 }
 
 pub(crate) fn is_pi_mcp_config(capability: &ToolCapability) -> bool {
-    matches!(capability.id.as_str(), "pi-mcp-config" | "pi-custom-mcp-config")
+    capability.id == "pi-mcp-config"
 }
 
 // Pi uses a URL in preference to a command when the transport is implicit.

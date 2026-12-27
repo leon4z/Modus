@@ -1686,12 +1686,6 @@ describe("SettingsModule", () => {
     await fireEvent.input(screen.getByDisplayValue("/unsupported/custom.md"), {
       target: { value: "/unsupported/new-global.md" },
     });
-    await fireEvent.input(screen.getByPlaceholderText("MCP configuration file path"), {
-      target: { value: "/unsupported/mcp.json" },
-    });
-    await fireEvent.input(screen.getByPlaceholderText("Agent configuration file path"), {
-      target: { value: "/unsupported/settings.json" },
-    });
     await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
     await waitFor(() => {
@@ -1699,8 +1693,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: "directory",
         customRuleSourcePath: "/unsupported/rules",
         customGlobalRuleTarget: "/unsupported/new-global.md",
-        customMcpConfigPath: "/unsupported/mcp.json",
-        customToolConfigPath: "/unsupported/settings.json",
+        customFiles: {},
         sharedSkillDirectRead: null,
       });
     });
@@ -1737,18 +1730,18 @@ describe("SettingsModule", () => {
         id: "windsurf",
         name: "Windsurf",
         detected: true,
-        config_dir: "/Users/leon/.codeium/windsurf1",
-        default_config_dir: "/Users/leon/.codeium/windsurf",
-        skills_dir: "/Users/leon/.codeium/windsurf/skills1",
-        default_skills_dir: "/Users/leon/.codeium/windsurf/skills",
+        config_dir: "/Users/visual/.codeium/windsurf1",
+        default_config_dir: "/Users/visual/.codeium/windsurf",
+        skills_dir: "/Users/visual/.codeium/windsurf/skills1",
+        default_skills_dir: "/Users/visual/.codeium/windsurf/skills",
         supports_generic_skills: true,
       },
     ]);
     toolStores.managedToolIds.set(["windsurf"]);
     apiMocks.getToolPaths.mockResolvedValue({
       windsurf: {
-        config_dir: "/Users/leon/.codeium/windsurf1",
-        skills_dir: "/Users/leon/.codeium/windsurf/skills1",
+        config_dir: "/Users/visual/.codeium/windsurf1",
+        skills_dir: "/Users/visual/.codeium/windsurf/skills1",
       },
     });
     apiMocks.getInjectionTargets.mockResolvedValue({});
@@ -1757,8 +1750,8 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await expandSettingsToolRow("windsurf");
-    expect(await screen.findByText("/Users/leon/.codeium/windsurf/skills1")).toBeInTheDocument();
-    expect(screen.queryByText("/Users/leon/.codeium/windsurf1")).not.toBeInTheDocument();
+    expect(await screen.findByText("/Users/visual/.codeium/windsurf/skills1")).toBeInTheDocument();
+    expect(screen.queryByText("/Users/visual/.codeium/windsurf1")).not.toBeInTheDocument();
 
     const row = /** @type {HTMLElement} */ (document.querySelector('[data-settings-tool-id="windsurf"]'));
     expect(row).toBeTruthy();
@@ -1774,8 +1767,8 @@ describe("SettingsModule", () => {
         id: "windsurf",
         name: "Windsurf",
         detected: true,
-        config_dir: "/Users/leon/.codeium/windsurf",
-        skills_dir: "/Users/leon/.codeium/windsurf/skills",
+        config_dir: "/Users/visual/.codeium/windsurf",
+        skills_dir: "/Users/visual/.codeium/windsurf/skills",
         supports_generic_skills: true,
         capabilities: [
           {
@@ -1784,16 +1777,7 @@ describe("SettingsModule", () => {
             scope: "global",
             access: "writable",
             format: "json",
-            source_path: "/Users/leon/.codeium/windsurf/mcp_config.json",
-          },
-          {
-            id: "user-configured-mcp-config",
-            kind: "mcp",
-            scope: "global",
-            access: "writable",
-            format: "json",
-            source_path: "/Users/leon/.codeium/windsurf/mcp_config.json",
-            source_confidence: "user_configured",
+            source_path: "/Users/visual/.codeium/windsurf/mcp_config.json",
           },
         ],
       },
@@ -1801,13 +1785,13 @@ describe("SettingsModule", () => {
     toolStores.managedToolIds.set(["windsurf"]);
     apiMocks.getToolPaths.mockResolvedValue({
       windsurf: {
-        config_dir: "/Users/leon/.codeium/windsurf-custom",
-        skills_dir: "/Users/leon/.codeium/windsurf/skills-custom",
+        config_dir: "/Users/visual/.codeium/windsurf-custom",
+        skills_dir: "/Users/visual/.codeium/windsurf/skills-custom",
       },
     });
     apiMocks.getToolCapabilityOverrides.mockResolvedValue({
       windsurf: {
-        customMcpConfigPath: "/Users/leon/.codeium/windsurf/custom-mcp.json",
+        customFiles: { "/Users/visual/.codeium/windsurf/mcp_config.json": "/Users/visual/.codeium/windsurf/custom-mcp.json" },
         sharedSkillDirectRead: false,
       },
     });
@@ -1833,23 +1817,22 @@ describe("SettingsModule", () => {
     expect(dialog).toHaveTextContent("Skills Directory");
     expect(dialog).toHaveTextContent("Shared Skills Support");
     expect(dialog).toHaveTextContent("MCP Configuration");
-    expect(dialog).not.toHaveTextContent("/Users/leon/.codeium/windsurf-custom");
-    expect(dialog).toHaveTextContent("/Users/leon/.codeium/windsurf/skills-custom");
+    expect(dialog).not.toHaveTextContent("/Users/visual/.codeium/windsurf-custom");
+    expect(dialog).toHaveTextContent("/Users/visual/.codeium/windsurf/skills-custom");
 
     await fireEvent.click(within(dialog).getByRole("button", { name: "Reset" }));
 
     await waitFor(() => {
       expect(apiMocks.setToolPath).toHaveBeenCalledWith(
         "windsurf",
-        "/Users/leon/.codeium/windsurf-custom",
-        "/Users/leon/.codeium/windsurf/skills"
+        "/Users/visual/.codeium/windsurf-custom",
+        "/Users/visual/.codeium/windsurf/skills"
       );
       expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("windsurf", {
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: null,
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: null,
       });
       expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(1);
@@ -1877,7 +1860,7 @@ describe("SettingsModule", () => {
     ]);
     toolStores.managedToolIds.set(["antigravity-2", "deepseek-harness"]);
     apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      "deepseek-harness": { customMcpConfigPath: "/ignored/mcp.json" },
+      "deepseek-harness": { customFiles: { "/test/.dsh/cordis.patch.yml": "/ignored/mcp.json" } },
     });
     render(SettingsModule);
     const antigravity = await expandSettingsToolRow("antigravity-2");
@@ -1885,7 +1868,6 @@ describe("SettingsModule", () => {
     expect(antigravity).toHaveTextContent("/test/.gemini/config/mcp_config.json");
     expect(dsh).toHaveTextContent("/test/.dsh/profiles/desktop/cordis.patch.yml");
     expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
-    expect(within(dsh).getByText(/desktop\/cordis\.patch\.yml/).textContent).toBe("/test/.dsh/profiles/desktop/cordis.patch.yml\n/test/.dsh/cordis.patch.yml");
     expect(dsh).not.toHaveTextContent("/ignored/mcp.json");
     await fireEvent.click(within(dsh).getByRole("button", { name: "Edit" }));
     expect(dsh.querySelector('input[placeholder="MCP configuration file path"]')).toBeNull();
@@ -1904,11 +1886,11 @@ describe("SettingsModule", () => {
     await fireEvent.input(within(antigravity).getByPlaceholderText("MCP configuration file path"), { target: { value: "/mine/mcp.json" } });
     await fireEvent.click(within(antigravity).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
-      "antigravity-2", expect.objectContaining({ customMcpConfigPath: "/mine/mcp.json" })
+      "antigravity-2", expect.objectContaining({ customFiles: { "/test/.gemini/config/mcp_config.json": "/mine/mcp.json" } })
     ));
   });
 
-  it("moves OpenCode as one folder and keeps a single file chosen earlier", async () => {
+  it("moves OpenCode as one folder", async () => {
     activeSettingsTab.set("tools");
     const file = (kind, path) => ({ id: `${kind}-${path}`, kind, scope: "global", access: "writable", format: "jsonc", source_path: path });
     const root = "/test/.config/opencode";
@@ -1922,18 +1904,18 @@ describe("SettingsModule", () => {
     toolStores.managedToolIds.set(["opencode"]);
     // An earlier reset stored the default Skill folder, which must not stay behind.
     apiMocks.getToolPaths.mockResolvedValue({ opencode: { config_dir: root, skills_dir: `${root}/skills` } });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({ opencode: { customToolConfigPath: "/old/opencode.json" } });
+    apiMocks.getToolCapabilityOverrides.mockResolvedValue({ opencode: { customFiles: { [`${root}/opencode.json`]: "/old/opencode.json" } } });
     render(SettingsModule);
     const row = await expandSettingsToolRow("opencode");
     await fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
-    expect(within(row).queryByPlaceholderText("Enter one file to read instead of these")).toHaveValue("/old/opencode.json");
-    expect(row.querySelectorAll('input[placeholder="Enter one file to read instead of these"]')).toHaveLength(1);
+    expect(row).not.toHaveTextContent("/old/opencode.json");
+    expect(row.querySelector('input[placeholder*="configuration file path"]')).toBeNull();
     await fireEvent.input(within(row).getByRole("textbox", { name: "Config Folder" }), { target: { value: "/mine/opencode" } });
     apiMocks.setToolPath.mockClear();
     await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(apiMocks.setToolPath).toHaveBeenCalledWith("opencode", "/mine/opencode", ""));
     expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("opencode", expect.objectContaining({
-      customMcpConfigPath: null, customToolConfigPath: "/old/opencode.json",
+      customFiles: {},
     }));
   });
 
@@ -1959,34 +1941,51 @@ describe("SettingsModule", () => {
     expect(mcp).toHaveValue("/mine/b.json");
     await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("openclaw", expect.objectContaining({
-      customMcpConfigPath: "/mine/b.json", customToolConfigPath: "/mine/b.json",
+      customFiles: { "/test/openclaw.json": "/mine/b.json" },
     })));
   });
 
-  it("lists several default files and never saves them as one path", async () => {
+  it("moves one of several files and says which client reads it", async () => {
     activeSettingsTab.set("tools");
-    const paths = ["/home/a/settings.json", "/home/b/settings.json"];
-    toolStores.tools.set([{
-      id: "cursor", name: "Grok Build", detected: true, config_dir: "/home/.cursor",
-      capabilities: paths.map((path, i) => ({
-        id: `config-${i}`, kind: "ordinary_config", scope: "global", access: "writable", format: "json", source_path: path,
-        source_confidence: "official_docs",
-        action_evidence: ["read", "write"].map((action) => ({ action, supported: true })),
-      })),
-    }]);
-    toolStores.managedToolIds.set(["cursor"]);
+    const [app, ide] = ["/home/.qoder/settings.json", "/home/.qoder/mcp.json"];
+    const file = (id, kind, path) => ({ id, kind, scope: "global", access: "writable", format: "jsonc", source_path: path });
+    const agent = {
+      id: "qoder", name: "Qoder", detected: true, config_dir: "/home/.qoder",
+      capabilities: [
+        file("qoder-cli-mcp", "mcp", `${app}#mcpServers`), file("mcp-config", "mcp", `${ide}#mcpServers`),
+        file("ordinary-settings", "ordinary_config", app), file("ide-settings", "ordinary_config", "/home/ide/settings.json"),
+      ],
+    };
+    toolStores.tools.set([agent]);
+    toolStores.managedToolIds.set(["qoder"]);
+    toolStores.loadTools.mockImplementation(async () => {
+      toolStores.tools.set([{
+        ...agent,
+        capabilities: agent.capabilities.map((cap) => cap.id === "mcp-config" ? { ...cap, source_path: "/mine.json#mcpServers" } : cap),
+        moved_files: [{ default_path: ide, path: "/mine.json", sources: ["mcp-config"], health: "missing" }],
+      }]);
+      return [];
+    });
     render(SettingsModule);
-    const row = await expandSettingsToolRow("cursor");
-    expect(within(row).getByText(/a\/settings\.json/).textContent).toBe(paths.join("\n"));
-    await editSettingsToolRow("cursor");
-    expect(within(row).getByText(/a\/settings\.json/).textContent).toBe(paths.join("\n"));
-    const field = within(row).getByPlaceholderText("Enter one file to read instead of these");
-    expect(field).toHaveValue("");
-    await fireEvent.input(field, { target: { value: "/mine.json" } });
+    toolStores.tools.set([agent]);
+    const row = await expandSettingsToolRow("qoder");
+    const files = () => Array.from(row.querySelectorAll("[data-tool-file]")).map((el) => el.textContent.replace(/\s+/g, " ").trim());
+    await editSettingsToolRow("qoder");
+    const field = (name) => within(row).getByRole("textbox", { name });
+    expect(field("Agent Configuration IDE")).toHaveValue("/home/ide/settings.json");
+    await fireEvent.input(field("MCP Configuration IDE"), { target: { value: "/mine.json" } });
+    expect(field("MCP Configuration APP / CLI")).toHaveValue(app);
+    expect(within(row).getAllByRole("button", { name: "Reset" })).toHaveLength(1);
     await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
-      "cursor", expect.objectContaining({ customToolConfigPath: "/mine.json" })
+      "qoder", expect.objectContaining({ customFiles: { [ide]: "/mine.json" } })
     ));
+    await waitFor(() => expect(files()[1]).toBe("MCP Configuration IDE /mine.json Custom Missing"));
+    expect(files()[0]).toBe(`MCP Configuration APP / CLI ${app}`);
+
+    await editSettingsToolRow("qoder");
+    await fireEvent.click(within(row).getByRole("button", { name: "Reset" }));
+    expect(field("MCP Configuration IDE")).toHaveValue(ide);
   });
 
   it("folds a row while editing and keeps what was typed", async () => {
@@ -2016,9 +2015,9 @@ describe("SettingsModule", () => {
         id: "windsurf",
         name: "Windsurf",
         detected: true,
-        config_dir: "/Users/leon/.codeium/windsurf",
-        skills_dir: "/Users/leon/.codeium/windsurf/skills",
-        default_skills_dir: "/Users/leon/.codeium/windsurf/skills",
+        config_dir: "/Users/visual/.codeium/windsurf",
+        skills_dir: "/Users/visual/.codeium/windsurf/skills",
+        default_skills_dir: "/Users/visual/.codeium/windsurf/skills",
         capabilities: [
           {
             id: "mcp-config",
@@ -2026,7 +2025,7 @@ describe("SettingsModule", () => {
             scope: "global",
             access: "writable",
             format: "json",
-            source_path: "/Users/leon/.codeium/windsurf/mcp_config.json",
+            source_path: "/Users/visual/.codeium/windsurf/mcp_config.json",
           },
         ],
       },
@@ -2034,7 +2033,7 @@ describe("SettingsModule", () => {
     toolStores.managedToolIds.set(["windsurf"]);
     apiMocks.getToolCapabilityOverrides.mockResolvedValue({
       windsurf: {
-        customMcpConfigPath: "/Users/leon/.codeium/windsurf/mcp_config.json",
+        customFiles: { "/Users/visual/.codeium/windsurf/mcp_config.json": "/Users/visual/.codeium/windsurf/mcp_config.json" },
       },
     });
 
@@ -2044,15 +2043,15 @@ describe("SettingsModule", () => {
     const fieldRows = Array.from(windsurfRow.querySelectorAll(".st-field-row"));
     const mcpRow = fieldRows.find((fieldRow) => fieldRow.textContent?.includes("MCP Configuration"));
     expect(mcpRow).toBeTruthy();
-    expect(mcpRow).toHaveTextContent("/Users/leon/.codeium/windsurf/mcp_config.json");
+    expect(mcpRow).toHaveTextContent("/Users/visual/.codeium/windsurf/mcp_config.json");
     expect(mcpRow).not.toHaveTextContent("Custom");
     expect(within(windsurfRow).queryByRole("button", { name: "Reset Defaults" })).not.toBeInTheDocument();
 
     await editSettingsToolRow("windsurf");
     const mcpFilePicker = within(mcpRow).getByRole("button", { name: "Pick File" });
     expect(mcpFilePicker.closest(".st-field-actions")).toBeTruthy();
-    await fireEvent.input(screen.getByDisplayValue("/Users/leon/.codeium/windsurf/skills"), {
-      target: { value: "/Users/leon/.codeium/windsurf/skills2" },
+    await fireEvent.input(screen.getByDisplayValue("/Users/visual/.codeium/windsurf/skills"), {
+      target: { value: "/Users/visual/.codeium/windsurf/skills2" },
     });
     await fireEvent.click(within(windsurfRow).getByRole("button", { name: "Confirm" }));
 
@@ -2061,8 +2060,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: null,
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: null,
       });
     });
@@ -2110,8 +2108,8 @@ describe("SettingsModule", () => {
         detected: true,
         primary_config_health: "ok",
         primary_skills_health: "ok",
-        config_dir: "/Users/leon/.kiro",
-        skills_dir: "/Users/leon/.kiro/skills",
+        config_dir: "/Users/visual/.kiro",
+        skills_dir: "/Users/visual/.kiro/skills",
       },
     ]);
     toolStores.managedToolIds.set(["kiro"]);
@@ -2123,8 +2121,8 @@ describe("SettingsModule", () => {
           detected: true,
           primary_config_health: "missing",
           primary_skills_health: "missing",
-          config_dir: "/Users/leon/.kiro",
-          skills_dir: "/Users/leon/.kiro/skills",
+          config_dir: "/Users/visual/.kiro",
+          skills_dir: "/Users/visual/.kiro/skills",
         },
       ]);
       return [];
@@ -2192,31 +2190,37 @@ describe("SettingsModule", () => {
         id: "claude-code",
         name: "Claude Code",
         detected: true,
-        config_dir: "/Users/leon/.claude",
-        skills_dir: "/Users/leon/.claude/skills1",
-        default_skills_dir: "/Users/leon/.claude/skills",
+        config_dir: "/Users/visual/.claude",
+        skills_dir: "/Users/visual/.claude/skills1",
+        default_skills_dir: "/Users/visual/.claude/skills",
         supports_generic_skills: true,
         rule_directory_health: "missing",
         global_rule_file_health: "missing",
         primary_skills_health: "missing",
-        mcp_config_health: "missing",
-        tool_config_health: "missing",
+        capabilities: [["mcp", ".claude.json"], ["ordinary_config", ".claude/settings.json"]].map(([kind, file]) => ({
+          id: kind, kind, scope: "global", access: "writable", format: "json", source_path: `/Users/visual/${file}1`,
+        })),
+        moved_files: [["mcp", ".claude.json"], ["ordinary_config", ".claude/settings.json"]].map(([kind, file]) => ({
+          default_path: `/Users/visual/${file}`, path: `/Users/visual/${file}1`, sources: [kind], health: "missing",
+        })),
       },
     ]);
     toolStores.managedToolIds.set(["claude-code"]);
     apiMocks.getManagedTools.mockResolvedValue(["claude-code"]);
     apiMocks.getToolPaths.mockResolvedValue({
       "claude-code": {
-        config_dir: "/Users/leon/.claude",
-        skills_dir: "/Users/leon/.claude/skills1",
+        config_dir: "/Users/visual/.claude",
+        skills_dir: "/Users/visual/.claude/skills1",
       },
     });
     apiMocks.getToolCapabilityOverrides.mockResolvedValue({
       "claude-code": {
-        customRuleSourcePath: "/Users/leon/.claude/rules1",
-        customGlobalRuleTarget: "/Users/leon/.claude/CLAUDE.md1",
-        customMcpConfigPath: "/Users/leon/.claude.json1",
-        customToolConfigPath: "/Users/leon/.claude/settings.json1",
+        customRuleSourcePath: "/Users/visual/.claude/rules1",
+        customGlobalRuleTarget: "/Users/visual/.claude/CLAUDE.md1",
+        customFiles: {
+          "/Users/visual/.claude.json": "/Users/visual/.claude.json1",
+          "/Users/visual/.claude/settings.json": "/Users/visual/.claude/settings.json1",
+        },
       },
     });
 
@@ -2301,8 +2305,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: null,
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: null,
       });
     });
@@ -2316,11 +2319,11 @@ describe("SettingsModule", () => {
       config_dir: "/home/.trae", skills_dir: "/home/.trae/skills",
       certified_shared_skill_direct_read: false,
       supports_generic_skills: true,
-      capabilities: [],
+      capabilities: [{ id: "mcp-config", kind: "mcp", scope: "global", access: "writable", format: "json", source_path: "/home/default.json" }],
     }]);
     toolStores.managedToolIds.set(["trae"]);
     apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      "trae": { sharedSkillDirectRead: true, customMcpConfigPath: "/home/mcp.json" },
+      "trae": { sharedSkillDirectRead: true, customFiles: { "/home/default.json": "/home/mcp.json" } },
     });
     render(SettingsModule);
     await editSettingsToolRow("trae");
@@ -2331,7 +2334,7 @@ describe("SettingsModule", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
       "trae", expect.objectContaining({
-        sharedSkillDirectRead: true, customMcpConfigPath: "/home/next.json",
+        sharedSkillDirectRead: true, customFiles: { "/home/default.json": "/home/next.json" },
       }),
     ));
   });
@@ -2368,8 +2371,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: null,
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: false,
       });
       expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(1);
@@ -2418,8 +2420,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: "/codex/CUSTOM.md",
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: null,
       });
     });
@@ -2467,8 +2468,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: "/codex/NEW.md",
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: null,
       });
     });
@@ -2572,8 +2572,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: null,
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: false,
       });
     });
@@ -2644,8 +2643,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: "directory",
         customRuleSourcePath: "/custom/rules",
         customGlobalRuleTarget: "/custom/rules/AGENTS.md",
-        customMcpConfigPath: "/custom/mcp.json",
-        customToolConfigPath: "/custom/settings.json",
+        customFiles: { "/trae/mcp.json": "/custom/mcp.json", "/trae/settings.json": "/custom/settings.json" },
       },
     });
 
@@ -2686,8 +2684,7 @@ describe("SettingsModule", () => {
         customRuleSourceType: "directory",
         customRuleSourcePath: "/custom/rules",
         customGlobalRuleTarget: "/outside/AGENTS.md",
-        customMcpConfigPath: "/outside/mcp.json",
-        customToolConfigPath: "/outside/settings.json",
+        customFiles: { "/trae/mcp.json": "/outside/mcp.json", "/trae/settings.json": "/outside/settings.json" },
         sharedSkillDirectRead: null,
       });
     });
@@ -2911,7 +2908,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await editSettingsToolRow("cursor");
-    await fireEvent.input(screen.getByDisplayValue("/cursor/skills"), { target: { value: "/Users/leon/.cursor/password=secret/skills" } });
+    await fireEvent.input(screen.getByDisplayValue("/cursor/skills"), { target: { value: "/Users/visual/.cursor/password=secret/skills" } });
     await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
     await waitFor(() => {
@@ -2934,7 +2931,7 @@ describe("SettingsModule", () => {
 
     const loggedEvents = loggerMocks.logAppEvent.mock.calls.map(([event]) => JSON.stringify(event));
     expect(loggedEvents.join("\n")).not.toContain("password=secret");
-    expect(loggedEvents.join("\n")).not.toContain("/Users/leon/.cursor/password=secret/skills");
+    expect(loggedEvents.join("\n")).not.toContain("/Users/visual/.cursor/password=secret/skills");
   });
 
   it("preserves settings operation success when logging fails", async () => {

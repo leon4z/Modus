@@ -39,8 +39,7 @@ pub(super) fn inspect(
     places: &Places,
 ) -> AgentContext {
     let mut context = AgentContext::default();
-    let default_path = home.join(".codex/config.toml");
-    let config_path = places.settings(default_path.clone());
+    let config_path = places.file(home.join(".codex/config.toml"));
     let config = toml_file(&config_path).unwrap_or_else(|()| {
         for section in [
             Section::Rules,
@@ -72,23 +71,11 @@ pub(super) fn inspect(
         places,
         &mut context,
     );
-    // One file holds both, until the user moves either of them.
-    let servers_path = places.servers.clone().unwrap_or(default_path);
-    let servers = if servers_path == config_path {
-        config.clone()
-    } else {
-        toml_file(&servers_path)
-            .unwrap_or_else(|()| {
-                unreadable(&mut context, Section::Mcp, &servers_path);
-                None
-            })
-            .unwrap_or(Value::Table(Default::default()))
-    };
     mcp(
         home,
         project,
         &config,
-        (&servers, &servers_path),
+        (&config, &config_path),
         &plugins,
         &mut context,
     );
@@ -105,7 +92,7 @@ pub(super) fn inspect(
             home,
             None,
             &empty,
-            (&empty, &servers_path),
+            (&empty, &config_path),
             plugin,
             &mut found,
         );

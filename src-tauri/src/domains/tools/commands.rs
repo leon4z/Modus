@@ -3,7 +3,7 @@
 use super::*;
 use crate::adapters::skills::ConfigEntry;
 use crate::adapters::{DetectedTool, ToolRegistry};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use tauri::State;
 
@@ -94,8 +94,7 @@ pub fn set_tool_capability_overrides(
     custom_rule_source_type: Option<String>,
     custom_rule_source_path: Option<String>,
     custom_global_rule_target: Option<String>,
-    custom_mcp_config_path: Option<String>,
-    custom_tool_config_path: Option<String>,
+    custom_files: Option<BTreeMap<String, String>>,
     shared_skill_direct_read: Option<bool>,
 ) -> Result<(), String> {
     set_tool_capability_overrides_domain(
@@ -103,8 +102,7 @@ pub fn set_tool_capability_overrides(
         custom_rule_source_type,
         custom_rule_source_path,
         custom_global_rule_target,
-        custom_mcp_config_path,
-        custom_tool_config_path,
+        custom_files.unwrap_or_default(),
         shared_skill_direct_read,
     )
 }

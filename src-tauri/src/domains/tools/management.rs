@@ -3,7 +3,7 @@
 use super::*;
 use crate::adapters::{DetectedTool, ToolRegistry};
 use crate::platform::tool_catalog::availability;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::collections::HashMap;
 
 type ToolCapabilityOverridesMap = HashMap<String, app_config::ToolCapabilityOverrides>;
@@ -76,18 +76,18 @@ pub(crate) fn set_tool_capability_overrides_domain(
     custom_rule_source_type: Option<String>,
     custom_rule_source_path: Option<String>,
     custom_global_rule_target: Option<String>,
-    custom_mcp_config_path: Option<String>,
-    custom_tool_config_path: Option<String>,
+    custom_files: BTreeMap<String, String>,
     shared_skill_direct_read: Option<bool>,
 ) -> Result<(), String> {
     availability::require_tool(&tool_id)?;
     app_config::update_config(|config| {
         let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
-        let mcp_path = trimmed_non_empty(custom_mcp_config_path.as_deref());
-        if mcp_path.is_some()
-            && crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical)
+        let custom_files =
+            crate::platform::tool_catalog::normalization::normalized_files(custom_files);
+        if !custom_files.is_empty()
+            && crate::platform::tool_catalog::registry::moves_as_one_folder(&canonical)
         {
-            return Err("This tool uses its original MCP configuration paths".to_string());
+            return Err("The files of this tool only move together with its folder".to_string());
         }
         let trimmed_source_path = trimmed_non_empty(custom_rule_source_path.as_deref());
         let trimmed_source_type = normalized_rule_source_type(custom_rule_source_type.as_deref())
@@ -98,9 +98,9 @@ pub(crate) fn set_tool_capability_overrides_domain(
             custom_rule_source_type: trimmed_source_type,
             custom_rule_source_path: trimmed_source_path,
             custom_global_rule_target: trimmed_target,
-            custom_mcp_config_path: mcp_path,
-            custom_tool_config_path: trimmed_non_empty(custom_tool_config_path.as_deref()),
+            custom_files,
             shared_skill_direct_read,
+            ..Default::default()
         };
         if overrides.is_empty() {
             config.tool_capability_overrides.remove(&canonical);
@@ -433,9 +433,7 @@ mod tests {
                 custom_rule_source_type: Some("directory".to_string()),
                 custom_rule_source_path: Some("/external/rules".to_string()),
                 custom_global_rule_target: Some("/external/AGENTS.md".to_string()),
-                custom_mcp_config_path: Some("/external/mcp.json".to_string()),
-                custom_tool_config_path: Some("/external/settings.json".to_string()),
-                shared_skill_direct_read: None,
+                ..Default::default()
             },
         );
         config

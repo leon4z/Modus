@@ -619,7 +619,6 @@
   "settings.tools.folder_missing": "Missing",
   "settings.tools.folder_unreadable": "Folder unreadable",
   "settings.tools.same_file_hint": "MCP and agent configuration are in the same file, so changing one changes the other.",
-  "settings.tools.path_replace_all": "Enter one file to read instead of these",
   "settings.tools.global_rule_missing_guidance": "Global Rule sync needs an exact configured target",
   "settings.tools.rule_prompt_global_rule_file_unsupported": "This agent does not support a Global Rule file",
   "settings.tools.rule_prompt_custom_global_rule_target_unavailable": "Custom Global Rule target is unavailable",

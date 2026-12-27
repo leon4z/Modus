@@ -90,6 +90,7 @@
   } from "$lib/shared/diagnostics/modulePerformance.js";
   import {
     addCustomTool,
+    clientSourceLabels,
     getCustomTools,
     getInjectionTargets,
     getToolName,
@@ -710,23 +711,19 @@
     expandedSettingsToolIds = new Set(expandedSettingsToolIds);
   }
 
-  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir" | "mcp_config" | "tool_config"} field */
+  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir"} field */
   function sourcePathIsUserConfigured(tool, field) {
     if (field === "rule_directory") return Boolean(customRuleSourcePath(tool));
     if (field === "global_rule_file") return Boolean(customGlobalRuleTarget(tool));
     if (field === "skills_dir") return primaryToolPathIsCustom(tool, "skills_dir");
-    if (field === "mcp_config") return Boolean(customMcpConfigPath(tool));
-    if (field === "tool_config") return Boolean(customToolConfigPath(tool));
     return false;
   }
 
-  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir" | "mcp_config" | "tool_config"} field */
+  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir"} field */
   function sourcePathHealth(tool, field) {
     if (field === "rule_directory") return tool?.rule_directory_health;
     if (field === "global_rule_file") return tool?.global_rule_file_health;
     if (field === "skills_dir") return tool?.primary_skills_health;
-    if (field === "mcp_config") return tool?.mcp_config_health;
-    if (field === "tool_config") return tool?.tool_config_health;
     return "";
   }
 
@@ -742,7 +739,7 @@
     return $t(keyByField[field]);
   }
 
-  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir" | "mcp_config" | "tool_config"} field */
+  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir"} field */
   function sourcePathAttentionLabel(tool, field) {
     if (!sourcePathIsUserConfigured(tool, field)) return "";
     const health = sourcePathHealth(tool, field);
@@ -834,16 +831,6 @@
       if (tool) setGlobalRuleTarget(tool, selected);
       return;
     }
-    if (field === "mcp_config") {
-      const tool = [...$detectedTools, ...customTools].find((entry) => entry.id === toolId);
-      if (tool) setMcpConfigPath(tool, selected);
-      return;
-    }
-    if (field === "tool_config") {
-      const tool = [...$detectedTools, ...customTools].find((entry) => entry.id === toolId);
-      if (tool) setToolConfigPath(tool, selected);
-      return;
-    }
     if (field === "injection") {
       const tool = [...$detectedTools, ...customTools].find((entry) => entry.id === toolId);
       if (tool) {
@@ -858,6 +845,13 @@
       return;
     }
     setSettingsPath(toolId, field, selected);
+  }
+
+  /** @param {any} tool @param {string} defaultPath */
+  async function pickToolFile(tool, defaultPath) {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await open({ directory: false, multiple: false, title: $t("settings.tools.pick_file") });
+    if (selected) setToolFile(tool, defaultPath, selected);
   }
 
   /** @param {string} field */
@@ -984,15 +978,14 @@
     return settingsCapabilityOverrides[toolId] || settingsCapabilityOverrides[toolId.replaceAll("-", "_")] || {};
   }
 
-  /** @param {string} toolId @param {{ customRuleSourceType?: string | null, customRuleSourcePath?: string | null, customGlobalRuleTarget?: string | null, customMcpConfigPath?: string | null, customToolConfigPath?: string | null, sharedSkillDirectRead?: boolean | null }} patch */
+  /** @param {string} toolId @param {{ customRuleSourceType?: string | null, customRuleSourcePath?: string | null, customGlobalRuleTarget?: string | null, customFiles?: Record<string, string>, sharedSkillDirectRead?: boolean | null }} patch */
   function setCapabilityOverride(toolId, patch) {
     const current = capabilityOverride(toolId);
     const next = {
       customRuleSourceType: current.customRuleSourceType ?? current.custom_rule_source_type ?? null,
       customRuleSourcePath: current.customRuleSourcePath ?? current.custom_rule_source_path ?? null,
       customGlobalRuleTarget: current.customGlobalRuleTarget ?? current.custom_global_rule_target ?? null,
-      customMcpConfigPath: current.customMcpConfigPath ?? current.custom_mcp_config_path ?? null,
-      customToolConfigPath: current.customToolConfigPath ?? current.custom_tool_config_path ?? null,
+      customFiles: customFiles(toolId),
       sharedSkillDirectRead: current.sharedSkillDirectRead ?? current.shared_skill_direct_read ?? null,
       ...patch,
     };
@@ -1000,8 +993,7 @@
       !next.customRuleSourceType
       && !next.customRuleSourcePath
       && !next.customGlobalRuleTarget
-      && !next.customMcpConfigPath
-      && !next.customToolConfigPath
+      && Object.keys(next.customFiles).length === 0
       && typeof next.sharedSkillDirectRead !== "boolean"
     ) {
       const withoutTool = { ...settingsCapabilityOverrides };
@@ -1028,16 +1020,12 @@
     return String(override.customRuleSourcePath ?? override.custom_rule_source_path ?? "").trim();
   }
 
-  /** @param {any} tool */
-  function rawCustomMcpConfigPath(tool) {
-    const override = capabilityOverride(tool.id);
-    return String(override.customMcpConfigPath ?? override.custom_mcp_config_path ?? "").trim();
-  }
-
-  /** @param {any} tool */
-  function rawCustomToolConfigPath(tool) {
-    const override = capabilityOverride(tool.id);
-    return String(override.customToolConfigPath ?? override.custom_tool_config_path ?? "").trim();
+  /** Chosen places of MCP and config files, by built-in path. @param {string} toolId @returns {Record<string, string>} */
+  function customFiles(toolId) {
+    if (movesAsOneFolder(toolId)) return {};
+    const override = capabilityOverride(toolId);
+    const files = Object.entries(override.customFiles ?? override.custom_files ?? {});
+    return Object.fromEntries(files.filter(([path, chosen]) => customPathValue(chosen, path)));
   }
 
   /** @param {string} value @param {string} defaultValue */
@@ -1058,18 +1046,6 @@
   function customRuleSourcePath(tool) {
     if (usesBoundedUserSources(tool?.id)) return "";
     return customPathValue(rawCustomRuleSourcePath(tool), defaultRuleSourcePath(tool));
-  }
-
-  /** @param {any} tool */
-  function customMcpConfigPath(tool) {
-    if (usesBoundedUserSources(tool?.id)) return "";
-    return customPathValue(rawCustomMcpConfigPath(tool), defaultMcpConfigPath(tool));
-  }
-
-  /** @param {any} tool */
-  function customToolConfigPath(tool) {
-    if (usesBoundedUserSources(tool?.id)) return "";
-    return customPathValue(rawCustomToolConfigPath(tool), defaultOrdinaryConfigPath(tool));
   }
 
   /** @param {any} tool */
@@ -1218,40 +1194,11 @@
     });
   }
 
-  /** One file holds the MCP servers and the settings, so both always point to the same place. @param {any} tool */
-  function mcpIsInSettingsFile(tool) {
-    const file = defaultMcpConfigPath(tool);
-    return Boolean(onlyPath(file)) && !movesAsOneFolder(tool.id) && file === defaultOrdinaryConfigPath(tool);
-  }
-
-  /** A single file of a movable folder can only be changed where one was chosen before. @param {any} tool @param {"customMcpConfigPath" | "customToolConfigPath"} field */
-  function canEditConfigFile(tool, field) {
-    if (!movesAsOneFolder(tool.id)) return true;
-    if (usesBoundedUserSources(tool.id)) return false;
-    const saved = parseSettingsOriginal().o?.[tool.id] || {};
-    return Boolean(saved[field] ?? saved[field === "customMcpConfigPath" ? "custom_mcp_config_path" : "custom_tool_config_path"]);
-  }
-
-  /** @param {any} tool @param {string} value */
-  function setMcpConfigPath(tool, value) {
-    const trimmed = String(value || "").trim();
-    const shared = mcpIsInSettingsFile(tool);
-    const certified = shared ? defaultMcpConfigPath(tool) : capabilitySourcePathValue(tool, "mcp", ["global_config"]);
-    const path = trimmed && trimmed !== certified ? trimmed : null;
-    setCapabilityOverride(tool.id, { customMcpConfigPath: path, ...(shared ? { customToolConfigPath: path } : {}) });
-  }
-
-  /** @param {any} tool @param {string} value */
-  function setToolConfigPath(tool, value) {
-    if (mcpIsInSettingsFile(tool)) {
-      setMcpConfigPath(tool, value);
-      return;
-    }
-    const trimmed = String(value || "").trim();
-    const certified = capabilitySourcePathValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"]);
-    setCapabilityOverride(tool.id, {
-      customToolConfigPath: trimmed && trimmed !== certified ? trimmed : null,
-    });
+  /** @param {any} tool @param {string} defaultPath @param {string} value */
+  function setToolFile(tool, defaultPath, value) {
+    const { [defaultPath]: _, ...files } = customFiles(tool.id);
+    const path = customPathValue(value, defaultPath);
+    setCapabilityOverride(tool.id, { customFiles: path ? { ...files, [defaultPath]: path } : files });
   }
 
   /** @param {any} tool */
@@ -1413,89 +1360,40 @@
     return globalRuleTargetPrompt(tool);
   }
 
-  /** @param {any} capability */
-  function capabilityIsUserConfigured(capability) {
-    return (capability?.source_confidence ?? capability?.sourceConfidence) === "user_configured";
+  /** The files of a group, each with the clients that read it when others read another one. @param {any} tool @param {"mcp" | "ordinary_config"} module */
+  function toolFileRows(tool, module) {
+    const roles = module === "mcp" ? ["global_config"] : ["config_file", "ordinary_config_file"];
+    /** @type {Map<string, { id: string, path: string, health: string, editable: boolean }>} */
+    const rows = new Map();
+    const sources = [];
+    for (const projection of listCapabilityProjections(tool, module)) {
+      if (!roles.includes(projection.sourceRole)) continue;
+      if (projection.exclusionReason && !(module === "mcp" && usesBoundedUserSources(tool.id) && projection.exclusionReason === "read_only")) continue;
+      const source = projection.evidence;
+      const moved = tool.moved_files?.find((/** @type {any} */ file) => file.sources.includes(source.id));
+      const path = moved?.default_path ?? String(source.source_path || "").split("#")[0].trim();
+      if (!path) continue;
+      sources.push({ id: source.id, path });
+      if (!rows.has(path)) {
+        rows.set(path, { id: source.id, path, health: moved?.health || "", editable: source.access === "writable" && !movesAsOneFolder(tool.id) });
+      }
+    }
+    const clients = clientSourceLabels(tool.id, sources);
+    return [...rows.values()].map((row) => ({ ...row, client: clients.get(row.path) || "" }));
   }
 
-  /** @param {any} tool @param {"mcp" | "ordinary_config"} module @param {string[]} roles @param {{ includeUserConfigured?: boolean }} [options] */
-  function capabilitySourceDisplayValue(tool, module, roles, options = {}) {
-    const projections = capabilitySourcePathValue(tool, module, roles, options);
-    if (projections) return projections;
-    const allProjections = listCapabilityProjections(tool, module);
-    const unsupported = allProjections.find((/** @type {any} */ projection) => projection.exclusionReason);
-    if (unsupported?.exclusionReason === "unsupported") return $t("settings.tools.value_unsupported");
-    const hasRelevantProjection = allProjections.some((/** @type {any} */ projection) => (
-      roles.includes(projection.sourceRole) || projection.sourceRole === "non_actionable_evidence"
-    ));
-    if (!hasRelevantProjection) return $t("settings.tools.value_unsupported");
-    return $t("settings.tools.value_missing");
+  /** @param {any} tool @param {string} defaultPath */
+  function customToolFile(tool, defaultPath) {
+    return customPathValue(customFiles(tool.id)[defaultPath], defaultPath);
   }
 
-  /** @param {any} tool @param {"mcp" | "ordinary_config"} module @param {string[]} roles @param {{ includeUserConfigured?: boolean }} [options] */
-  function capabilitySourcePathValue(tool, module, roles, options = {}) {
-    const includeUserConfigured = options.includeUserConfigured !== false;
-    const seen = new Set();
-    const projections = listCapabilityProjections(tool, module)
-      .filter((/** @type {any} */ projection) => roles.includes(projection.sourceRole))
-      .filter((/** @type {any} */ projection) => !projection.exclusionReason
-        || (module === "mcp" && usesBoundedUserSources(tool?.id) && projection.exclusionReason === "read_only"))
-      .filter((/** @type {any} */ projection) => includeUserConfigured || !capabilityIsUserConfigured(projection.evidence))
-      .map((/** @type {any} */ projection) => String(projection.evidence?.source_path || "").split("#")[0].trim())
-      .filter(Boolean)
-      .filter((/** @type {string} */ sourcePath) => {
-        const comparable = comparableToolPath(sourcePath);
-        if (seen.has(comparable)) return false;
-        seen.add(comparable);
-        return true;
-      });
-    if (projections.length > 0) return projections.join("\n");
-    return "";
-  }
-
-  /** One field holds one path, so several defaults are listed above it instead. @param {string} paths */
-  function onlyPath(paths) {
-    return paths.includes("\n") ? "" : paths;
-  }
-
-  /** @param {any} tool */
-  function mcpConfigDisplayValue(tool) {
-    return customMcpConfigPath(tool) || capabilitySourceDisplayValue(tool, "mcp", ["global_config"]);
-  }
-
-  /** @param {any} tool */
-  function defaultMcpConfigDisplayValue(tool) {
-    return capabilitySourceDisplayValue(tool, "mcp", ["global_config"], { includeUserConfigured: false });
-  }
-
-  /** @param {any} tool */
-  function defaultMcpConfigPath(tool) {
-    return capabilitySourcePathValue(tool, "mcp", ["global_config"], { includeUserConfigured: false });
-  }
-
-  /** @param {any} tool */
-  function mcpConfigInputValue(tool) {
-    return customMcpConfigPath(tool) || onlyPath(capabilitySourcePathValue(tool, "mcp", ["global_config"]));
-  }
-
-  /** @param {any} tool */
-  function ordinaryConfigDisplayValue(tool) {
-    return customToolConfigPath(tool) || capabilitySourceDisplayValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"]);
-  }
-
-  /** @param {any} tool */
-  function defaultOrdinaryConfigDisplayValue(tool) {
-    return capabilitySourceDisplayValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"], { includeUserConfigured: false });
-  }
-
-  /** @param {any} tool */
-  function defaultOrdinaryConfigPath(tool) {
-    return capabilitySourcePathValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"], { includeUserConfigured: false });
-  }
-
-  /** @param {any} tool */
-  function ordinaryConfigInputValue(tool) {
-    return customToolConfigPath(tool) || onlyPath(capabilitySourcePathValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"]));
+  /** @param {any} tool @param {"mcp" | "ordinary_config"} module */
+  function noToolFilesLabel(tool, module) {
+    const projections = listCapabilityProjections(tool, module);
+    const excluded = projections.find((/** @type {any} */ projection) => projection.exclusionReason);
+    return projections.length === 0 || excluded?.exclusionReason === "unsupported"
+      ? $t("settings.tools.value_unsupported")
+      : $t("settings.tools.value_missing");
   }
 
   function validateSettingsBeforeSave() {
@@ -1525,8 +1423,7 @@
       customRuleSourceType: ruleSourcePath ? (override.customRuleSourceType ?? override.custom_rule_source_type ?? "directory") : null,
       customRuleSourcePath: ruleSourcePath || null,
       customGlobalRuleTarget: canEditGlobalRuleTarget(tool) ? customGlobalRuleTarget(tool) || null : null,
-      customMcpConfigPath: customMcpConfigPath(tool) || null,
-      customToolConfigPath: customToolConfigPath(tool) || null,
+      customFiles: customFiles(tool.id),
       sharedSkillDirectRead: sharedSkillOverride !== null && sharedSkillOverride !== sharedSkillDefault ? sharedSkillOverride : null,
     });
   }
@@ -1951,18 +1848,12 @@
         next: directReadLabel(sharedSkillDefaultValue(tool)),
       });
     }
-    if (customMcpConfigPath(tool)) {
+    const servers = new Set(toolFileRows(tool, "mcp").map((row) => row.path));
+    for (const [path, current] of Object.entries(customFiles(tool.id))) {
       items.push({
-        label: $t("settings.tools.label_mcp_config"),
-        current: customMcpConfigPath(tool),
-        next: defaultMcpConfigDisplayValue(tool),
-      });
-    }
-    if (customToolConfigPath(tool)) {
-      items.push({
-        label: $t("settings.tools.label_tool_config_files"),
-        current: customToolConfigPath(tool),
-        next: defaultOrdinaryConfigDisplayValue(tool),
+        label: $t(servers.has(path) ? "settings.tools.label_mcp_config" : "settings.tools.label_tool_config_files"),
+        current,
+        next: path,
       });
     }
     return items;
@@ -2005,8 +1896,7 @@
       customRuleSourceType: null,
       customRuleSourcePath: null,
       customGlobalRuleTarget: null,
-      customMcpConfigPath: null,
-      customToolConfigPath: null,
+      customFiles: {},
       sharedSkillDirectRead: null,
     });
   }
@@ -2035,8 +1925,7 @@
         customRuleSourceType: null,
         customRuleSourcePath: null,
         customGlobalRuleTarget: null,
-        customMcpConfigPath: null,
-        customToolConfigPath: null,
+        customFiles: {},
         sharedSkillDirectRead: null,
       });
       if (settingsEditingId === tool.id) settingsEditingId = null;
@@ -2056,6 +1945,45 @@
 </script>
 
 <svelte:window onkeydown={handleSettingsKeydown} />
+
+{#snippet toolFiles(/** @type {any} */ tool, /** @type {"mcp" | "ordinary_config"} */ module)}
+  {@const field = module === "mcp" ? "mcp_config" : "tool_config"}
+  {@const label = $t(module === "mcp" ? "settings.tools.label_mcp_config" : "settings.tools.label_tool_config_files")}
+  {@const both = module === "mcp" ? toolFileRows(tool, "ordinary_config").map((row) => row.path) : []}
+  {#each toolFileRows(tool, module) as row (row.path)}
+    {@const custom = customToolFile(tool, row.path)}
+    <div class="st-field-row" data-tool-file={row.id}>
+      <span class="st-field-label st-field-label--clients">{label} {#if row.client}<span class="st-presence-badge">{row.client}</span>{/if}</span>
+      {#if settingsEditingId === tool.id && row.editable}
+        <input class="text-field mono" aria-label={[label, row.client].filter(Boolean).join(" ")} value={custom || row.path} oninput={(e) => { if (e.target) setToolFile(tool, row.path, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(module === "mcp" ? "settings.tools.mcp_config_placeholder" : "settings.tools.tool_config_placeholder")} />
+        <div class="st-field-actions">
+          <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
+            <button class="icon-btn st-picker-btn" onclick={() => pickToolFile(tool, row.path)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
+          </Tooltip>
+          {#if custom}
+            <Tooltip label={$t("settings.tools.reset")} placement="bottom">
+              <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => setToolFile(tool, row.path, "")}><RotateCcw size={13} /></button>
+            </Tooltip>
+          {/if}
+        </div>
+        {#if both.includes(row.path)}<span class="st-default-paths">{$t("settings.tools.same_file_hint")}</span>{/if}
+      {:else}
+        <span class="st-field-value paths">{custom || row.path}</span>
+        {#if custom}
+          <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
+          {#if settingsEditingId !== tool.id && (row.health === "missing" || row.health === "unreadable")}
+            <span class="st-field-attention">{sourcePathHealthLabel(field, row.health)}</span>
+          {/if}
+        {/if}
+      {/if}
+    </div>
+  {:else}
+    <div class="st-field-row">
+      <span class="st-field-label">{label}</span>
+      <span class="st-field-value">{noToolFilesLabel(tool, module)}</span>
+    </div>
+  {/each}
+{/snippet}
 
 <div class="view-panel">
   <div class="view-fixed-header">
@@ -2769,59 +2697,8 @@
                     {/if}
                   {/if}
                 </div>
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_mcp_config")}</span>
-                  {#if settingsEditingId === tool.id && canEditConfigFile(tool, "customMcpConfigPath")}
-                    {@const defaults = defaultMcpConfigPath(tool)}
-                    {#if defaults.includes("\n")}<span class="st-default-paths">{defaults}</span>{/if}
-                    <input class="text-field mono" value={mcpConfigInputValue(tool)} oninput={(e) => { if (e.target) setMcpConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(defaults.includes("\n") ? "settings.tools.path_replace_all" : "settings.tools.mcp_config_placeholder")} />
-                    <div class="st-field-actions">
-                      <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "mcp_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
-                      </Tooltip>
-                      {#if customMcpConfigPath(tool)}
-                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => setMcpConfigPath(tool, "")}><RotateCcw size={13} /></button>
-                        </Tooltip>
-                      {/if}
-                    </div>
-                    {#if mcpIsInSettingsFile(tool)}<span class="st-default-paths">{$t("settings.tools.same_file_hint")}</span>{/if}
-                  {:else}
-                    <span class="st-field-value paths">{mcpConfigDisplayValue(tool)}</span>
-                    {#if customMcpConfigPath(tool)}
-                      <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
-                    {/if}
-                  {/if}
-                  {#if settingsEditingId !== tool.id && sourcePathAttentionLabel(tool, "mcp_config")}
-                    <span class="st-field-attention">{sourcePathAttentionLabel(tool, "mcp_config")}</span>
-                  {/if}
-                </div>
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_tool_config_files")}</span>
-                  {#if settingsEditingId === tool.id && canEditConfigFile(tool, "customToolConfigPath")}
-                    {@const defaults = defaultOrdinaryConfigPath(tool)}
-                    {#if defaults.includes("\n")}<span class="st-default-paths">{defaults}</span>{/if}
-                    <input class="text-field mono" value={ordinaryConfigInputValue(tool)} oninput={(e) => { if (e.target) setToolConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(defaults.includes("\n") ? "settings.tools.path_replace_all" : "settings.tools.tool_config_placeholder")} />
-                    <div class="st-field-actions">
-                      <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "tool_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
-                      </Tooltip>
-                      {#if customToolConfigPath(tool)}
-                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => setToolConfigPath(tool, "")}><RotateCcw size={13} /></button>
-                        </Tooltip>
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="st-field-value paths">{ordinaryConfigDisplayValue(tool)}</span>
-                    {#if customToolConfigPath(tool)}
-                      <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
-                    {/if}
-                  {/if}
-                  {#if settingsEditingId !== tool.id && sourcePathAttentionLabel(tool, "tool_config")}
-                    <span class="st-field-attention">{sourcePathAttentionLabel(tool, "tool_config")}</span>
-                  {/if}
-                </div>
+                {@render toolFiles(tool, "mcp")}
+                {@render toolFiles(tool, "ordinary_config")}
               </div>
               {/if}
             </div>
@@ -3244,6 +3121,8 @@
   .st-field-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 22px; }
   .st-fields--editing .st-field-row { grid-template-columns: 120px minmax(0, 1fr) auto; }
   .st-field-label { font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
+  .st-field-label--clients { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+  .st-field-label--clients .st-presence-badge { margin-left: 0; }
   .st-field-value { min-width: 0; font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .st-field-value.rule-source-value, .reset-defaults-value.rule-source-value { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
   .st-field-attention { max-width: 160px; padding: 2px 7px; border-radius: 999px; color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 8%, transparent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

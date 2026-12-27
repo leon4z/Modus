@@ -39,7 +39,7 @@ export async function getToolCapabilityOverrides() {
 
 /**
  * @param {string} toolId
- * @param {{ customRuleSourceType?: string | null, customRuleSourcePath?: string | null, customGlobalRuleTarget?: string | null, customMcpConfigPath?: string | null, customToolConfigPath?: string | null, sharedSkillDirectRead?: boolean | null }} overrides
+ * @param {{ customRuleSourceType?: string | null, customRuleSourcePath?: string | null, customGlobalRuleTarget?: string | null, customFiles?: Record<string, string>, sharedSkillDirectRead?: boolean | null }} overrides
  */
 export async function setToolCapabilityOverrides(toolId, overrides) {
   return invoke("set_tool_capability_overrides", {
@@ -47,8 +47,7 @@ export async function setToolCapabilityOverrides(toolId, overrides) {
     customRuleSourceType: overrides.customRuleSourceType ?? null,
     customRuleSourcePath: overrides.customRuleSourcePath ?? null,
     customGlobalRuleTarget: overrides.customGlobalRuleTarget ?? null,
-    customMcpConfigPath: overrides.customMcpConfigPath ?? null,
-    customToolConfigPath: overrides.customToolConfigPath ?? null,
+    customFiles: overrides.customFiles ?? {},
     sharedSkillDirectRead: overrides.sharedSkillDirectRead ?? null,
   });
 }

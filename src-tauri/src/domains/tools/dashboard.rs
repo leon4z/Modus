@@ -36,10 +36,8 @@ fn custom_path_missing(tool: &DetectedTool, config: &app_config::AppConfig) -> b
         || missing(tool.primary_skills_health) && moved(&tool.skills_dir, &tool.default_skills_dir)
         || missing(tool.rule_directory_health)
             && chosen(app_config::ToolCapabilityOverrides::normalized_rule_source_path)
-        || missing(tool.mcp_config_health)
-            && chosen(app_config::ToolCapabilityOverrides::normalized_mcp_config_path)
-        || missing(tool.tool_config_health)
-            && chosen(app_config::ToolCapabilityOverrides::normalized_tool_config_path)
+        || is_custom_tool && (missing(tool.mcp_config_health) || missing(tool.tool_config_health))
+        || tool.moved_files.iter().any(|file| missing(file.health))
 }
 
 pub(crate) fn get_dashboard_for_config(
@@ -510,6 +508,7 @@ mod tests {
     fn dashboard_reports_paths_the_user_chose_that_do_not_exist() {
         let tmp = tempfile::tempdir().unwrap();
         let gone = tmp.path().join("gone").to_string_lossy().to_string();
+        let chosen = gone.clone();
         let registry =
             ToolRegistry::from_adapters_for_tests(vec![Box::new(DashboardHealthAdapter {
                 id: "tool-a",
@@ -532,14 +531,6 @@ mod tests {
         };
 
         assert!(with(app_config::ToolCapabilityOverrides {
-            custom_mcp_config_path: Some(gone.clone()),
-            ..Default::default()
-        }));
-        assert!(with(app_config::ToolCapabilityOverrides {
-            custom_tool_config_path: Some(gone.clone()),
-            ..Default::default()
-        }));
-        assert!(with(app_config::ToolCapabilityOverrides {
             custom_rule_source_type: Some("directory".into()),
             custom_rule_source_path: Some(gone.clone()),
             ..Default::default()
@@ -559,6 +550,16 @@ mod tests {
                 );
             }));
         }
+
+        let registry =
+            ToolRegistry::for_config_test(crate::adapters::pi_agent::create(tmp.path()), true);
+        let mut config = app_config::default_config();
+        config.initialized = true;
+        config.managed_tools = vec!["pi-agent".to_string()];
+        let default = tmp.path().join(".pi/agent/mcp.json");
+        config.tool_capability_overrides.entry("pi-agent".into()).or_default()
+            .custom_files.insert(default.to_string_lossy().into_owned(), chosen);
+        assert!(get_dashboard_for_config(&registry, &config).tools[0].custom_path_missing);
     }
 
     #[test]
