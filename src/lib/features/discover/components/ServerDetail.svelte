@@ -1,21 +1,22 @@
 <script>
-  // Purpose: Read what an MCP server is and how it runs. Adding happens in the list.
+  // Purpose: Read what an MCP server is and how it runs, then go on to adding it.
   import { ExternalLink } from "lucide-svelte";
   import { locale, t } from "$lib/shared/i18n/index.js";
+  import Introduction from "./Introduction.svelte";
   import StepDialog from "./StepDialog.svelte";
   import { githubUrl } from "../domain/discover.js";
   import { wayId } from "../domain/servers.js";
   import { openInBrowser } from "../domain/openInBrowser.js";
 
-  /** @type {{ server: any, onClose: () => void }} */
-  let { server, onClose } = $props();
+  /** @type {{ server: any, onClose: () => void, onAdd: () => void }} */
+  let { server, onClose, onAdd } = $props();
 
   let description = $derived(server.description || ($locale === "zh" ? server.zh : server.en) || "");
 </script>
 
 <StepDialog title={server.title} {onClose}>
   {#if server.repo}<p class="muted by">{server.repo}</p>{/if}
-  <p>{description}</p>
+  {#if description}<Introduction text={description} />{/if}
   {#if !server.ways.length}<p class="muted">{$t("discover.server.manual_hint")}</p>{/if}
   {#each server.ways as way (wayId(way))}
     <h4>{$t(way.url ? "discover.server.online" : "discover.server.local")}</h4>
@@ -39,7 +40,11 @@
     {#if server.repo}
       <button type="button" class="btn btn-secondary" onclick={() => openInBrowser(githubUrl(server.repo))}><ExternalLink size={14} strokeWidth={1.8} />{$t("discover.open_github")}</button>
     {/if}
-    <button type="button" class="btn btn-primary" onclick={onClose}>{$t("skills.viewer.close")}</button>
+    {#if server.ways.length}
+      <button type="button" class="btn btn-primary" onclick={onAdd}>{$t("discover.add")}</button>
+    {:else}
+      <button type="button" class="btn btn-primary" onclick={onClose}>{$t("skills.viewer.close")}</button>
+    {/if}
   {/snippet}
 </StepDialog>
 

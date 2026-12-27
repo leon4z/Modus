@@ -1,5 +1,5 @@
 <script>
-  // Purpose: Read every file of a skill before deciding about it. Adding happens in the list.
+  // Purpose: Read every file of a skill before deciding about it, then go on to adding it.
   import { AlertTriangle, Blocks, ExternalLink } from "lucide-svelte";
   import { onMount } from "svelte";
   import DetailDialog from "$lib/shared/components/DetailDialog.svelte";
@@ -13,9 +13,9 @@
 
   /**
    * `load` may answer twice: with the copy on this Mac, then with a newer one.
-   * @type {{ row: any, load: (show: (opened: { repository: any, skill: any }) => Promise<boolean>) => Promise<void>, onClose: () => void, onOpenUrl: (url: string) => void }}
+   * @type {{ row: any, load: (show: (opened: { repository: any, skill: any }) => Promise<boolean>) => Promise<void>, onClose: () => void, onAdd: () => void, onOpenUrl: (url: string) => void }}
    */
-  let { row, load, onClose, onOpenUrl } = $props();
+  let { row, load, onClose, onAdd, onOpenUrl } = $props();
 
   let opened = $state.raw(/** @type {{ repository: any, skill: any, detail: any } | null} */ (null));
   let error = $state("");
@@ -71,6 +71,7 @@
       type="button" class="file-viewer-btn"
       onclick={() => onOpenUrl(opened ? githubUrl(opened.repository.repo, opened.repository.branch, opened.skill.folder) : githubUrl(row.repo))}
     ><ExternalLink size={14} strokeWidth={1.8} />{$t("discover.open_github")}</button>
+    {#if opened}<button type="button" class="btn btn-primary add" onclick={onAdd}>{$t("discover.add")}</button>{/if}
   {/snippet}
   {#if error}
     <PrimaryState message={error} tone="error" />
@@ -100,6 +101,7 @@
 </DetailDialog>
 
 <style>
+  .add { min-height: 28px; padding: 0 14px; font-size: 12px; }
   .warnings { display: flex; align-items: center; gap: 8px; flex: none; padding: 9px 20px; border-bottom: 1px solid var(--border-color); color: var(--color-warning); font-size: 12px; }
   .warnings :global(svg) { flex: none; }
   .content { display: flex; flex: 1; min-height: 0; --file-viewer-header-height: 48px; }

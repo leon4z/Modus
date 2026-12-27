@@ -275,6 +275,8 @@
     color: var(--color-text-main);
     line-height: 1.7;
     padding: 16px 20px;
+    /* Anything wider than the view would let the whole document be pushed sideways. */
+    overflow-wrap: break-word;
   }
   .content-empty-state {
     flex: 1;
@@ -322,7 +324,7 @@
     background: color-mix(in srgb, var(--accent) 38%, transparent);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
   }
-  .md-rendered :global(table) { border-collapse: collapse; margin: 10px 0; width: 100%; }
+  .md-rendered :global(table) { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 10px 0; }
   .md-rendered :global(th), .md-rendered :global(td) { border: 1px solid var(--border-color); padding: 6px 10px; font-size: 12px; text-align: left; }
   .md-rendered :global(th) { background: var(--bg-subtle); font-weight: 600; }
   .content-editor-footer {

@@ -25,7 +25,7 @@
   // Kept per agent, so that switching back shows the list at once.
   let lists = $state.raw(/** @type {Record<string, { program: boolean, plugins: any[] }>} */ ({}));
   let errors = $state.raw(/** @type {Record<string, string>} */ ({}));
-  /** @type {{ agent: string, plugin: any } | null} */
+  /** @type {{ name: string, agent: string, plugin: any } | null} */
   let viewing = $state.raw(null);
   /** @type {{ agent: string, plugin: any, add: boolean } | null} */
   let changing = $state.raw(null);
@@ -86,6 +86,12 @@
     if (!changing) changing = { agent: id, plugin, add: plugin.state === "no" };
   }
 
+  function changeViewed() {
+    const row = viewing;
+    viewing = null;
+    if (row) startChanging(row);
+  }
+
   /** The named plugins of one agent, as far as its list has them. @param {string} id @param {string[]} names */
   export function find(id, names) {
     const plugins = names.map((name) => lists[id]?.plugins.find((plugin) => plugin.name === name)).filter(Boolean);
@@ -141,7 +147,7 @@
 </div>
 
 {#if viewing}
-  <PluginDetail agent={viewing.agent} agentName={NAMES[viewing.agent]} plugin={viewing.plugin} onClose={() => (viewing = null)} />
+  <PluginDetail agent={viewing.agent} agentName={NAMES[viewing.agent]} plugin={viewing.plugin} action={actionOf(viewing)} onClose={() => (viewing = null)} onAction={changeViewed} />
 {:else if changing}
   <PluginDialog agent={changing.agent} agentName={NAMES[changing.agent]} plugin={changing.plugin} add={changing.add} onClose={() => (changing = null)} {onChanged} onOpenAgent={openAgent} />
 {/if}

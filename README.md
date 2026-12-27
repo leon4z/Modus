@@ -57,7 +57,7 @@ Search for a Skill or paste a GitHub link, read every file, then add it to the a
 - **Review before writing**: Syncing rules, installing or deleting Skills and adding MCP servers list the affected files first and wait for you to confirm.
 - **No silent overwrites**: If a file changed elsewhere, Modus stops the save and keeps your draft.
 - **A way back**: Modus backs up MCP and config files before saving, and deleted Skills go to the Trash.
-- **Stays on your Mac**: There is no account, and your config files are never uploaded. Skill translation uses macOS by default. Text is sent out only if you switch to an online service or an AI provider.
+- **Stays on your Mac**: There is no account, and your config files are never uploaded. Translation uses macOS by default. Text is sent out only if you switch to an online service or an AI provider.
 
 ## Supported tools
 

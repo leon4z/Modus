@@ -8,8 +8,7 @@
   import { refreshTranslationProviderState, translationErrorKey, translationProviderState } from "$lib/features/settings/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { formatFrontmatterForMarkdown } from "$lib/shared/utils/utils.js";
-  import { translateMarkdown } from "../api/skills.js";
-  import { translationTargetFor } from "../domain/translationTarget.js";
+  import { translateText } from "../api/translateText.js";
 
   /** @type {{ file: string, label?: string, read: (file: string) => Promise<string>, explain: (cause: unknown) => string, images?: boolean, search?: { query: string, index: number, version: number }, onRead?: () => void }} */
   let { file, label = "", read, explain, images = true, search = undefined, onRead } = $props();
@@ -62,13 +61,12 @@
 
   async function translate() {
     const current = reading;
-    const { mode, online } = $translationProviderState;
     translating = true;
     translationError = "";
     try {
-      const result = await translateMarkdown(content, translationTargetFor(content), mode, mode === "free-online" ? online : undefined);
+      const result = await translateText(content);
       if (current !== reading) return;
-      translation = String(result?.content || "");
+      translation = result;
       preview = true;
     } catch (cause) {
       if (current === reading) translationError = $t(translationErrorKey(cause) || "skills.viewer.translation_failed", { err: cause });

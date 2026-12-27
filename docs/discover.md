@@ -38,7 +38,7 @@ These notes are facts about the files, not a safety rating. Read a Skill from an
 
 ### Add it
 
-Choose **Add** on a Skill in the list, then where to put it:
+Choose **Add** in the list or while reading a Skill, then where to put it:
 
 - **Shared folder** puts one copy in `~/.agents/skills/` for every agent that reads it. For other agents, link it afterwards on the [Skills](./skills.md) page.
 - **Selected agents** puts a separate copy in the folder of each agent you select.
@@ -49,7 +49,7 @@ Modus adds the version you just viewed once GitHub confirms it is current. If th
 
 **Browse** servers chosen by Modus, or **search** the MCP directory of GitHub. Servers marked "Set up by hand" need more than an address or one command, so Modus only shows them and links to their website.
 
-Choose **Add**, then:
+Select a server to read about it. If its description is in another language, you can translate it. Choose **Add** there or in the list, then:
 
 1. Select the agents. An agent is unavailable if it already has a server with that name, cannot use this kind of server, or has a file Modus cannot read.
 2. Check the name and enter any keys. You can leave keys empty and fill them in later on the [MCP](./mcp.md) page.
@@ -62,7 +62,7 @@ Modus writes keys as plain text into the agent's own configuration file, because
 
 Plugins are available for Claude Code and Codex. The lists come from their makers.
 
-Before you add a plugin, Modus shows the Skills, commands, agents, MCP servers and hooks it brings, and the exact command it will run. Hooks run commands by themselves, so look at them first. Adding and removing is done by the agent's own command line, which has to be installed. If the command fails, Modus shows its answer.
+Select a plugin to read about it, translate its description, or add it. Before you add a plugin, Modus shows the Skills, commands, agents, MCP servers and hooks it brings, and the exact command it will run. Hooks run commands by themselves, so look at them first. Adding and removing is done by the agent's own command line, which has to be installed. If the command fails, Modus shows its answer.
 
 Codex plugins from your ChatGPT account are listed but managed in ChatGPT. Removing a Claude Code plugin keeps the data it saved.
 

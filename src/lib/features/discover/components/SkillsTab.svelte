@@ -288,6 +288,12 @@
     adding = row;
   }
 
+  /** The add window may already be waiting behind the detail. */
+  function addViewed() {
+    if (adding) closeDetail();
+    else startAdding(viewing);
+  }
+
   /** Goes back to the add window when it was opened from there. */
   function closeDetail() {
     viewing = null;
@@ -380,7 +386,7 @@
 
 {#if viewing}
   {#key viewing}
-    <SkillDetail row={viewing} load={(show) => loadForReading(viewing, show)} onClose={closeDetail} onOpenUrl={openInBrowser} />
+    <SkillDetail row={viewing} load={(show) => loadForReading(viewing, show)} onClose={closeDetail} onAdd={addViewed} onOpenUrl={openInBrowser} />
   {/key}
 {:else if adding}
   <AddSkillDialog

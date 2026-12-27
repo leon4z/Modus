@@ -1251,6 +1251,7 @@
   "discover.category.media": "图片与视频",
   "discover.category.business": "产品与营销",
   "discover.add_named": "添加 {name}",
+  "discover.translate": "翻译介绍",
   "discover.add_title": "添加“{name}”",
   "discover.preparing": "正在获取技能内容…",
   "discover.view_added": "查看",

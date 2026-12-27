@@ -107,8 +107,8 @@ describe("Discover", () => {
     const dialog = await screen.findByRole("dialog", { name: "pdf" });
     expect(await within(dialog).findByText(/Scripts or programs: 1/)).toBeInTheDocument();
     expect(api.inspectSkill.mock.calls.every(([, , options]) => !options?.places)).toBe(true);
-    expect(within(dialog).queryByRole("button", { name: /Add/ })).not.toBeInTheDocument();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Close (Esc)" }));
+    expect(api.addSkill).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(catalogButton("frontend-design")).toBeInTheDocument();
   });
@@ -133,6 +133,20 @@ describe("Discover", () => {
     api.openRepository.mockResolvedValue({ ...one, id: 99 });
     await fireEvent.click(catalogButton("Add pdf"));
     await screen.findByRole("radio", { name: /Shared folder/ });
+    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
+  });
+
+  it("goes from reading to adding the same files", async () => {
+    await openSkills();
+    await fireEvent.click(catalogButton("pdf"));
+    await within(await screen.findByRole("dialog", { name: "pdf" })).findByText("Hello");
+    // Its version counts as current a moment after the text appears.
+    await new Promise((resolve) => setTimeout(resolve));
+    api.openRepository.mockResolvedValue({ ...one, id: 99 });
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "pdf" })).getByRole("button", { name: "Add" }));
+    await screen.findByRole("radio", { name: /Shared folder/ });
+    expect(screen.queryByRole("dialog", { name: "pdf" })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
   });
@@ -314,6 +328,9 @@ describe("Discover", () => {
     await openAdd();
     await fireEvent.click(screen.getByRole("button", { name: "View" }));
     await fireEvent.click(within(await screen.findByRole("dialog", { name: "pdf" })).getByRole("button", { name: "Close (Esc)" }));
+    expect(await screen.findByRole("dialog", { name: "Add “pdf”" })).toBeInTheDocument();
+    await fireEvent.click(await screen.findByRole("button", { name: "View" }));
+    await fireEvent.click(await within(await screen.findByRole("dialog", { name: "pdf" })).findByRole("button", { name: "Add" }));
     expect(await screen.findByRole("dialog", { name: "Add “pdf”" })).toBeInTheDocument();
   });
 

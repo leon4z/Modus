@@ -1,13 +1,15 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const discover = vi.hoisted(() => ({ searchServers: vi.fn(), cancelOpening: vi.fn(), listPlugins: vi.fn(), inspectPlugin: vi.fn(), getPluginCommand: vi.fn(), changePlugin: vi.fn() }));
+const translate = vi.hoisted(() => vi.fn());
 const mcp = vi.hoisted(() => ({ listMcpAddPlaces: vi.fn(), previewMcpServer: vi.fn(), addMcpServer: vi.fn(), isMcpProgramFound: vi.fn() }));
 
 vi.mock("$lib/features/discover/api/discover.js", async (original) => ({ ...(await original()), ...discover }));
 vi.mock("$lib/features/mcp/api/mcp.js", async (original) => ({ ...(await original()), ...mcp }));
-vi.mock("$lib/features/skills/api/skills.js", async (original) => ({ ...(await original()), scanSkillInventory: async () => ({ skills: [] }) }));
+vi.mock("$lib/features/skills/api/skills.js", async (original) => ({ ...(await original()), scanSkillInventory: async () => ({ skills: [] }), translateMarkdown: translate }));
+vi.mock("$lib/features/settings/api/settings.js", async (original) => ({ ...(await original()), getTranslationProviderConfig: async () => ({ enabled: true, mode: "system" }) }));
 vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
   const mod = await import("../../../../test/stubs/EmptyStub.svelte");
   return { default: mod.default };
@@ -68,6 +70,14 @@ describe("adding an MCP server", () => {
     await click("View on the MCP page");
     expect(get(requestedServer)).toEqual({ toolId: "claude-code", path: claude.path, name: "github" });
     expect([get(activeView), get(activeToolId)]).toEqual(["mcp", "claude-code"]);
+  });
+
+  it("goes from reading about a server to adding it", async () => {
+    render(DiscoverModule);
+    await click("MCP");
+    await click("GitHub");
+    await click("Add");
+    expect(await screen.findByLabelText(/^Authorization/)).toBeInTheDocument();
   });
 
   it("writes only what the preview showed, under the name that was typed", async () => {
@@ -180,6 +190,38 @@ describe("plugins", () => {
     await screen.findByText("Added “guard”");
     await click("Done");
     expect(screen.getByRole("button", { name: "Remove guard" })).toBeInTheDocument();
+  });
+
+  it("adds and removes from the window with the details", async () => {
+    render(DiscoverModule);
+    await click("Plugins");
+    await fireEvent.click(await screen.findByRole("button", { name: "guard" }));
+    await click("Add");
+    expect(await screen.findByText("claude plugin install guard")).toBeInTheDocument();
+    cleanup();
+    discover.listPlugins.mockResolvedValue({ program: true, plugins: [{ ...plugin, state: "yes" }] });
+    render(DiscoverModule);
+    await click("Plugins");
+    await fireEvent.click(await screen.findByRole("button", { name: "guard" }));
+    await click("Remove");
+    expect(await screen.findByText("claude plugin uninstall guard")).toBeInTheDocument();
+  });
+
+  it("translates an introduction into the language of the interface only", async () => {
+    render(DiscoverModule);
+    await click("Plugins");
+    await fireEvent.click(await screen.findByRole("button", { name: "guard" }));
+    expect(screen.queryByRole("button", { name: "Translate" })).toBeNull();
+    locale.set("zh");
+    translate.mockRejectedValueOnce("broken").mockResolvedValueOnce({ content: "检查代码" });
+    await fireEvent.click(await screen.findByRole("button", { name: "翻译介绍" }));
+    expect(await screen.findByText("翻译失败：broken")).toBeInTheDocument();
+    await click("翻译介绍");
+    const dialog = screen.getByRole("dialog", { name: "guard" });
+    expect(await within(dialog).findByText("检查代码")).toBeInTheDocument();
+    expect(translate).toHaveBeenLastCalledWith("Checks code", "zh-CN", "system", undefined);
+    await click("返回原文");
+    expect(within(dialog).getByText("Checks code")).toBeInTheDocument();
   });
 
   it("waits with adding until the content or its absence can be seen", async () => {

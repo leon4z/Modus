@@ -5,6 +5,7 @@ export { default as SkillDialog } from "./components/SkillDialog.svelte";
 export { default as DocumentView } from "./components/DocumentView.svelte";
 export { default as SkillCompare } from "./components/SkillCompare.svelte";
 export * from "./api/skills.js";
+export * from "./api/translateText.js";
 export * from "./domain/skillDomain.js";
 export * from "./domain/translationTarget.js";
 export * from "./queries/skillInventoryQuery.js";

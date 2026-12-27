@@ -114,6 +114,11 @@
     if (!adding) adding = row.server;
   }
 
+  function addViewed() {
+    adding = viewing;
+    viewing = null;
+  }
+
   export function focusSearch() {
     input?.focus();
   }
@@ -146,7 +151,7 @@
 </div>
 
 {#if viewing}
-  <ServerDetail server={viewing} onClose={() => (viewing = null)} />
+  <ServerDetail server={viewing} onClose={() => (viewing = null)} onAdd={addViewed} />
 {:else if adding}
   <AddServerDialog server={adding} onClose={() => (adding = null)} />
 {/if}
