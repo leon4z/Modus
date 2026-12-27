@@ -1,7 +1,8 @@
-//! The only places this feature talks to: skills.sh and GitHub.
+//! The only places this feature talks to: skills.sh, GitHub, and the makers of the plugin lists.
 use super::link::Link;
 use reqwest::{header, redirect, Client, Proxy, StatusCode, Url};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 const LARGEST_ARCHIVE: usize = 60 * 1024 * 1024;
@@ -163,10 +164,86 @@ pub async fn servers(query: &str) -> Result<Vec<super::servers::Server>, String>
     super::servers::read(&page(url, LARGEST_DIRECTORY).await?)
 }
 
-/// Claude Code's official list, for a Mac where Claude Code has not fetched it yet.
-pub async fn claude_plugins() -> Result<Vec<u8>, String> {
-    let url = "https://raw.githubusercontent.com/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json";
+/// A plugin list. `url` is one of those written in the code.
+pub async fn plugin_list(url: &'static str) -> Result<Vec<u8>, String> {
     page(Url::parse(url).map_err(|_| "unreadable")?, LARGEST_ANSWER).await
+}
+
+/// A plugin that its maker offers as one file, checked against the list that names it.
+pub async fn package(url: &str, sha256: &str) -> Result<Vec<u8>, String> {
+    let url = Url::parse(url).map_err(|_| "unknown_source")?;
+    if !matches!(url.host_str(), Some("www.gstatic.com" | "cdn-zcode.z.ai")) {
+        return Err("unknown_source".into());
+    }
+    let bytes = page(url, LARGEST_ARCHIVE).await?;
+    if format!("{:x}", Sha256::digest(&bytes)) != sha256.to_lowercase() {
+        return Err("changed".into());
+    }
+    Ok(bytes)
+}
+
+#[derive(Deserialize)]
+struct Tree {
+    tree: Vec<Entry>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    path: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    size: u64,
+}
+
+/// An address below the repository in GitHub's API.
+fn api(link: &Link, rest: &[&str]) -> Result<Url, String> {
+    let mut url = Url::parse("https://api.github.com").map_err(|_| "not_found")?;
+    url.path_segments_mut()
+        .map_err(|()| "not_found")?
+        .extend(["repos", &link.owner, &link.repo])
+        .extend(rest);
+    Ok(url)
+}
+
+/// The commit a branch, a tag or `HEAD` is at.
+pub async fn commit(link: &Link, name: &str) -> Result<String, String> {
+    let mut url = api(link, &["commits", name])?;
+    url.set_query(Some("per_page=1"));
+    let found: serde_json::Value =
+        serde_json::from_slice(&page(url, LARGEST_ANSWER).await?).map_err(|_| "unreadable")?;
+    let sha = found["sha"].as_str().filter(|sha| super::plugins::is_commit(sha));
+    Ok(sha.ok_or("unreadable")?.to_string())
+}
+
+/// The commit a branch is at, and every file below `folder` with its size.
+pub async fn tree(link: &Link, branch: &str, folder: &str) -> Result<(String, Vec<(String, u64)>), String> {
+    let commit: serde_json::Value =
+        serde_json::from_slice(&page(api(link, &["git", "ref", "heads", branch])?, LARGEST_ANSWER).await?)
+            .map_err(|_| "unreadable")?;
+    let commit = commit["object"]["sha"].as_str().ok_or("unreadable")?.to_string();
+    let mut url = api(link, &["git", "trees", &format!("{commit}:{folder}")])?;
+    url.set_query(Some("recursive=1"));
+    let found: Tree =
+        serde_json::from_slice(&page(url, LARGEST_ANSWER).await?).map_err(|_| "unreadable")?;
+    if found.truncated {
+        return Err("too_large".into());
+    }
+    let files = found.tree.into_iter().filter(|entry| entry.kind == "blob");
+    Ok((commit, files.map(|entry| (entry.path, entry.size)).collect()))
+}
+
+/// One file of a repository. `link.rest` names the commit.
+pub async fn file(link: &Link, path: &str, largest: u64) -> Result<Vec<u8>, String> {
+    let mut url = Url::parse("https://raw.githubusercontent.com").map_err(|_| "not_found")?;
+    url.path_segments_mut()
+        .map_err(|()| "not_found")?
+        .extend([&link.owner, &link.repo])
+        .extend(&link.rest)
+        .extend(path.split('/'));
+    page(url, usize::try_from(largest).map_err(|_| "too_large")?).await
 }
 
 /// Branch and folder readings of an address, most likely first.

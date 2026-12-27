@@ -4,7 +4,7 @@ use super::editing::{self, OpenedItem};
 use super::general::{self, Personal, Scene};
 use super::places::Places;
 use super::{
-    claude_code, codex, profiles, projects, AgentContext, ContextItem, Hook, LoadState, Origin,
+    claude_code, codex, plugins, profiles, projects, AgentContext, ContextItem, Hook, LoadState, Origin,
     Section,
 };
 use crate::adapters::{DetectedTool, RuleFormat, ToolRegistry};
@@ -131,7 +131,26 @@ fn inspect(
         tool.map(|tool| (personal(&registry, &tool), Places::of(&env::home_dir(), &tool)))
             .unwrap_or_default()
     };
-    context(id, project, personal, &places).ok_or_else(|| "unsupported_agent".into())
+    let mut found =
+        context(id, project, personal, &places).ok_or_else(|| "unsupported_agent".to_string())?;
+    if !crate::domains::discover::removes_plugins(id) {
+        found.plugins.iter_mut().flatten().for_each(|plugin| plugin.id = None);
+    }
+    Ok(found)
+}
+
+/// The plugins an agent has for all projects, by the names its own command uses.
+pub(crate) fn installed_plugins(id: &str) -> Result<Vec<String>, String> {
+    let home = env::home_dir();
+    let places = Places::saved(&home, id);
+    let scene = Scene::new(&home, profiles::profile(id).ok_or("not_found")?, None, &places);
+    let mut context = AgentContext::default();
+    let found = plugins::installed(&scene, &mut context).unwrap_or_default();
+    // A record that cannot be read must not look like an empty one.
+    if !context.unknown.is_empty() {
+        return Err("unknown_state".into());
+    }
+    Ok(found.into_iter().filter_map(|plugin| plugin.summary.id).collect())
 }
 
 fn context(

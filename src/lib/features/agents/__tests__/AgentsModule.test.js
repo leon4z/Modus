@@ -13,6 +13,8 @@ const configApi = vi.hoisted(() => ({ listConfigFiles: vi.fn(), readConfigFile: 
 const rulesApi = vi.hoisted(() => ({ readRuleContent: vi.fn(), previewRuleChange: vi.fn(), writeRule: vi.fn() }));
 const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn(), saveMcpServerConfigFragment: vi.fn() }));
 
+const discoverApi = vi.hoisted(() => ({ getPluginCommand: vi.fn(), changePlugin: vi.fn() }));
+vi.mock("$lib/features/discover/api/discover.js", async (original) => ({ ...(await original()), ...discoverApi }));
 vi.mock("$lib/features/agents/api/agents.js", () => api);
 vi.mock("$lib/features/agents/api/configFiles.js", () => configApi);
 vi.mock("$lib/features/agents/api/overview.js", () => overviewApi);
@@ -427,6 +429,32 @@ describe("AgentsModule", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^notes/ }));
     expect(await screen.findByRole("dialog", { name: "notes" })).toBeVisible();
     expect(await screen.findByText("This item is no longer in the file")).toBeVisible();
+  });
+
+  it("uninstalls a plugin from its row and from anything it brings", async () => {
+    api.getAgentContext.mockResolvedValue(context({
+      plugins: [{ id: "cloud@market", name: "cloud", path: "/plugins/cloud", enabled: true, apps: 0 }, { id: "bare@market", name: "bare", path: "/plugins/bare", enabled: true, apps: 0 },
+        { id: null, name: "bundled", path: "/plugins/bundled", enabled: true, apps: 0 }],
+    }));
+    discoverApi.getPluginCommand.mockResolvedValue("claude plugin uninstall x");
+    discoverApi.changePlugin.mockResolvedValue({ ok: true, output: "", state: "no" });
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^cloud/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^workers/ }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "workers" })).getByRole("button", { name: "Uninstall its plugin" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(discoverApi.getPluginCommand).toHaveBeenLastCalledWith("claude-code", "cloud@market", false);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: /^bundled/ })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: /^bare/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Uninstall the bare plugin" }));
+    await screen.findByText("claude plugin uninstall x");
+    expect(discoverApi.changePlugin).not.toHaveBeenCalled();
+    const reads = api.getAgentContext.mock.calls.length;
+    await fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+    await screen.findByText("Uninstalled “bare”");
+    expect(discoverApi.changePlugin).toHaveBeenCalledWith("claude-code", "bare@market", false, "claude plugin uninstall x");
+    await waitFor(() => expect(api.getAgentContext.mock.calls.length).toBeGreaterThan(reads));
   });
 
   it("keeps two plugins with the same name apart", async () => {

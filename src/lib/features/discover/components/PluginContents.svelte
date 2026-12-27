@@ -6,8 +6,8 @@
   import { inspectPlugin } from "../api/discover.js";
   import { pluginErrorKey, pluginParts } from "../domain/plugins.js";
 
-  /** `onShown` runs once the content, or why it is missing, can be read. @type {{ agent: string, agentName: string, plugin: any, onOpen: (part: import("../domain/plugins.js").PluginPart) => void, onShown?: () => void }} */
-  let { agent, agentName, plugin, onOpen, onShown } = $props();
+  /** @type {{ agent: string, agentName: string, plugin: any, onOpen: (part: import("../domain/plugins.js").PluginPart) => void }} */
+  let { agent, agentName, plugin, onOpen } = $props();
 
   /** @type {any} */
   let parts = $state.raw(null);
@@ -16,9 +16,9 @@
 
   onMount(() => {
     let gone = false;
-    void inspectPlugin(agent, plugin.name).then(
-      (found) => { if (!gone) { parts = found; onShown?.(); } },
-      (cause) => { if (!gone) { error = $t(pluginErrorKey(cause), { err: String(cause), agent: agentName }); onShown?.(); } },
+    void inspectPlugin(agent, plugin.id).then(
+      (found) => { if (!gone) parts = found; },
+      (cause) => { if (!gone) error = $t(pluginErrorKey(cause), { err: String(cause), agent: agentName }); },
     );
     return () => { gone = true; };
   });
@@ -29,7 +29,7 @@
 {:else if !parts}
   <p class="muted" role="status">{$t("discover.plugin.reading")}</p>
 {:else}
-  {#if parts.hooks}<Notice>{$t("discover.plugin.hooks", { agent: agentName })}</Notice>{/if}
+  {#if parts.hooks}<Notice>{$t("discover.plugin.hooks")}</Notice>{/if}
   {#if rows.length || parts.apps}
     <div class="item-list group">
       {#each rows as row (row.kind)}

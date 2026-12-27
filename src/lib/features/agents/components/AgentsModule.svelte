@@ -7,6 +7,7 @@
   import { activeToolId, activeView, loadTools, managedToolIds, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
   import { requestedSkill } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
+  import { RemovePluginDialog } from "$lib/features/discover/index.js";
   import { requestedServer } from "$lib/features/mcp/index.js";
   import { requestedRule } from "$lib/features/rules/index.js";
   import AttentionList from "./AttentionList.svelte";
@@ -47,6 +48,8 @@
   let showing = $state.raw(null);
   /** @type {any} */
   let dialog = $state(null);
+  /** The plugin somebody may uninstall. @type {{ id: string, name: string } | null} */
+  let removing = $state.raw(null);
 
   let managedKey = $derived($managedToolIds.join("|"));
   let overview = $state.raw(lastOverview($managedToolIds.join("|")));
@@ -131,6 +134,7 @@
     configs = null;
     configError = "";
     showing = null;
+    removing = null;
     pageLoad = loadPage(agentId, $agentProject);
   });
 
@@ -159,6 +163,26 @@
     // The Rules page takes its files from the list of tools, and the settings of OpenCode can name some.
     const listed = showing.kind === "rules" ? showing.item.origin === "personal" : showing.kind === "config" && agentId === "opencode";
     if (listed) void loadTools().catch(() => {});
+    void loadPage(agentId, $agentProject).then(() => loadOverview(managedKey, true));
+  }
+
+  /** What a plugin brings goes with it, so it is removed as a whole. @param {any} item */
+  function pluginOf(item) {
+    const same = item.plugin ? (context?.plugins || []).filter((/** @type {any} */ plugin) => plugin.name === item.plugin) : [];
+    const own = same.length === 1 ? same[0] : same.find((/** @type {any} */ plugin) => item.path === plugin.path || item.path.startsWith(`${plugin.path}/`));
+    return own?.id ? own : null;
+  }
+
+  /** @param {any} plugin */
+  function startRemoving(plugin) {
+    // The keyboard can still reach the list behind the window, whose command may be running.
+    if (removing) return;
+    showing = null;
+    removing = plugin;
+  }
+
+  function afterRemoving() {
+    void loadTools().catch(() => {});
     void loadPage(agentId, $agentProject).then(() => loadOverview(managedKey, true));
   }
 
@@ -304,7 +328,7 @@
             <HookSection hooks={items} {fromPlugins} unknown={unknownFor("hooks")} agent={agent.name} onOpen={openerFor} />
           {/if}
           {#if context.plugins}
-            <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={openerFor} />
+            <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={openerFor} onRemove={startRemoving} />
           {/if}
         {/key}
       {/if}
@@ -315,7 +339,15 @@
 </div>
 
 {#if showing}
-  <ContextFileDialog bind:this={dialog} kind={showing.kind} item={showing.item} {agent} project={$agentProject} onClose={() => (showing = null)} onManage={manageShown} onSaved={afterSave} />
+  {@const plugin = pluginOf(showing.item)}
+  <ContextFileDialog
+    bind:this={dialog} kind={showing.kind} item={showing.item} {agent} project={$agentProject} onRemovePlugin={plugin && (() => startRemoving(plugin))}
+    onClose={() => (showing = null)} onManage={manageShown} onSaved={afterSave}
+  />
+{/if}
+
+{#if removing}
+  <RemovePluginDialog agent={agentId} agentName={agent.name} id={removing.id} name={removing.name} onClose={() => (removing = null)} onChanged={afterRemoving} />
 {/if}
 
 <style>

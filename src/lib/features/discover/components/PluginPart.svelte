@@ -16,7 +16,7 @@
 
   /** @param {string} path */
   async function read(path) {
-    return part.config || readPluginFile(agent, plugin.name, [part.folder, path].filter(Boolean).join("/"));
+    return part.config || readPluginFile(agent, plugin.id, [part.folder, path].filter(Boolean).join("/"));
   }
 </script>
 

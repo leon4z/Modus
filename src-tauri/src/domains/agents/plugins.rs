@@ -50,6 +50,7 @@ impl Plugin {
     fn new(name: impl Into<String>, path: &Path, enabled: Option<bool>) -> Self {
         Self {
             summary: PluginSummary {
+                id: None,
                 name: super::hooks::name(&name.into()),
                 path: path.to_string_lossy().to_string(),
                 enabled,
@@ -59,6 +60,12 @@ impl Plugin {
             named_hooks: false,
             closed: false,
         }
+    }
+
+    /// What the agent's command calls it.
+    fn known_as(mut self, id: impl Into<String>) -> Self {
+        self.summary.id = Some(id.into());
+        self
     }
 
     fn folder(scene: &Scene, name: impl Into<String>, root: &Path, enabled: Option<bool>) -> Self {
@@ -214,7 +221,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             };
             let mut found: Vec<Plugin> = folders(&scene.own(".gemini/config/plugins"))
                 .into_iter()
-                .map(|(name, path)| Plugin::folder(scene, &name, &path, Some(on(&name))))
+                .map(|(name, path)| Plugin::folder(scene, &name, &path, Some(on(&name))).known_as(name))
                 .collect();
             for plugin in &mut found {
                 plugin.named_hooks = true;
@@ -262,7 +269,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                 .filter(|name| !name.contains('/') && !name.starts_with('.'))
                 .map(|name| (name, scene.own(".kiro/powers/installed").join(name)))
                 .filter(|(_, root)| root.is_dir())
-                .map(|(name, root)| Plugin::folder(scene, name, &root, Some(true)))
+                .map(|(name, root)| Plugin::folder(scene, name, &root, Some(true)).known_as(name))
                 .collect()
         }
         // The switch lives in the app's own database.
@@ -374,19 +381,19 @@ fn listed(scene: &Scene, list: &Value, on: &BTreeMap<String, bool>) -> Vec<Plugi
         .into_iter()
         .flatten()
     {
-        let root = installs.as_array().into_iter().flatten().find_map(|entry| {
+        let chosen = installs.as_array().into_iter().flatten().find_map(|entry| {
             let elsewhere =
                 text(entry, "projectPath").is_some_and(|path| !keys.iter().any(|key| key == path));
-            text(entry, "installPath").filter(|_| !elsewhere)
+            Some((entry, text(entry, "installPath").filter(|_| !elsewhere)?))
         });
-        if let Some(root) = root {
+        if let Some((entry, root)) = chosen {
             let enabled = on.get(id) == Some(&true);
-            found.push(Plugin::folder(
-                scene,
-                short(id),
-                Path::new(root),
-                Some(enabled),
-            ));
+            let mut plugin = Plugin::folder(scene, short(id), Path::new(root), Some(enabled));
+            // One added to a project is removed there.
+            if text(entry, "projectPath").is_none() {
+                plugin = plugin.known_as(id);
+            }
+            found.push(plugin);
         }
     }
     found
@@ -421,7 +428,7 @@ fn copilot(scene: &Scene, settings: &Value) -> Vec<Plugin> {
         .into_iter()
         .filter_map(|(id, on)| {
             let root = root(&id).filter(|root| scene.may_read(root) && root.is_dir())?;
-            Some(Plugin::folder(scene, short(&id), &root, Some(on)))
+            Some(Plugin::folder(scene, short(&id), &root, Some(on)).known_as(id))
         })
         .collect()
 }
@@ -459,7 +466,7 @@ fn grok(scene: &Scene, registry: &Value, settings: &Value) -> Vec<Plugin> {
             } else {
                 root.to_path_buf()
             };
-            found.push(Plugin::folder(scene, *name, &root, enabled(name, id)));
+            found.push(Plugin::folder(scene, *name, &root, enabled(name, id)).known_as(*name));
         }
     }
     let mut dirs = vec![scene.own(".grok/plugins")];
@@ -530,7 +537,7 @@ fn zcode(scene: &Scene, settings: &Value, list: &Value) -> Vec<Plugin> {
         if let (Some(id), Some(root)) = (text(&entry, "id"), text(&entry, "installPath")) {
             let enabled = on.get(id) == Some(&true) && !all_off;
             let name = text(&entry, "name").unwrap_or(short(id));
-            found.push(Plugin::folder(scene, name, Path::new(root), Some(enabled)));
+            found.push(Plugin::folder(scene, name, Path::new(root), Some(enabled)).known_as(id));
             known.push(id.to_string());
         }
     }
@@ -545,7 +552,7 @@ fn zcode(scene: &Scene, settings: &Value, list: &Value) -> Vec<Plugin> {
         }
         if let Some((_, root)) = folders(&folder).pop() {
             let enabled = chosen.unwrap_or(default) && !all_off;
-            found.push(Plugin::folder(scene, name, &root, Some(enabled)));
+            found.push(Plugin::folder(scene, name, &root, Some(enabled)).known_as(id));
         }
     }
     found

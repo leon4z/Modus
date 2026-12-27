@@ -444,15 +444,18 @@ fn plugins(
         .into_iter()
         .filter_map(|(id, enabled)| {
             let installs = installed.get("plugins")?.get(&id)?.as_array()?;
-            let root = installs.iter().find_map(|install| {
+            let (install, root) = installs.iter().find_map(|install| {
                 let applies = match install.get("projectPath").and_then(Value::as_str) {
                     Some(path) => keys.iter().any(|key| key == path),
                     None => true,
                 };
-                applies.then(|| install.get("installPath")?.as_str())?
+                applies.then(|| Some((install, install.get("installPath")?.as_str()?)))?
             })?;
             let name = hooks::name(id.split('@').next().unwrap_or(&id));
+            // One added to a project is removed there.
+            let everywhere = install.get("scope").and_then(Value::as_str) == Some("user");
             summaries.push(PluginSummary {
+                id: everywhere.then(|| id.clone()),
                 name: name.clone(),
                 path: root.to_string(),
                 enabled: Some(enabled),

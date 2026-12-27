@@ -548,15 +548,15 @@ describe("McpPanel configuration sources", () => {
     render(McpPanel, { view: "tool" });
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     const remove = async () => {
-      await user.click(await screen.findByRole("button", { name: "Remove" }));
-      await screen.findByText("Remove “browser-tools” from Codex?");
-      await user.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+      await user.click(await screen.findByRole("button", { name: "Uninstall" }));
+      await screen.findByText("Uninstall “browser-tools” from Codex?");
+      await user.click(screen.getAllByRole("button", { name: "Uninstall" })[1]);
     };
     await remove();
-    await screen.findByText(/nothing was removed/);
+    await screen.findByText(/nothing was changed/);
     apiMocks.listMcpConfigSources.mockResolvedValue([source({ servers: [] })]);
     await remove();
-    await screen.findByText("Removed “browser-tools”");
+    await screen.findByText("Uninstalled “browser-tools”");
     expect(apiMocks.removeMcpServer).toHaveBeenLastCalledWith("codex", "mcp-config", "browser-tools", "r1");
     expect(screen.getByText(/backup\/config.toml/)).toBeInTheDocument();
   });

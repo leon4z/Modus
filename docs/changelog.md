@@ -2,10 +2,15 @@
 
 ## 1.0.19 - Unreleased
 
-- Discover opens with **Publishers**, 45 people and organizations chosen by Modus. Each has a page with a short introduction, links, and their Skills, MCP servers and plugins, which you can view and add there. On the Skills and MCP tabs, select a publisher's name to open the page.
+- Discover opens with **Publishers**, 45 people and organizations chosen by Modus. Each has a page with a short introduction, links, and their Skills, MCP servers and plugins, which you can view and install there. On the Skills and MCP tabs, select a publisher's name to open the page.
 - The Skills in Discover grew from 51 to 199, with new groups for writing, images and video, and product and marketing.
-- In Discover, the window with the details now has **Add**, so you no longer have to go back to the list. Descriptions of MCP servers and plugins can be translated there.
-- A plugin is read and added in one window. Select a Skill, command, agent or MCP server it brings to read it in full. Codex plugins that your ChatGPT account already installed now say so.
+- In Discover, the window with the details now has **Install**, so you no longer have to go back to the list. Descriptions of MCP servers and plugins can be translated there.
+- Select a Skill, command, agent or MCP server that a plugin brings to read it in full. Codex plugins that your ChatGPT account already installed now say so.
+- Discover now says **Install** and **Uninstall** everywhere, and the MCP page says **Uninstall** too. Reading a plugin and installing it are separate windows, so each has only what you need at that point.
+- Plugins of Grok Build, Antigravity, GitHub Copilot, Kiro, ZCode and MiniMax Code are now in Discover, next to Claude Code and Codex. A Claude Code plugin can be installed in Grok Build and ZCode at the same time.
+- Uninstall a plugin from the Agents page. Unfold it, or open anything it brings. This also works for CodeBuddy and Qoder.
+- Codex plugins are listed again with recent versions of Codex. Codex now keeps them in your ChatGPT account, so you can read them in Modus and install them in Codex.
+- For a complete kit, **How to install** now stays in Modus and gives you a message for your agent, instead of opening GitHub.
 - A document with a wide table no longer moves sideways and hides the start of its lines, for example after resizing the window. The table scrolls on its own instead.
 - Injecting rules is faster when many agents are enabled. The review opens sooner, and so does writing after you confirm.
 - An MCP server is shown as turned off on the Agents page only when its configuration says so. Servers of Antigravity, DeepSeek Harness and Pi Agent were listed as not available and left out of the numbers on Home.

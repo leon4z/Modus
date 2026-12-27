@@ -265,13 +265,14 @@ impl Plugin {
         })
     }
 
-    fn summary(&self, enabled: bool) -> PluginSummary {
+    fn summary(&self, market: Option<&str>, enabled: bool) -> PluginSummary {
         let apps = self
             .manifest
             .get("apps")
             .and_then(|path| sources::json(&inside(&self.root, path.as_str()?)?).ok()?)
             .and_then(|file| Some(file.get("apps")?.as_object()?.len()));
         PluginSummary {
+            id: market.map(|market| format!("{}@{market}", self.id)),
             name: self.name.clone(),
             path: self.root.to_string_lossy().to_string(),
             enabled: Some(enabled),
@@ -318,7 +319,7 @@ fn plugins(
             continue;
         };
         let enabled = !is(plugin, &["enabled"], false);
-        summaries.push(found.summary(enabled));
+        summaries.push(found.summary(Some(market).filter(|market| *market != "openai-bundled"), enabled));
         if enabled {
             plugins.push(found);
         } else {
@@ -326,7 +327,7 @@ fn plugins(
         }
     }
     if signed_in {
-        summaries.extend(remote.iter().map(|plugin| plugin.summary(true)));
+        summaries.extend(remote.iter().map(|plugin| plugin.summary(None, true)));
         plugins.extend(remote);
     } else if !remote.is_empty() {
         context.unknown.push(UnknownSource {

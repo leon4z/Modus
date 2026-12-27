@@ -132,6 +132,8 @@ impl Hook {
 /// An installed plugin. `name` matches `ContextItem::plugin` on everything it brings.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PluginSummary {
+    /// What the agent's own command calls it. `None` when Modus cannot remove it.
+    pub id: Option<String>,
     pub name: String,
     pub path: String,
     /// `None` when the agent keeps the switch where Modus cannot read it.

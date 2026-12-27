@@ -37,9 +37,9 @@ Pick an agent to see the rules, Skills, MCP servers, hooks and plugins it can us
 
 ![What Claude Code can use](docs/assets/agents_en.png)
 
-## Find and add Skills, MCP servers and plugins
+## Find and install Skills, MCP servers and plugins
 
-Search for a Skill or paste a GitHub link, read every file, then add it to the agents you choose. Add an MCP server to several agents at once, and see which agents already have it. For Claude Code and Codex, you can also browse, add and remove official plugins.
+Search for a Skill or paste a GitHub link, read every file, then install it for the agents you choose. Install an MCP server to several agents at once, and see which agents already have it. Browse the official plugins of eight agents, install one in several agents where they support it, and uninstall it again.
 
 <table>
   <tr>
@@ -47,7 +47,7 @@ Search for a Skill or paste a GitHub link, read every file, then add it to the a
     <th width="50%">MCP</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/discover_en.png" alt="Skills to browse and add"></td>
+    <td><img src="docs/assets/discover_en.png" alt="Skills to browse and install"></td>
     <td><img src="docs/assets/mcp_en.png" alt="MCP servers and the agents that have them"></td>
   </tr>
 </table>
@@ -121,7 +121,7 @@ When you sync rules, Modus only updates the section it manages. It backs up exis
 Backups are in `~/.modus/backups/`. Find the file and copy it back. Deleted Skills stay in the Trash until you empty it.
 
 **When does Modus go online?**<br>
-Modus goes online to check for updates and download them. Searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories and plugin lists are downloaded from GitHub, and adding a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation.
+Modus goes online to check for updates and download them. Searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories are downloaded from GitHub, plugin lists and plugins from GitHub or the company behind the agent, and installing a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation.
 
 **How do I uninstall it?**<br>
 Quit Modus and move it to the Trash. Rules and Skills you already synced stay in place and keep working. To remove the rules too, open **Rules → Injection targets** before uninstalling, stop syncing and choose to remove the injected rules. Settings and backups are in `~/.modus/`, which you can delete when you no longer need them.

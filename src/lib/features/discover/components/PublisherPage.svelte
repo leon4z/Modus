@@ -3,6 +3,7 @@
   import { ArrowLeft, ExternalLink } from "lucide-svelte";
   import { locale, t } from "$lib/shared/i18n/index.js";
   import CatalogCards from "./CatalogCards.svelte";
+  import KitDialog from "./KitDialog.svelte";
   import Notice from "./Notice.svelte";
   import PublisherMark from "./PublisherMark.svelte";
   import { skillRow } from "../domain/catalog.js";
@@ -20,9 +21,12 @@
   let pluginErrors = $derived(found.map((one) => one.error).filter(Boolean));
   let kitRows = $derived(publisher.kits.map((kit) => ({ ...kit, id: kit.name, by: kit.repo, text: $locale === "zh" ? kit.zh : kit.en, category: "" })));
 
+  /** @type {any} */
+  let kit = $state.raw(null);
+
   /** @param {any} row */
   function openKit(row) {
-    void openInBrowser(row.url);
+    kit = row;
   }
 </script>
 
@@ -79,6 +83,8 @@
     />
   </section>
 {/if}
+
+{#if kit}<KitDialog {kit} publisher={publisher.name} onClose={() => (kit = null)} />{/if}
 
 <style>
   .back { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 14px; padding: 4px 8px 4px 2px; border: 0; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12px; cursor: pointer; }

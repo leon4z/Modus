@@ -50,22 +50,27 @@ export async function listPlugins(agent) {
   return invoke("discover_plugins", { agent });
 }
 
-/** What a plugin adds to the agent. @param {string} agent @param {string} name */
-export async function inspectPlugin(agent, name) {
-  return invoke("discover_plugin_parts", { agent, name });
+/** Agents on this Mac that can have the plugin, the given one first. @param {string} agent @param {string} id */
+export async function getPluginTargets(agent, id) {
+  return invoke("discover_plugin_targets", { agent, id });
 }
 
-/** A file of the plugin that was inspected last. @param {string} agent @param {string} name @param {string} file */
-export async function readPluginFile(agent, name, file) {
-  return invoke("discover_plugin_read", { agent, name, file });
+/** What a plugin adds to the agent. @param {string} agent @param {string} id */
+export async function inspectPlugin(agent, id) {
+  return invoke("discover_plugin_parts", { agent, id });
 }
 
-/** The command Modus runs for this. @param {string} agent @param {string} name @param {boolean} add */
-export async function getPluginCommand(agent, name, add) {
-  return invoke("discover_plugin_command", { agent, name, add });
+/** A file of the plugin that was inspected last. @param {string} agent @param {string} id @param {string} file */
+export async function readPluginFile(agent, id, file) {
+  return invoke("discover_plugin_read", { agent, id, file });
 }
 
-/** Adds or removes a plugin. @param {string} agent @param {string} name @param {boolean} add */
-export async function changePlugin(agent, name, add) {
-  return invoke("discover_plugin_change", { agent, name, add });
+/** The command Modus runs for this. @param {string} agent @param {string} id @param {boolean} add */
+export async function getPluginCommand(agent, id, add) {
+  return invoke("discover_plugin_command", { agent, id, add });
+}
+
+/** Installs or uninstalls a plugin. Another command than `line` does not run. @param {string} agent @param {string} id @param {boolean} add @param {string} line */
+export async function changePlugin(agent, id, add, line) {
+  return invoke("discover_plugin_change", { agent, id, add, line });
 }

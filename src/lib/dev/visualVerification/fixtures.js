@@ -887,8 +887,8 @@ function agentContextFixture(toolId, project) {
         hook(["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"], ": hook; /bin/sh ~/.orca/hook.sh", { source: "orca", path: `${home}/.codex/hooks.json` }),
         hook(["PreToolUse", "Stop"], "~/Library/Application Support/Muxy/hook.sh stop", { source: "Muxy", path: `${home}/.codex/hooks.json`, state: "blocked", reason: "turned_off" }),
         hook(["SessionStart"], "rex start", { source: "rex", path: `${home}/.codex/hooks.json`, state: "blocked", reason: "needs_approval" })],
-      plugins: [{ name: "Figma", path: `${home}/.codex/plugins/cache/remote/figma/1`, enabled: true, apps: 1 },
-        { name: "GitHub", path: `${home}/.codex/plugins/cache/remote/github/1`, enabled: true, apps: 1 }],
+      plugins: [{ id: null, name: "Figma", path: `${home}/.codex/plugins/cache/remote/figma/1`, enabled: true, apps: 1 },
+        { id: null, name: "GitHub", path: `${home}/.codex/plugins/cache/remote/github/1`, enabled: true, apps: 1 }],
       unknown: [{ section: "mcp", reason: "account_apps" },
         ...(getVisualVerificationState() === "agent-signed-out" ? [{ section: "plugins", reason: "account_plugins", count: 2, names: ["Figma", "GitHub"] }] : [])],
       skillListFull: false,
@@ -913,8 +913,8 @@ function agentContextFixture(toolId, project) {
       hook(["SessionStart", "SessionEnd", "Stop", "Notification"], "~/.claude/hooks/notify.sh --token •••"),
       hook(["PostToolUse"], "node ~/.claude/hooks/format.js", { source: "format.js", matcher: "Edit|Write", state: "blocked", reason: "script_missing", missing: `${home}/.claude/hooks/format.js` }),
       ...(project ? [hook(["Stop"], "npm run lint", { path: `${project}/.claude/settings.json`, origin: "project", reason: "asks_first" })] : [])],
-    plugins: [{ name: "cloud", path: `${home}/.claude/plugins/cloud`, enabled: true, apps: 0 },
-      { name: "code-review", path: `${home}/.claude/plugins/code-review`, enabled: false, apps: 0 }],
+    plugins: [{ id: "cloud@market", name: "cloud", path: `${home}/.claude/plugins/cloud`, enabled: true, apps: 0 },
+      { id: "code-review@market", name: "code-review", path: `${home}/.claude/plugins/code-review`, enabled: false, apps: 0 }],
     unknown: [{ section: "skills", reason: "account_skills", count: 15 }, { section: "mcp", reason: "account_mcp" }],
     skillListFull: getVisualVerificationState() === "agent-list-full",
   };
@@ -1325,31 +1325,37 @@ const commandFixtures = {
     : { ...target, path: "/Users/visual/.claude.json", error: null }),
   mcp_remove: () => "/Users/visual/.modus/backups/mcp/claude.json",
   discover_plugins: ({ agent } = {}) => ({
-    program: true,
-    plugins: agent === "codex" ? [
+    program: true, read_only: agent === "codex",
+    plugins: (agent === "codex" ? [
       { name: "figma", title: "Figma", description: "Turn designs into code.", category: "Creativity", author: "Figma", homepage: "https://www.figma.com", state: "account" },
       { name: "game-studio", title: "Game Studio", description: "Build small games for the web.", category: "Developer Tools", author: "OpenAI", homepage: "", state: "no" },
     ] : [
       { name: "feature-dev", title: "feature-dev", description: "Develop features step by step, from exploring the code to reviewing the result.", category: "development", author: "Anthropic", homepage: "https://github.com/anthropics/claude-plugins-official", state: "no" },
       { name: "stripe", title: "stripe", description: "Stripe development plugin for Claude.", category: "development", author: "Stripe", homepage: "https://stripe.com", state: "yes" },
       { name: "security-guidance", title: "security-guidance", description: "Warns about possible security problems while files are edited.", category: "security", author: "Anthropic", homepage: "", state: "no" },
-    ],
+    ]).map((plugin) => ({ title_zh: "", description_zh: "", ...plugin, id: `${plugin.name}@${agent === "codex" ? "openai-curated" : "claude-plugins-official"}` })),
   }),
-  discover_plugin_parts: ({ name } = {}) => {
+  discover_plugin_targets: ({ agent } = {}) => [
+    { agent, state: "no", problem: null },
+    ...(agent === "claude-code" ? [{ agent: "zcode", state: "no", problem: null }, { agent: "cursor", state: "yes", problem: null }] : []),
+  ],
+  discover_plugin_parts: ({ id = "" } = {}) => {
+    const name = id.split("@")[0];
     const part = (/** @type {string} */ own, folder = "agents", files = [`${own}.md`]) => ({ name: own, folder, files, config: "" });
     const dev = name === "feature-dev";
     return {
       skills: dev ? [] : [part(name, `skills/${name}`, ["SKILL.md", "references/api.md"])], commands: dev ? [part("feature-dev", "commands")] : [],
       agents: dev ? ["code-architect", "code-explorer", "code-reviewer"].map((own) => part(own)) : [],
       mcp: name === "stripe" ? [{ name: "stripe", folder: "", files: [], config: JSON.stringify({ type: "http", url: "https://mcp.stripe.com" }, null, 2) }] : [],
-      lsp: [], hooks: name === "security-guidance", apps: false,
+      lsp: [], rules: [], hooks: name === "security-guidance", apps: false,
     };
   },
   discover_plugin_read: ({ file } = {}) => `# ${file}\n\nRead the request, then plan the change.\n`,
-  discover_plugin_command: ({ agent, name, add } = {}) => agent === "codex"
-    ? `codex plugin ${add ? "add" : "remove"} ${name}@openai-curated`
-    : `claude plugin ${add ? "install" : "uninstall"} ${name}@claude-plugins-official${add ? "" : " --keep-data"}`,
-  discover_plugin_change: ({ add } = {}) => ({ ok: true, output: "", state: add ? "yes" : "no" }),
+  discover_plugin_command: ({ agent, id, add } = {}) => (/** @type {Record<string, string>} */ ({
+    zcode: `zcode plugins ${add ? "install" : "uninstall"} ${id}${add ? "" : " --force"}`,
+    cursor: `grok plugin ${add ? "install" : "uninstall"} ${id}`,
+  }))[agent] || `claude plugin ${add ? "install" : "uninstall"} ${id}${add ? "" : " --keep-data"}`,
+  discover_plugin_change: ({ agent, add } = {}) => (add && agent === "zcode" ? { ok: false, output: "Error: could not reach github.com", state: "no" } : { ok: true, output: "", state: add ? "yes" : "no" }),
 	  get_dashboard: () => dashboardFixture(),
 	  list_default_rules: () => clone(defaultRules),
 	  save_default_rule: () => true,

@@ -1,5 +1,5 @@
 //! Finds skills on skills.sh and GitHub, MCP servers in GitHub's directory, and the plugins
-//! Claude Code and Codex offer. A skill repository is kept in memory while it is open, so
+//! the makers of the agents offer. A skill repository is kept in memory while it is open, so
 //! what gets added is exactly what was shown. Before the user adds something, only Modus's own
 //! cache is written.
 mod archive;

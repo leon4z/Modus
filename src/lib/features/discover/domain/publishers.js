@@ -10,8 +10,9 @@ const MOST_SKILLS = 6;
  * `repos` are the repositories the publisher owns, or a folder in one that belongs to somebody else.
  * `browse` opens everything in a repository, when there is more than the page shows.
  * `overlap` means that the plugins bring the same skills or servers again.
- * `kits` only work as a whole and have their own installer, so Modus links to it.
- * @typedef {{ name: string, url: string, repo: string, zh: string, en: string }} Kit
+ * `kits` only work as a whole and have their own installer, so Modus shows how to run it.
+ * `commands` is for kits that a few lines install, typed into the agent.
+ * @typedef {{ name: string, url: string, repo: string, zh: string, en: string, commands?: { agent: string, lines: string[] }[] }} Kit
  * @typedef {{
  *   id: string, name: string, handle: string, kind: "person" | "organization", zh: string, en: string, website: string, github: string,
  *   repos: string[], browse: string, servers: string[], plugins: Record<string, string[]>, overlap: boolean, kits: Kit[],
@@ -41,6 +42,7 @@ export const PUBLISHERS = [
     kits: [{
       name: "pstack", repo: "cursor/plugins", url: "https://github.com/cursor/plugins/tree/main/pstack#install",
       zh: "一整套互相配合的开发技能，为 Cursor 编写，也支持 Claude Code", en: "Development skills that work together, made for Cursor and also for Claude Code",
+      commands: [{ agent: "Claude Code", lines: ["/plugin marketplace add cursor/plugins", "/plugin install pstack@cursor-plugins"] }, { agent: "Cursor", lines: ["/add-plugin pstack"] }],
     }],
   }),
   person("obra", "Jesse Vincent", "", "https://blog.fsck.com", "Superpowers 的作者，把开发过程拆成一套固定步骤", "Author of Superpowers, which turns development into fixed steps", {

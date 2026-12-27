@@ -85,10 +85,10 @@ describe("Discover", () => {
 
   async function openAdd() {
     await openSkills();
-    await fireEvent.click(catalogButton("Add pdf"));
-    const dialog = await screen.findByRole("dialog", { name: "Add “pdf”" });
+    await fireEvent.click(catalogButton("Install pdf"));
+    const dialog = await screen.findByRole("dialog", { name: "Install “pdf”" });
     await within(dialog).findByRole("radio", { name: /Shared folder/ });
-    return within(dialog).getByRole("button", { name: "Add" });
+    return within(dialog).getByRole("button", { name: "Install" });
   }
 
   it("shows chosen Skills by purpose without connecting to anything", async () => {
@@ -131,9 +131,9 @@ describe("Discover", () => {
     await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalled());
     await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
     api.openRepository.mockResolvedValue({ ...one, id: 99 });
-    await fireEvent.click(catalogButton("Add pdf"));
+    await fireEvent.click(catalogButton("Install pdf"));
     await screen.findByRole("radio", { name: /Shared folder/ });
-    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Install" }));
     expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
   });
 
@@ -144,10 +144,10 @@ describe("Discover", () => {
     // Its version counts as current a moment after the text appears.
     await new Promise((resolve) => setTimeout(resolve));
     api.openRepository.mockResolvedValue({ ...one, id: 99 });
-    await fireEvent.click(within(screen.getByRole("dialog", { name: "pdf" })).getByRole("button", { name: "Add" }));
+    await fireEvent.click(within(screen.getByRole("dialog", { name: "pdf" })).getByRole("button", { name: "Install" }));
     await screen.findByRole("radio", { name: /Shared folder/ });
     expect(screen.queryByRole("dialog", { name: "pdf" })).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Install" }));
     expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
   });
 
@@ -161,9 +161,9 @@ describe("Discover", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
     api.openRepository.mockResolvedValueOnce({ ...one, cached: true, version: "a" }).mockResolvedValue({ ...one, id: 8, cached: true, version: "b" });
     api.refreshRepository.mockResolvedValue(true);
-    await fireEvent.click(catalogButton("Add pdf"));
+    await fireEvent.click(catalogButton("Install pdf"));
     expect(await screen.findByText("Newer than the version you viewed")).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Install" }));
     expect(api.addSkill).toHaveBeenCalledWith(8, "skills/pdf", expect.anything());
   });
 
@@ -175,7 +175,7 @@ describe("Discover", () => {
     await fireEvent.click(catalogButton("pdf"));
     await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalledWith(8, "skills/pdf", "SKILL.md"));
     await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
-    await fireEvent.click(catalogButton("Add pdf"));
+    await fireEvent.click(catalogButton("Install pdf"));
     expect(await screen.findByText("Newer than the version you viewed")).toBeInTheDocument();
   });
 
@@ -185,27 +185,27 @@ describe("Discover", () => {
     await waitFor(() => expect(api.readRemoteFile).toHaveBeenCalled());
     await fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
     api.openRepository.mockRejectedValue("not_found");
-    await fireEvent.click(catalogButton("Add docx"));
+    await fireEvent.click(catalogButton("Install docx"));
     await screen.findByRole("alert");
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await fireEvent.click(catalogButton("Add pdf"));
+    await fireEvent.click(catalogButton("Install pdf"));
     await screen.findByRole("alert");
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
   });
 
   it("does not fall back to the old copy when the newer one cannot be read", async () => {
     api.openRepository.mockResolvedValue({ ...one, cached: true });
     api.refreshRepository.mockRejectedValue("too_large");
     await openSkills();
-    await fireEvent.click(catalogButton("Add pdf"));
+    await fireEvent.click(catalogButton("Install pdf"));
     await screen.findByRole("alert");
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
   });
 
   it("keeps the add window on its Skill when the list behind it is used", async () => {
     await openAdd();
-    await fireEvent.click(catalogButton("Add docx"));
-    expect(screen.getByRole("dialog", { name: "Add “pdf”" })).toBeInTheDocument();
+    await fireEvent.click(catalogButton("Install docx"));
+    expect(screen.getByRole("dialog", { name: "Install “pdf”" })).toBeInTheDocument();
   });
 
   it("checks for a newer version before adding from the copy on this Mac", async () => {
@@ -222,9 +222,9 @@ describe("Discover", () => {
     cleanup();
     api.refreshRepository.mockRejectedValue("not_found");
     await openSkills();
-    await fireEvent.click(catalogButton("Add pdf"));
+    await fireEvent.click(catalogButton("Install pdf"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/cannot be found|not found/i);
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
   });
 
   it("waits for a pause in typing before searching", async () => {
@@ -310,9 +310,9 @@ describe("Discover", () => {
     skillsApi.scanSkillInventory.mockResolvedValue({ skills: [{ name: "pdf" }] });
     await fireEvent.click(add);
     expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);
-    expect(await screen.findByText("Added to Shared folder")).toBeInTheDocument();
+    expect(await screen.findByText("Installed in Shared folder")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(await screen.findByText("Added")).toBeInTheDocument();
+    expect(await screen.findByText("Installed")).toBeInTheDocument();
     expect(get(activeView)).toBe("discover");
   });
 
@@ -328,10 +328,10 @@ describe("Discover", () => {
     await openAdd();
     await fireEvent.click(screen.getByRole("button", { name: "View" }));
     await fireEvent.click(within(await screen.findByRole("dialog", { name: "pdf" })).getByRole("button", { name: "Close (Esc)" }));
-    expect(await screen.findByRole("dialog", { name: "Add “pdf”" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Install “pdf”" })).toBeInTheDocument();
     await fireEvent.click(await screen.findByRole("button", { name: "View" }));
-    await fireEvent.click(await within(await screen.findByRole("dialog", { name: "pdf" })).findByRole("button", { name: "Add" }));
-    expect(await screen.findByRole("dialog", { name: "Add “pdf”" })).toBeInTheDocument();
+    await fireEvent.click(await within(await screen.findByRole("dialog", { name: "pdf" })).findByRole("button", { name: "Install" }));
+    expect(await screen.findByRole("dialog", { name: "Install “pdf”" })).toBeInTheDocument();
   });
 
   it("adds only to the selected agents", async () => {
@@ -361,7 +361,7 @@ describe("Discover", () => {
     await fireEvent.click(screen.getByRole("radio", { name: /Selected agents/ }));
     await fireEvent.click(screen.getByRole("checkbox", { name: "Claude Code" }));
     await fireEvent.click(add);
-    expect(await screen.findByText("Added to Claude Code")).toBeInTheDocument();
+    expect(await screen.findByText("Installed in Claude Code")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Codex: A Skill with this name is already here.");
   });
 

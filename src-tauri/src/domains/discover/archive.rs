@@ -159,6 +159,69 @@ pub fn file(bytes: &[u8], wanted: &str, largest: u64) -> Result<Vec<u8>, String>
     found.ok_or_else(|| "not_found".into())
 }
 
+/// Opens a zip file. Its files may hold more than one unpacks, so sizes are checked again.
+fn unzip(bytes: &[u8]) -> Result<zip::ZipArchive<std::io::Cursor<&[u8]>>, String> {
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| "unreadable")?;
+    if archive.len() > MOST_ENTRIES {
+        return Err("too_large".into());
+    }
+    Ok(archive)
+}
+
+fn whole(file: impl Read, largest: u64) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    let mut limited = file.take(largest + 1);
+    limited.read_to_end(&mut data).map_err(|_| "unreadable")?;
+    if data.len() as u64 > largest {
+        return Err("too_large".into());
+    }
+    Ok(data)
+}
+
+/// `files` for a zip file, which has no top folder to drop.
+pub fn package(bytes: &[u8], folder: &str, largest: u64) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut archive = unzip(bytes)?;
+    let (mut found, mut total) = (BTreeMap::new(), 0);
+    for index in 0..archive.len() {
+        let file = archive.by_index(index).map_err(|_| "unreadable")?;
+        let path = file.name().to_string();
+        let path = match folder {
+            "" => Some(path.as_str()),
+            folder => path.strip_prefix(folder).and_then(|path| path.strip_prefix('/')),
+        };
+        let Some(path) = path.filter(|path| inner(&format!("x/{path}")).is_some() && !ignored(path)) else {
+            continue;
+        };
+        let path = path.to_string();
+        if !file.is_file() {
+            continue;
+        }
+        let mut data = Vec::new();
+        if path.ends_with(".json") && file.size() <= largest {
+            data = whole(file, largest)?;
+            total += data.len();
+            if total > MOST_KEPT {
+                return Err("too_large".into());
+            }
+        }
+        found.insert(path, data);
+    }
+    if found.is_empty() {
+        return Err("not_found".into());
+    }
+    Ok(found)
+}
+
+/// `file` for a zip file.
+pub fn packaged(bytes: &[u8], wanted: &str, largest: u64) -> Result<Vec<u8>, String> {
+    let mut archive = unzip(bytes)?;
+    let file = archive.by_name(wanted).map_err(|_| "not_found")?;
+    if !file.is_file() {
+        return Err("not_found".into());
+    }
+    whole(file, largest)
+}
+
 pub fn skills(bytes: &[u8], repo: &str, stop: Stop) -> Result<Vec<Skill>, String> {
     unpack(bytes, repo, MOST_UNPACKED, MOST_KEPT, stop)
 }

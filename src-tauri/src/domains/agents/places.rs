@@ -29,6 +29,12 @@ impl Places {
         }
     }
 
+    /// Only what Settings says about the folders.
+    pub fn saved(home: &Path, id: &str) -> Self {
+        let folders = Folders::saved(home, &crate::platform::config::load_config(), id);
+        Self { folders, ..Self::default() }
+    }
+
     /// Where a file or folder is now, given its built-in location.
     pub fn at(&self, default: PathBuf) -> PathBuf {
         self.folders.path(&default)

@@ -1,5 +1,5 @@
 <script>
-  // Purpose: List the agent's plugins and unfold what each one brings.
+  // Purpose: List the agent's plugins, unfold what each one brings, and uninstall one as a whole.
   import { ChevronRight } from "lucide-svelte";
   import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
@@ -13,12 +13,12 @@
 
   /**
    * @type {{
-   *   plugins: { name: string, path: string, enabled: boolean | null, apps: number }[], unknown: any[], agent: string,
+   *   plugins: { id: string | null, name: string, path: string, enabled: boolean | null, apps: number }[], unknown: any[], agent: string,
    *   contentOf: (plugin: any) => { skills: any[], mcp: any[], hooks: any[] },
-   *   onOpen: (kind: string, item: any) => (() => void) | null,
+   *   onOpen: (kind: string, item: any) => (() => void) | null, onRemove: (plugin: any) => void,
    * }}
    */
-  let { plugins, unknown, agent, contentOf, onOpen } = $props();
+  let { plugins, unknown, agent, contentOf, onOpen, onRemove } = $props();
 
   let expanded = $state(/** @type {Record<string, boolean>} */ ({}));
 
@@ -57,8 +57,8 @@
 {/snippet}
 
 {#snippet plugin(/** @type {any} */ row, nested = false)}
-  <div class="row" class:nested class:openable={row.groups.length}>
-    {#if row.groups.length}
+  <div class="row" class:nested class:openable={row.groups.length || row.id}>
+    {#if row.groups.length || row.id}
       <button type="button" class="body" aria-expanded={isOpen(row)} onclick={() => (expanded[`${row.name}:${row.path}`] = !isOpen(row))}>
         <ChevronRight size={14} strokeWidth={1.8} />{@render text(row)}
       </button>
@@ -70,7 +70,7 @@
     <span class="tokens">{row.tokens ? $t("agents.tokens_short", { count: formatTokens(row.tokens) }) : ""}</span>
     <span class="end"><FileLocationMenu path={row.path} /></span>
   </div>
-  {#if row.groups.length && isOpen(row)}
+  {#if (row.groups.length || row.id) && isOpen(row)}
     {#each row.groups as group (group.kind)}
       {#if row.groups.length > 1}<div class="kind">{$t(`agents.${group.kind}.title`)}</div>{/if}
       {#each group.items as item, position (position)}
@@ -81,6 +81,12 @@
         {/if}
       {/each}
     {/each}
+    {#if row.id}
+      <div class="whole">
+        <span>{$t(row.groups.length ? "agents.plugins.whole" : "agents.plugins.empty")}</span>
+        <button type="button" class="file-viewer-btn" aria-label={$t("agents.plugins.remove_named", { name: row.name })} onclick={() => onRemove(row)}>{$t("agents.plugins.remove")}</button>
+      </div>
+    {/if}
   {/if}
 {/snippet}
 
@@ -122,6 +128,8 @@
   .detail { font-size: 12px; color: var(--color-text-muted); }
   .name, .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kind { padding: 10px 14px 4px 48px; font-size: 11px; font-weight: 600; color: var(--color-text-muted); }
+  .whole { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px 0 48px; font-size: 11px; color: var(--color-text-muted); }
+  .whole span { flex: 1; min-width: 0; }
   .tag { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--bg-subtle); color: var(--color-text-muted); font-size: 11px; white-space: nowrap; }
   .tag.warning { color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 12%, transparent); }
   .tokens { flex: none; min-width: 56px; text-align: right; font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
