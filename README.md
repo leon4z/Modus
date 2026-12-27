@@ -17,7 +17,7 @@ Manage your rules, Skills and MCP in one place, across Claude Code, Codex, Curso
 
 </div>
 
-![Add a rule in Modus and sync it to 15 tools](docs/assets/demo_en.gif)
+![Add a rule in Modus and sync it to 18 agents](docs/assets/demo_en.gif)
 
 ## Write a rule once, use it everywhere
 
@@ -31,33 +31,39 @@ Every Skill shows which tools can use it. Link a shared Skill to other tools and
 
 ![Skills and the tools that can use them](docs/assets/skills_en.png)
 
-## Find every MCP server and config
+## See what each agent can really use
 
-See which tools have each MCP server configured, or browse tool by tool. When something needs to change, open the entry or config file in Modus instead of hunting through hidden folders.
+Pick an agent to see the rules, Skills, MCP servers, hooks and plugins it can use, where each one comes from and why others are not available. Choose a project to include what it adds. Problems such as broken links and missing scripts are listed first, and you can edit rules, MCP servers and config files right there.
+
+![What Claude Code can use](docs/assets/agents_en.png)
+
+## Find and add Skills, MCP servers and plugins
+
+Search for a Skill or paste a GitHub link, read every file, then add it to the agents you choose. Add an MCP server to several agents at once, and see which agents already have it. For Claude Code and Codex, you can also browse, add and remove official plugins.
 
 <table>
   <tr>
+    <th width="50%">Discover</th>
     <th width="50%">MCP</th>
-    <th width="50%">Configs</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/mcp_en.png" alt="MCP overview"></td>
-    <td><img src="docs/assets/config_en.png" alt="Editing a config file"></td>
+    <td><img src="docs/assets/discover_en.png" alt="Skills to browse and add"></td>
+    <td><img src="docs/assets/mcp_en.png" alt="MCP servers and the agents that have them"></td>
   </tr>
 </table>
 
 ## You approve every change
 
-- **Review before writing**: Syncing rules and installing or deleting Skills list the affected files first and wait for you to confirm.
+- **Review before writing**: Syncing rules, installing or deleting Skills and adding MCP servers list the affected files first and wait for you to confirm.
 - **No silent overwrites**: If a file changed elsewhere, Modus stops the save and keeps your draft.
 - **A way back**: Modus backs up MCP and config files before saving, and deleted Skills go to the Trash.
 - **Stays on your Mac**: There is no account, and your config files are never uploaded. Skill translation uses macOS by default. Text is sent out only if you switch to an online service or an AI provider.
 
 ## Supported tools
 
-![Modus dashboard](docs/assets/dashboard_en.png)
+![Home in Modus](docs/assets/dashboard_en.png)
 
-| Tool | Rules | Skills | MCP | Configs | Agents (1.0.18) |
+| Tool | Rules | Skills | MCP | Configs | Agents page |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Antigravity | ✓ | ✓ | ✓ | ✓ | ✓\* |
 | Claude Code | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -115,7 +121,7 @@ When you sync rules, Modus only updates the section it manages. It backs up exis
 Backups are in `~/.modus/backups/`. Find the file and copy it back. Deleted Skills stay in the Trash until you empty it.
 
 **When does Modus go online?**<br>
-Modus goes online to check for updates and download them. From 1.0.18, searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories and plugin lists are downloaded from GitHub, and adding a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation.
+Modus goes online to check for updates and download them. Searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories and plugin lists are downloaded from GitHub, and adding a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation.
 
 **How do I uninstall it?**<br>
 Quit Modus and move it to the Trash. Rules and Skills you already synced stay in place and keep working. To remove the rules too, open **Rules → Injection targets** before uninstalling, stop syncing and choose to remove the injected rules. Settings and backups are in `~/.modus/`, which you can delete when you no longer need them.

@@ -1,6 +1,6 @@
 # Modus Changelog
 
-## 1.0.18 - Unreleased
+## 1.0.18 - 2026-12-26
 
 - New Agents page. See which rules, Skills, MCP servers, hooks and plugins each built-in agent can use, where they come from, roughly how many tokens they take, and why others are not available. Choose a project to include what it adds, with search and projects grouped by folder.
 - On the Agents page, what a plugin brings is listed only with the plugin. Select it to unfold its Skills, MCP servers and hooks.
