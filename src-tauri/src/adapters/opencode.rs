@@ -2,7 +2,7 @@
 
 use crate::adapters::ToolAdapter;
 use crate::platform::tool_adapters::declared::{
-    directory_diagnostics, existing_rule, file_diagnostics, native_user_source, resolve_home,
+    directory_diagnostics, existing_rule, file_diagnostics, native_user_source,
     DeclaredCapability, DeclaredToolAdapter,
 };
 use crate::platform::tool_capabilities::{
@@ -11,46 +11,32 @@ use crate::platform::tool_capabilities::{
     ToolCapabilitySourceKind, ToolSourceDiagnosticState,
 };
 use crate::platform::tool_catalog::registry;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub(crate) const INSTRUCTION_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
-    create_at(home, None)
-}
-
-/// OpenCode merges several files from one folder. `chosen` is the folder from Settings. An
-/// unusable one lists none of its own files instead of falling back.
-pub fn create_at(home: &Path, chosen: Option<&str>) -> Box<dyn ToolAdapter> {
     let definition = registry::definition("opencode").expect("missing OpenCode catalog definition");
-    let default_dir = definition.config_dir.resolve_path(home);
-    let dir = match chosen {
-        Some(folder) => resolve_home(home, Some(OsStr::new(folder)), ".config/opencode"),
-        None => Some(default_dir.clone()),
-    };
-    let mut adapter = DeclaredToolAdapter::new(
-        definition.id,
-        definition.name,
-        definition.icon,
-        dir.clone().unwrap_or_default(),
-        capabilities(dir.as_deref()),
+    let dir = definition.config_dir.resolve_path(home);
+    let instructions_home = home.to_owned();
+    Box::new(
+        DeclaredToolAdapter::new(
+            definition.id,
+            definition.name,
+            definition.icon,
+            dir.clone(),
+            capabilities(&dir),
+        )
+        .with_generic_skills(true)
+        .with_existing_rules(move |dir| instruction_files(&instructions_home, dir))
+        .with_skills_dir(dir.join("skills"))
+        .with_mac_app(home, "ai.opencode.desktop", None)
+        .with_detection_commands(&["opencode"]),
     )
-    .with_default_config_dir(default_dir)
-    .with_generic_skills(true)
-    .with_mac_app(home, "ai.opencode.desktop", None)
-    .with_detection_commands(&["opencode"]);
-    if let Some(dir) = dir {
-        let home = home.to_owned();
-        adapter = adapter
-            .with_existing_rules(move |dir| instruction_files(&home, dir))
-            .with_skills_dir(dir.join("skills"));
-    }
-    Box::new(adapter)
 }
 
-fn capabilities(dir: Option<&Path>) -> Vec<DeclaredCapability> {
-    let mut result = dir.map(own_capabilities).unwrap_or_default();
+fn capabilities(dir: &Path) -> Vec<DeclaredCapability> {
+    let mut result = own_capabilities(dir);
     result.extend([
         capability(
             "project-agents-md",

@@ -5,12 +5,11 @@
 - Injecting rules is faster when many agents are enabled. The review opens sooner, and so does writing after you confirm.
 - An MCP server is shown as turned off on the Agents page only when its configuration says so. Servers of Antigravity, DeepSeek Harness and Pi Agent were listed as not available and left out of the numbers on Home.
 - **Resolve** and **Review** under **Needs attention** now take you to the exact item, which lights up for a moment. Hooks on Home used to open only the top of the agent's page.
-- Locations you change in Settings for Claude Code and Codex now also apply to the Agents page and the numbers on Home. Hooks and plugins follow the settings file they are in.
-- You can now change the locations of rules, Skills, MCP and config files for Antigravity in Settings. Saving still makes a backup and never overwrites a file that changed in the meantime.
-- DeepSeek Harness and OpenCode have a new **Config Folder** in Settings. Their rules, Skills, MCP and config files move together with it.
-- Settings lists every MCP and config file on its own row, marked with APP, IDE or CLI when they read different files. Changing or resetting one leaves the others where they are.
-- Codex, OpenClaw, Hermes Agent and ZCode keep MCP servers and settings in one file, so changing the location of one in Settings now changes both. Servers added to a file in another place go where the agent reads them.
-- A global rule file you choose in Settings is now listed on the Rules and Agents pages, wherever it is. You can read and edit it there.
+- Settings now asks for one thing per agent, its **Config Folder**. Rules, Skills, MCP servers, config files, hooks and plugins all move with it, on every page. Modus checks the folder first, tells you what it found, and keeps the old one if there is nothing in it. This replaces the separate locations for each file.
+- If you set separate locations for a built-in agent before, they no longer apply, and the agent uses its default folder again. A global rule file you chose is kept. Your files are not affected.
+- Adding an agent now takes a name and its config folder. Modus fills in the rules, Skills, MCP and config files it recognizes, and you can set the rest yourself.
+- Whether an agent reads the shared Skills folder is now worked out by Modus instead of a switch in Settings.
+- To choose the global rule file of an agent, right-click a file on the Rules page. The same menu now brings back the default. The file you choose is also listed on the Agents page, wherever it is.
 - Agents that share a logo, such as Qoder and Qoder CN, now carry a small mark on the icon.
 - Logs in Settings are easier to read, with local time and the newest entry first. Exported files are unchanged.
 - An MCP server opens with even indentation, and saving keeps the indentation of the file.

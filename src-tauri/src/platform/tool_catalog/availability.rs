@@ -207,10 +207,12 @@ fn saved_paths(config: &AppConfig, id: &str) -> Vec<PathBuf> {
                 ]
                 .into_iter()
                 .flatten()
-                .chain(values.custom_files.values().map(String::as_str))
                 .filter_map(source_path),
             );
         }
+    }
+    if let Some(folders) = config.tool_folders.get(id) {
+        paths.extend(folders.values().filter_map(|folder| source_path(folder)));
     }
     paths
 }
@@ -460,11 +462,8 @@ mod tests {
         std::fs::write(&native_config, "{}").unwrap();
         std::fs::hard_link(&native_config, &linked_config).unwrap();
         let mut config = AppConfig::default();
-        config
-            .tool_capability_overrides
-            .entry("windsurf".into())
-            .or_default()
-            .custom_files.insert("/default/mcp.json".into(), native_config.to_string_lossy().into_owned());
+        config.tool_folders.entry("windsurf".into()).or_default()
+            .insert("/default".into(), native_config.to_string_lossy().into_owned());
         for policy in [r#"{"disabled_builtin_tools":["windsurf"]}"#, "invalid"] {
             with_test_policy(policy, || {
                 let protected = ProtectedSources::for_home(&config, home.path(), &shared);

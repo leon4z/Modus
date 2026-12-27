@@ -1,7 +1,8 @@
 // Purpose: Declarative adapters for tools whose first support phase is capability discovery.
 
 use super::{
-    command_exists, discover_rule_sources_for_adapter, get_file_modified, MacAppInventory,
+    command_exists, discover_rule_sources_for_adapter, get_file_modified, AgentFolder, Folders,
+    MacAppInventory,
     RuleFormat, RuleSource, ToolAdapter, ToolCapability, ToolCapabilityAccess,
     ToolCapabilityActionEvidence, ToolCapabilityFormat, ToolCapabilityKind, ToolCapabilityScope,
     ToolCapabilitySourceConfidence, ToolCapabilitySourceKind, ToolCapabilitySupportingSource,
@@ -9,6 +10,7 @@ use super::{
 };
 use crate::platform::tool_capabilities::ToolCapabilityAction;
 use crate::platform::tool_catalog::{capabilities as catalog_capabilities, registry};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -60,7 +62,8 @@ pub struct DeclaredToolAdapter {
     icon: &'static str,
     config_dir: PathBuf,
     primary_config_dir: Option<PathBuf>,
-    default_config_dir: Option<PathBuf>,
+    agent_folders: Vec<(PathBuf, &'static [&'static str])>,
+    folders: Folders,
     detection_paths: Vec<PathBuf>,
     mac_app_home: Option<PathBuf>,
     mac_app_probes: Vec<(&'static str, Option<u64>)>,
@@ -89,7 +92,8 @@ impl DeclaredToolAdapter {
             icon,
             config_dir,
             primary_config_dir: None,
-            default_config_dir: None,
+            agent_folders: vec![],
+            folders: Folders::default(),
             detection_paths: vec![],
             mac_app_home: None,
             mac_app_probes: vec![],
@@ -124,9 +128,29 @@ impl DeclaredToolAdapter {
         self
     }
 
-    pub fn with_default_config_dir(mut self, dir: PathBuf) -> Self {
-        self.default_config_dir = Some(dir);
+    /// Only for agents where this is not simply the configuration directory.
+    pub fn with_agent_folder(mut self, path: PathBuf, clients: &'static [&'static str]) -> Self {
+        self.agent_folders.push((path, clients));
         self
+    }
+
+    /// The sources at the places Settings gave them. Those in a missing folder are left out.
+    fn placed_capabilities(&self) -> Cow<'_, [DeclaredCapability]> {
+        if self.folders.is_empty() {
+            return Cow::Borrowed(&self.capabilities);
+        }
+        let place = |capability: &DeclaredCapability| {
+            let mut capability = capability.clone();
+            capability.source_path = self.folders.usable_source(&capability.source_path)?;
+            if let Some(dir) = &mut capability.primary_config_dir {
+                *dir = self.folders.usable_source(dir)?;
+            }
+            for source in &mut capability.supporting_sources {
+                source.source_path = self.folders.usable_source(&source.source_path)?;
+            }
+            Some(capability)
+        };
+        Cow::Owned(self.capabilities.iter().filter_map(place).collect())
     }
 
     pub fn with_skills_dir(mut self, skills_dir: PathBuf) -> Self {
@@ -222,30 +246,47 @@ impl ToolAdapter for DeclaredToolAdapter {
     }
 
     fn config_dir(&self) -> PathBuf {
-        self.config_dir.clone()
+        self.folders.path(&self.config_dir)
     }
 
     fn default_config_dir(&self) -> PathBuf {
-        let default = self.default_config_dir.clone();
-        default.unwrap_or_else(|| self.config_dir.clone())
+        self.config_dir.clone()
+    }
+
+    fn agent_folders(&self) -> Vec<AgentFolder> {
+        let only: &[(PathBuf, &[&str])] = &[(self.config_dir.clone(), &[])];
+        let all = if self.agent_folders.is_empty() { only } else { &self.agent_folders };
+        all.iter()
+            .map(|(default, clients)| AgentFolder {
+                path: self.folders.path(default),
+                default: default.clone(),
+                clients,
+            })
+            .collect()
+    }
+
+    fn follow_folders(&mut self, folders: Folders) {
+        self.folders = folders;
     }
 
     fn primary_config_dir(&self) -> PathBuf {
-        self.primary_config_dir
+        let default = self
+            .primary_config_dir
             .clone()
             .or_else(|| {
                 self.capabilities.iter().find_map(|capability| {
                     capability.primary_config_dir.as_ref().map(PathBuf::from)
                 })
             })
-            .unwrap_or_else(|| self.config_dir())
+            .unwrap_or_else(|| self.config_dir.clone());
+        self.folders.path(&default)
     }
 
     fn private_source_paths(&self) -> Vec<PathBuf> {
         use crate::platform::tool_catalog::availability::source_path;
         std::iter::once(self.config_dir())
             .chain(self.skills_dir())
-            .chain(self.capabilities.iter()
+            .chain(self.placed_capabilities().iter()
                 .filter(|cap| self.id != "trae-cn" || !cap.id.starts_with("trae-cli-"))
                 .filter(|capability| !matches!(capability.scope, ToolCapabilityScope::Project | ToolCapabilityScope::Shared))
                 .flat_map(|capability| {
@@ -281,7 +322,7 @@ impl ToolAdapter for DeclaredToolAdapter {
                 self.cli_detected(),
             )
         } else {
-            ToolPresence::unlabeled(self.config_dir.exists())
+            ToolPresence::unlabeled(self.config_dir().exists())
         }
     }
 
@@ -289,7 +330,7 @@ impl ToolAdapter for DeclaredToolAdapter {
         let mut sources = vec![];
         let mut seen = HashSet::new();
         for declaration in &self.rules {
-            let path = self.config_dir.join(declaration.relative_path);
+            let path = self.config_dir().join(declaration.relative_path);
             if !path.exists() {
                 continue;
             }
@@ -321,7 +362,7 @@ impl ToolAdapter for DeclaredToolAdapter {
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
-        self.skills_dir.clone()
+        self.folders.usable(self.skills_dir.as_deref()?)
     }
 
     fn supports_generic_skills(&self) -> bool {
@@ -344,7 +385,8 @@ impl ToolAdapter for DeclaredToolAdapter {
     fn capabilities_with_apps(&self, apps: &MacAppInventory) -> Vec<ToolCapability> {
         let clients = registry::is_trae_desktop(self.id)
             .then(|| crate::adapters::trae::Clients::detect(self.id, apps, self.cli_detected()));
-        self.capabilities
+        let declared = self.placed_capabilities();
+        declared
             .iter()
             .filter(|cap| clients.as_ref().is_none_or(|clients| clients.includes(cap.id)))
             .filter_map(|capability| {
@@ -422,7 +464,7 @@ impl ToolAdapter for DeclaredToolAdapter {
                     access,
                     format: capability.format.clone(),
                     source_path: capability.source_path.clone(),
-                    label: capability.label.to_string(),
+                    label: self.folders.label(capability.label),
                     diagnostics: capability.diagnostics.clone(),
                     source_confidence: capability.source_confidence.clone(),
                     notes: capability.notes.to_string(),
@@ -448,7 +490,7 @@ impl ToolAdapter for DeclaredToolAdapter {
                 }
                 if capability.id == "shared-skills" {
                     if let Some(clients) = &clients {
-                        clients.project_shared_skills(&mut projected, &self.capabilities);
+                        clients.project_shared_skills(&mut projected, &declared);
                     }
                 }
                 Some(projected)
@@ -456,7 +498,8 @@ impl ToolAdapter for DeclaredToolAdapter {
             .chain(
                 self.existing_rules
                     .iter()
-                    .flat_map(|discover| discover(&self.config_dir)),
+                    .zip(self.folders.usable(&self.config_dir))
+                    .flat_map(|(discover, dir)| discover(&dir)),
             )
             .collect()
     }

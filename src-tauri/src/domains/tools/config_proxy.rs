@@ -754,61 +754,14 @@ mod tests {
     }
 
     #[test]
-    fn one_antigravity_settings_file_moves_without_the_other_and_is_backed_up() {
-        let tmp = tempfile::tempdir().unwrap();
-        let registry = ToolRegistry::for_config_test(crate::adapters::antigravity_2::create(tmp.path()), true);
-        let tool = "antigravity-2";
-        let own = tmp.path().join(".gemini/antigravity-cli/settings.json");
-        fs::create_dir_all(own.parent().unwrap()).unwrap();
-        fs::write(&own, "{}").unwrap();
-        let ide = registry.get_adapter(tool).unwrap().capabilities().into_iter()
-            .find(|cap| cap.id == "ide-settings").unwrap().source_path;
-        fs::create_dir_all(Path::new(&ide).parent().unwrap()).unwrap();
-        fs::write(&ide, "{}").unwrap();
-        let path = tmp.path().join("chosen.json");
-        fs::write(&path, r#"{"a":1}"#).unwrap();
-        let mut config = app_config::AppConfig::default();
-        let listed = |config: &app_config::AppConfig| {
-            list_config_files_for_config_domain(&registry, tool.into(), config)
-        };
-        let defaults = listed(&config);
-        assert_eq!(defaults.len(), 2);
-        config.tool_capability_overrides.entry(tool.into()).or_default().custom_files
-            .insert(own.to_string_lossy().into_owned(), path.to_string_lossy().into_owned());
-        let files = listed(&config);
-        assert_eq!(files.len(), 2);
-        let file = files.iter().find(|file| file.path == path.to_string_lossy()).unwrap();
-        let other = |files: &[ConfigFileDescriptor]| {
-            files.iter().find(|other| other.id != file.id).unwrap().clone()
-        };
-        assert_eq!(other(&files), other(&defaults));
-        let revision = Snapshot::open_registered(&path).map(|s| s.revision(None, &s.content)).ok();
-        let save = |body: &str| save_config_file_domain(
-            &registry, tool.into(), file.id.clone(), body.into(), revision.clone(), &config,
-        );
-        let saved = save(r#"{"a":2}"#).unwrap();
-        assert_eq!(fs::read_to_string(saved.backup_path).unwrap(), r#"{"a":1}"#);
-        assert_eq!(save(r#"{"a":3}"#).unwrap_err(), STALE_EDIT);
-        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"a":2}"#);
-        assert_eq!(fs::read_to_string(&own).unwrap(), "{}");
-    }
-
-    #[test]
     fn pi_agent_custom_settings_require_an_object() {
         let tmp = tempfile::tempdir().unwrap();
-        let registry =
-            ToolRegistry::for_config_test(crate::adapters::pi_agent::create(tmp.path()), true);
-        let path = tmp.path().join("selected.json");
+        fs::create_dir(tmp.path().join("new")).unwrap();
+        let path = tmp.path().join("new/settings.json");
         fs::write(&path, "{}").unwrap();
-        let mut config = app_config::AppConfig::default();
-        config
-            .tool_capability_overrides
-            .entry("pi-agent".into())
-            .or_default()
-            .custom_files.insert(
-                tmp.path().join(".pi/agent/settings.json").to_string_lossy().into_owned(),
-                path.to_string_lossy().into_owned(),
-            );
+        let registry = ToolRegistry::for_moved_test(
+            crate::adapters::pi_agent::create(tmp.path()), tmp.path(), &[(".pi/agent", "new")]);
+        let config = app_config::AppConfig::default();
         let files = list_config_files_for_config_domain(&registry, "pi-agent".into(), &config);
         assert_eq!(files.len(), 1);
         let snapshot = Snapshot::open_registered(&path).unwrap();

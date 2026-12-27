@@ -2,19 +2,22 @@
 
 use super::sources::{json, toml_file};
 use super::Origin;
+use crate::platform::config::AppConfig;
+use crate::platform::tool_adapters::Folders;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// Every project recorded by an agent, in path order.
-pub(super) fn recorded(home: &Path) -> Vec<String> {
+pub(super) fn recorded(home: &Path, config: &AppConfig) -> Vec<String> {
+    let place = |id: &str, file: &str| Folders::saved(home, config, id).path(&home.join(file));
     let mut found = BTreeSet::new();
-    if let Ok(Some(config)) = json(&home.join(".claude.json")) {
+    if let Ok(Some(config)) = json(&place("claude-code", ".claude.json")) {
         if let Some(projects) = config.get("projects").and_then(|value| value.as_object()) {
             found.extend(projects.keys().cloned());
         }
     }
-    if let Ok(Some(config)) = toml_file(&home.join(".codex/config.toml")) {
+    if let Ok(Some(config)) = toml_file(&place("codex", ".codex/config.toml")) {
         if let Some(projects) = config.get("projects").and_then(|value| value.as_table()) {
             found.extend(projects.keys().cloned());
         }

@@ -4,7 +4,6 @@ import {
   canWriteCapability,
   getCapabilityActionState,
   getCertifiedGlobalRuleTarget,
-  getCertifiedSharedSkillDirectReadDefault,
   getNonFileEditableGlobalRuleCapability,
   getRulePromptDecision,
   hasNonFileEditableGlobalRuleModel,
@@ -15,8 +14,7 @@ import {
   listToolCapabilities,
   projectCapability,
   projectionAllowsAction,
-  summarizeEffectiveToolCapabilities,
-  summarizeRuleSourceState,
+  getEffectiveGlobalRuleTarget,
   pathIsInsideDirectory,
 } from "../domain/capabilities.js";
 
@@ -744,7 +742,6 @@ describe("tool capability helpers", () => {
     };
 
     expect(getCertifiedGlobalRuleTarget(codebuddy)).toBe("/Users/visual/.codebuddy/CODEBUDDY.md");
-    expect(getCertifiedSharedSkillDirectReadDefault(codebuddy)).toBe(true);
     expect(hasProjectionAction(codebuddy, "rules", "inject")).toBe(true);
     expect(listCapabilityProjections(codebuddy, "rules").some((projection) => (
       projection.sourceRole === "native_file_source"
@@ -757,14 +754,12 @@ describe("tool capability helpers", () => {
     expect(hasProjectionAction(codebuddy, "ordinary_config", "save")).toBe(true);
 
     expect(getCertifiedGlobalRuleTarget(workbuddy)).toBe("/Users/visual/.workbuddy/SOUL.md");
-    expect(getCertifiedSharedSkillDirectReadDefault(workbuddy)).toBe(false);
     expect(hasProjectionAction(workbuddy, "rules", "inject")).toBe(true);
     expect(hasProjectionAction(workbuddy, "skills", "install")).toBe(true);
     expect(hasProjectionAction(workbuddy, "mcp", "save")).toBe(true);
     expect(hasProjectionAction(workbuddy, "ordinary_config", "save")).toBe(true);
     expect(listCapabilityProjections(workbuddy, "skills").some((projection) => projection.sourceRole === "shared_source")).toBe(false);
     expect(getCertifiedGlobalRuleTarget(hermes)).toBe("/Users/visual/.hermes/SOUL.md");
-    expect(getCertifiedSharedSkillDirectReadDefault(hermes)).toBe(false);
     expect(hasProjectionAction(hermes, "rules", "inject")).toBe(true);
     expect(listCapabilityProjections(hermes, "rules").some((projection) => (
       projection.evidence.id === "rule-directory"
@@ -782,7 +777,6 @@ describe("tool capability helpers", () => {
     expect(hasProjectionAction(hermes, "mcp", "save")).toBe(true);
     expect(hasProjectionAction(hermes, "ordinary_config", "save")).toBe(true);
     expect(getCertifiedGlobalRuleTarget(kiro)).toBe("");
-    expect(getCertifiedSharedSkillDirectReadDefault(kiro)).toBe(false);
     expect(listCapabilityProjections(kiro, "rules").some((projection) => (
       projection.evidence.id === "global-steering"
       && projection.sourceRole === "native_file_source"
@@ -798,14 +792,12 @@ describe("tool capability helpers", () => {
     expect(hasProjectionAction(kiro, "mcp", "save")).toBe(true);
     expect(hasProjectionAction(kiro, "ordinary_config", "save")).toBe(false);
     expect(getCertifiedGlobalRuleTarget(windsurf)).toBe("");
-    expect(getCertifiedSharedSkillDirectReadDefault(windsurf)).toBe(true);
     expect(hasProjectionAction(windsurf, "rules", "read")).toBe(true);
     expect(hasProjectionAction(windsurf, "rules", "inject")).toBe(false);
     expect(hasProjectionAction(windsurf, "skills", "install")).toBe(true);
     expect(hasProjectionAction(windsurf, "mcp", "save")).toBe(true);
     expect(hasProjectionAction(windsurf, "ordinary_config", "save")).toBe(false);
     expect(getCertifiedGlobalRuleTarget(copilot)).toBe("/Users/visual/.copilot/copilot-instructions.md");
-    expect(getCertifiedSharedSkillDirectReadDefault(copilot)).toBe(true);
     expect(hasProjectionAction(copilot, "rules", "inject")).toBe(true);
     expect(listCapabilityProjections(copilot, "rules").some((projection) => (
       projection.evidence.id === "rule-directory"
@@ -930,108 +922,9 @@ describe("tool capability helpers", () => {
     expect(getNonFileEditableGlobalRuleCapability(trae)).toBeNull();
   });
 
-  it("summarizes effective Rules and Skills capability override sources", () => {
-    const summary = summarizeEffectiveToolCapabilities(
-      { ...tool, supports_generic_skills: true },
-      {
-        codex: {
-          customGlobalRuleTarget: "/Users/visual/.codex/CUSTOM.md",
-          sharedSkillDirectRead: false,
-        },
-      }
-    );
-
-    expect(getCertifiedGlobalRuleTarget(tool)).toBe("/Users/visual/.codex/AGENTS.md");
-    expect(getCertifiedSharedSkillDirectReadDefault({ ...tool, supports_generic_skills: true })).toBe(true);
-    expect(summary.rules).toMatchObject({
-      certifiedDefaultTarget: "/Users/visual/.codex/AGENTS.md",
-      effectiveTarget: "/Users/visual/.codex/CUSTOM.md",
-      source: "user_override",
-      missingGlobalRuleTarget: false,
-    });
-    expect(summary.skills).toMatchObject({
-      certifiedDirectReadDefault: true,
-      effectiveDirectRead: false,
-      overrideValue: false,
-      source: "user_override",
-    });
-  });
-
-  it("summarizes directory-backed rule source overrides separately from Global Rule files", () => {
-    const directoryTool = {
-      id: "trae-cn",
-      capabilities: [
-        {
-          id: "user-rules",
-          kind: "rule",
-          scope: "global",
-          access: "writable",
-          format: "directory",
-          source_path: "/Users/visual/.trae-cn/user_rules",
-          source_confidence: "certified_local_product_behavior",
-          action_evidence: [
-            { action: "read", supported: true, evidence: "verified" },
-            { action: "create", supported: true, evidence: "verified" },
-            { action: "save", supported: true, evidence: "verified" },
-          ],
-        },
-      ],
-    };
-
-	    const state = summarizeRuleSourceState(directoryTool, {
-	      "trae-cn": {
-	        customRuleSourceType: "directory",
-	        customRuleSourcePath: "/Users/visual/rules",
-	        customGlobalRuleTarget: "/Users/visual/AGENTS.md",
-	      },
-	    });
-
-    expect(state).toMatchObject({
-	      sourceType: "directory",
-	      sourcePath: "/Users/visual/rules",
-	      globalRuleFile: "/Users/visual/AGENTS.md",
-	      source: "user_override",
-	      directoryTargetOutsideSource: false,
-	    });
+  it("tells a path inside a directory from one next to it", () => {
     expect(pathIsInsideDirectory("/Users/visual/rules/AGENTS.md", "/Users/visual/rules")).toBe(true);
     expect(pathIsInsideDirectory("/Users/visual/rules-outside/AGENTS.md", "/Users/visual/rules")).toBe(false);
-  });
-
-	  it("keeps directory-backed rule sources decoupled from independent Global Rule files", () => {
-	    const overrides = {
-	      codex: {
-	        customRuleSourceType: "directory",
-	        customRuleSourcePath: "/Users/visual/.codex/rules",
-        customGlobalRuleTarget: "/Users/visual/.codex-outside/AGENTS.md",
-      },
-    };
-    const state = summarizeRuleSourceState({ id: "codex", capabilities: [] }, overrides);
-    const summary = summarizeEffectiveToolCapabilities({ id: "codex", capabilities: [] }, overrides);
-
-    expect(state).toMatchObject({
-	      sourceType: "directory",
-	      sourcePath: "/Users/visual/.codex/rules",
-	      globalRuleFile: "/Users/visual/.codex-outside/AGENTS.md",
-	      directoryTargetOutsideSource: false,
-	      missingGlobalRuleTarget: false,
-	    });
-	    expect(summary.rules.effectiveTarget).toBe("/Users/visual/.codex-outside/AGENTS.md");
-	    expect(summary.rules.directoryTargetOutsideSource).toBe(false);
-	  });
-
-  it("never promotes a secondary OpenClaw workspace to the default or invents an injection target", () => {
-    const tool = {
-      id: "openclaw", default_config_dir: "/home/.openclaw/", config_dir: "/other/config",
-      capabilities: [{
-        id: "workspace-mac-rules", kind: "rule", access: "writable", format: "directory",
-        scope: "global", source_path: "/home/.openclaw/workspace-mac", source_confidence: "official_docs",
-      }],
-    };
-    expect(summarizeRuleSourceState(tool)).toMatchObject({
-      sourcePaths: ["/home/.openclaw/workspace"], globalRuleFile: "",
-    });
-    expect(summarizeRuleSourceState(tool, { openclaw: { customRuleSourcePath: "/chosen" } }))
-      .toMatchObject({ sourcePaths: ["/chosen"], certifiedRuleSourcePath: "/home/.openclaw/workspace" });
   });
 
   it("treats OpenClaw shared Skill source as certified direct read", () => {
@@ -1064,7 +957,6 @@ describe("tool capability helpers", () => {
 
     expect(sharedProjection?.exclusionReason).toBe(null);
     expect(projectionAllowsAction(sharedProjection, "view")).toBe(true);
-    expect(getCertifiedSharedSkillDirectReadDefault(openclaw)).toBe(true);
   });
 
   it("keeps certified defaults distinct from user-configured effective capabilities", () => {
@@ -1107,7 +999,8 @@ describe("tool capability helpers", () => {
     expect(projectionAllowsAction(customProjection, "save")).toBe(false);
     expect(projectionAllowsAction(customProjection, "view")).toBe(false);
     expect(getCertifiedGlobalRuleTarget(configuredTool)).toBe("/Users/visual/.codex/AGENTS.md");
-    expect(getCertifiedSharedSkillDirectReadDefault(configuredTool)).toBe(true);
+    expect(getEffectiveGlobalRuleTarget(configuredTool)).toBe("/Users/visual/.codex/CUSTOM.md");
+    expect(getEffectiveGlobalRuleTarget(tool)).toBe("/Users/visual/.codex/AGENTS.md");
   });
 
   it("keeps missing Global Rule targets explanatory without granting actions", () => {
@@ -1129,14 +1022,9 @@ describe("tool capability helpers", () => {
       ],
     };
 
-    const summary = summarizeEffectiveToolCapabilities(directoryOnlyTool, {});
     const projection = listCapabilityProjections(directoryOnlyTool, "rules")[0];
 
-    expect(summary.rules).toMatchObject({
-      effectiveTarget: "",
-      source: "missing",
-      missingGlobalRuleTarget: true,
-    });
+    expect(getEffectiveGlobalRuleTarget(directoryOnlyTool)).toBe("");
     expect(projectionAllowsAction(projection, "inject")).toBe(false);
   });
 

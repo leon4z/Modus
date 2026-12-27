@@ -39,7 +39,7 @@ pub(super) fn inspect(
     places: &Places,
 ) -> AgentContext {
     let mut context = AgentContext::default();
-    let config_path = places.file(home.join(".codex/config.toml"));
+    let config_path = places.at(home.join(".codex/config.toml"));
     let config = toml_file(&config_path).unwrap_or_else(|()| {
         for section in [
             Section::Rules,
@@ -53,7 +53,7 @@ pub(super) fn inspect(
     });
     let config = config.unwrap_or(Value::Table(Default::default()));
     rules(home, project, &config, places, &mut context);
-    let (plugins, unused) = plugins(home, &config, &mut context);
+    let (plugins, unused) = plugins(home, &config, places, &mut context);
     context.hooks = Some(hooks(
         home,
         project,
@@ -141,7 +141,7 @@ fn rules(
     let filled = |path: &Path| sources::text(path).filter(|text| !text.trim().is_empty());
     let mut used = false;
     for name in ["AGENTS.override.md", "AGENTS.md"] {
-        let path = home.join(".codex").join(name);
+        let path = places.at(home.join(".codex")).join(name);
         let Some(text) = filled(&path) else { continue };
         let mut entry = item(name, &path, Origin::Personal);
         entry.link_target = link_target(&path);
@@ -153,19 +153,12 @@ fn rules(
         used = true;
         context.rules.push(entry);
     }
-    // Codex has no folder of its own for rules. The folder and the file are the user's word.
-    let folder = places
-        .rule_folder
-        .iter()
-        .flat_map(|dir| sources::files_below(dir, 6, &|name| name.ends_with(".md")));
-    for path in places.rule_file.clone().into_iter().chain(folder) {
-        if context.rules.iter().any(|known| Path::new(&known.path) == path) {
-            continue;
-        }
-        if let Some(text) = filled(&path) {
+    if let Some(path) = &places.rule_file {
+        let listed = context.rules.iter().any(|known| Path::new(&known.path) == path);
+        if let Some(text) = filled(path).filter(|_| !listed) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let mut entry = item(name, &path, Origin::Personal);
-            entry.link_target = link_target(&path);
+            let mut entry = item(name, path, Origin::Personal);
+            entry.link_target = link_target(path);
             entry.tokens = Some(tokens(&text));
             context.rules.push(entry);
         }
@@ -288,8 +281,13 @@ impl Plugin {
 }
 
 /// Those in use, then those that are off.
-fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> (Vec<Plugin>, Vec<Plugin>) {
-    let cache = home.join(".codex/plugins/cache");
+fn plugins(
+    home: &Path,
+    config: &Value,
+    places: &Places,
+    context: &mut AgentContext,
+) -> (Vec<Plugin>, Vec<Plugin>) {
+    let cache = places.at(home.join(".codex/plugins/cache"));
     let remote: Vec<Plugin> = REMOTE_MARKETS
         .iter()
         .flat_map(|market| entries(&cache.join(market)))
@@ -297,7 +295,7 @@ fn plugins(home: &Path, config: &Value, context: &mut AgentContext) -> (Vec<Plug
         .filter_map(|(name, folder)| Plugin::open(&name, &folder))
         .collect();
     // Only its presence matters. The file holds credentials and is never read.
-    let signed_in = home.join(".codex/auth.json").is_file();
+    let signed_in = places.at(home.join(".codex/auth.json")).is_file();
     let mut plugins = Vec::new();
     let mut unused = Vec::new();
     let mut summaries = Vec::new();
@@ -398,7 +396,8 @@ fn hooks(
         found.extend(rows);
     };
 
-    let mut dirs = vec![(home.join(".codex"), Origin::Personal, None)];
+    let own = config_path.parent().unwrap_or(home).to_path_buf();
+    let mut dirs = vec![(own, Origin::Personal, None)];
     if let Some(project) = project {
         let root = project.git_root.as_deref().unwrap_or(&project.cwd);
         if root != home {
@@ -604,7 +603,7 @@ fn skills(
             }
         }
     }
-    let own = places.skills(&home.join(".codex/skills"));
+    let own = places.at(home.join(".codex/skills"));
     if places.reads_shared != Some(false) {
         skills.add_directory(shared, Origin::Shared, None, SKILL_DEPTH);
     }

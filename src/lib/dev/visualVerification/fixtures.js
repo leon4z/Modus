@@ -18,6 +18,7 @@ const fixtureTools = [
     name: "Codex",
     detected: true,
     config_dir: "/Users/visual/.codex",
+    folders: [{ default_path: "/Users/visual/.codex", path: "/Users/visual/.codex", clients: [], missing: false }],
     skills_dir: "/Users/visual/.codex/skills",
 	    capabilities: [
 	      {
@@ -91,6 +92,7 @@ const fixtureTools = [
     name: "Claude Code",
     detected: true,
     config_dir: "/Users/visual/.claude",
+    folders: [{ default_path: "/Users/visual/.claude", path: "/Users/visual/work/claude", clients: [], missing: true }],
     skills_dir: "/Users/visual/.claude/skills",
 	    capabilities: [
 	      {
@@ -198,6 +200,7 @@ const toolSelectorManyTools = [
     name: "OpenClaw",
     detected: true,
     config_dir: "/Users/visual/.openclaw",
+    folders: [{ default_path: "/Users/visual/.openclaw", path: "/Users/visual/.openclaw", clients: [], missing: false }],
     skills_dir: "/Users/visual/.openclaw/skills",
     capabilities: [
       {
@@ -236,6 +239,7 @@ const toolSelectorManyTools = [
     name: "Grok Build",
     detected: true,
     config_dir: "/Users/visual/.cursor",
+    folders: [{ default_path: "/Users/visual/.cursor", path: "/Users/visual/.cursor", clients: ["APP", "CLI"], missing: false }, { default_path: "/Users/visual/.grok", path: "/Users/visual/.grok", clients: ["CLI"], missing: false }],
     skills_dir: "/Users/visual/.cursor/skills",
     capabilities: [
       {
@@ -291,6 +295,7 @@ const toolSelectorManyTools = [
     name: "TRAE",
     detected: true,
     config_dir: "/Users/visual/.trae",
+    folders: [{ default_path: "/Users/visual/.trae", path: "/Users/visual/.trae", clients: [], missing: false }],
     skills_dir: "",
     capabilities: [
       {
@@ -1450,10 +1455,6 @@ const commandFixtures = {
     size_bytes: 160,
     modified_unix: 1_777_000_200,
   }),
-  get_tool_paths: () => ({
-    codex: { config_dir: "/Users/visual/.codex", skills_dir: "/Users/visual/.codex/skills" },
-    "claude-code": { config_dir: "/Users/visual/.claude", skills_dir: "/Users/visual/.claude/skills" },
-  }),
   get_injection_targets: () => ({
     codex: "/Users/visual/.codex/AGENTS.md",
     "claude-code": "/Users/visual/.claude/CLAUDE.md",
@@ -1464,18 +1465,10 @@ const commandFixtures = {
       trae: "/Users/visual/.trae/user_rules/AGENTS.md",
     } : {}),
   }),
-  get_tool_capability_overrides: () => getVisualVerificationState() === "settings-tools"
-    ? {
-      cursor: {
-        customGlobalRuleTarget: "/Users/visual/.cursor/CUSTOM-RULES.md",
-        sharedSkillDirectRead: true,
-      },
-      "claude-code": {
-        sharedSkillDirectRead: false,
-      },
-    }
-    : {},
-  set_tool_capability_overrides: () => true,
+  set_tool_folder: () => ({ rules: 1, skills: 6, servers: 2, configs: 2 }),
+  find_folder_sources: ({ folder } = {}) => ({
+    rule_directory: "", global_rule_file: `${folder}/AGENTS.md`, skills_dir: `${folder}/skills`, mcp_config: "", tool_config: `${folder}/settings.json`,
+  }),
   get_custom_tools: () => [],
   install_skill_v2: (args = {}) => args.dryRun === false
     ? true

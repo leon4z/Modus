@@ -51,9 +51,9 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// A settings file of the user, wherever they moved it.
-    pub fn settings(&self, path: &str) -> PathBuf {
-        self.places.file(self.home.join(path))
+    /// A file or folder of the user, wherever they keep the folder of the agent.
+    pub fn own(&self, path: &str) -> PathBuf {
+        self.places.at(self.home.join(path))
     }
 
     /// Why content of this kind from the project may not load yet.
@@ -104,7 +104,7 @@ fn gate(home: &Path, trust: Trust, project: &Project, places: &Places) -> Option
         (!known).then_some(Reason::Untrusted)
     };
     let json = |path: &str| {
-        sources::json(&places.file(home.join(path)))
+        sources::json(&places.at(home.join(path)))
             .ok()
             .flatten()
     };
@@ -119,7 +119,7 @@ fn gate(home: &Path, trust: Trust, project: &Project, places: &Places) -> Option
             trusted(&|dir| folders.iter().any(|folder| folder == dir))
         }
         Trust::Grok => {
-            let file = sources::toml_file(&home.join(".grok/trusted_folders.toml"));
+            let file = sources::toml_file(&places.at(home.join(".grok/trusted_folders.toml")));
             let file = file.ok().flatten();
             trusted(&|dir| {
                 file.as_ref()
@@ -553,7 +553,7 @@ fn hooks(scene: &Scene, plugins: &[Plugin], context: &mut AgentContext) -> Optio
         };
         for dir in folders {
             let path = match file.place {
-                Place::Home => scene.settings(file.path),
+                Place::Home => scene.own(file.path),
                 Place::Project(_) => dir.join(file.path),
             };
             let paths = if file.path.ends_with('/') {

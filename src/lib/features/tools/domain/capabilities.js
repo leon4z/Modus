@@ -9,16 +9,6 @@ export function isWorkBuddy(toolId) {
 
 const readableAccessStates = new Set(["writable", "read_only", "readable"]);
 
-/** Its two patch files apply together, so one path cannot stand in for them. @param {string} toolId */
-export function usesBoundedUserSources(toolId) {
-  return toolId === "deepseek-harness";
-}
-
-/** Several files from one folder are merged, so Settings moves the folder as a whole. @param {string} toolId */
-export function movesAsOneFolder(toolId) {
-  return toolId === "opencode" || usesBoundedUserSources(toolId);
-}
-
 /** Skill folders that take copies, but no installs or links from Modus. @param {string} toolId */
 function takesSkillCopiesOnly(toolId) {
   return toolId === "antigravity-2" || toolId === "deepseek-harness";
@@ -309,15 +299,6 @@ export function hasProjectionAction(tool, module, action) {
 }
 
 /**
- * @param {Record<string, any>} overrides
- * @param {string} toolId
- */
-export function getToolCapabilityOverride(overrides, toolId) {
-  if (!overrides || !toolId) return null;
-  return overrides[toolId] || overrides[toolId.replaceAll("-", "_")] || overrides[toolId.replaceAll("_", "-")] || null;
-}
-
-/**
  * @param {any} tool
  */
 export function getCertifiedGlobalRuleTarget(tool) {
@@ -331,25 +312,6 @@ export function getCertifiedGlobalRuleTarget(tool) {
     && Boolean(candidate.evidence?.source_path)
   ));
   return projection?.evidence?.source_path || "";
-}
-
-/**
- * @param {any} tool
- */
-export function getCertifiedSharedSkillDirectReadDefault(tool) {
-  const declaredDefault = tool?.certified_shared_skill_direct_read ?? tool?.certifiedSharedSkillDirectRead;
-  if (typeof declaredDefault === "boolean") return declaredDefault;
-  const skillProjections = listCapabilityProjections(tool, "skills")
-    .filter((projection) => projection.evidence?.source_confidence !== "user_configured");
-  const hasDirectReadProjection = skillProjections.some((projection) => (
-    projection.sourceRole === "shared_source"
-    && !projection.exclusionReason
-    && projectionAllowsAction(projection, "view")
-  ));
-  if (hasDirectReadProjection) return true;
-  if (typeof tool?.supports_generic_skills === "boolean") return tool.supports_generic_skills;
-  if (typeof tool?.supportsGenericSkills === "boolean") return tool.supportsGenericSkills;
-  return false;
 }
 
 /**
@@ -392,7 +354,7 @@ export function pathIsInsideDirectory(path, directory) {
 /**
  * @param {any} tool
  */
-function getUserConfiguredGlobalRuleTarget(tool) {
+export function getUserConfiguredGlobalRuleTarget(tool) {
   const projection = listCapabilityProjections(tool, "rules").find((candidate) => (
     candidate.sourceRole === "global_target"
     && !candidate.exclusionReason
@@ -405,128 +367,8 @@ function getUserConfiguredGlobalRuleTarget(tool) {
 /**
  * @param {any} tool
  */
-function nativeRuleSources(tool) {
-  /** @type {Map<string, string>} */
-  const directories = new Map();
-  let hasFixedFiles = false;
-  for (const candidate of listCapabilityProjections(tool, "rules")) {
-    if (candidate.sourceRole !== "native_file_source"
-      || candidate.evidence?.source_confidence === "user_configured"
-      || !projectionHasRuleSourcePath(candidate)) continue;
-    if (projectionIsDirectorySource(candidate)) {
-      if (!candidate.exclusionReason || (tool?.id === "antigravity-2" && projectionAllowsAction(candidate, "view"))) {
-        const path = capabilityPath(candidate.evidence);
-        const key = normalizedComparablePath(path);
-        if (!directories.has(key)) directories.set(key, path);
-      }
-    } else if (projectionAllowsAction(candidate, "view") || projectionAllowsAction(candidate, "save")) {
-      hasFixedFiles = true;
-    }
-  }
-  // Settings shows the default folder even if only a secondary workspace exists.
-  // Rules discovers all sources independently from the original capabilities.
-  const root = normalizedComparablePath(tool?.default_config_dir || tool?.config_dir || "");
-  if (root && tool?.id === "openclaw") {
-    return { directories: [`${root}/workspace`], hasFixedFiles };
-  }
-  if (root && tool?.id === "cursor" && directories.size) {
-    return { directories: [`${root}/rules`], hasFixedFiles };
-  }
-  return { directories: [...directories.values()], hasFixedFiles };
-}
-
-/**
- * @param {any} tool
- * @param {Record<string, any>} overrides
- */
-export function summarizeRuleSourceState(tool, overrides = {}) {
-  const override = getToolCapabilityOverride(overrides, tool?.id || "") || {};
-  const customRuleSourcePath = usesBoundedUserSources(tool?.id) ? "" : normalizedOptionalPath(
-    override.customRuleSourcePath ?? override.custom_rule_source_path
-  );
-  const certifiedGlobalRuleFile = getCertifiedGlobalRuleTarget(tool);
-  const overrideGlobalRuleFile = usesBoundedUserSources(tool?.id) && !certifiedGlobalRuleFile ? "" : normalizedOptionalPath(
-    override.customGlobalRuleTarget ?? override.custom_global_rule_target
-  ) || getUserConfiguredGlobalRuleTarget(tool);
-  const native = nativeRuleSources(tool);
-  const sourcePaths = customRuleSourcePath ? [customRuleSourcePath] : native.directories;
-  // The editor takes one path. Displaying several roots must never combine them into an override.
-  const sourcePath = sourcePaths[0] || "";
-  const sourceType = sourcePath ? "directory" : "";
-  const globalRuleFile = overrideGlobalRuleFile || certifiedGlobalRuleFile;
-  const hasUserOverride = Boolean(customRuleSourcePath || overrideGlobalRuleFile);
-
-  return {
-    supported: Boolean(sourcePath || certifiedGlobalRuleFile),
-    sourceType,
-    sourcePath,
-    sourcePaths,
-    hasFixedRuleFiles: Boolean(certifiedGlobalRuleFile || native.hasFixedFiles),
-    globalRuleFile,
-    overrideRuleSourcePath: customRuleSourcePath,
-    overrideRuleSourceType: customRuleSourcePath ? "directory" : "",
-    overrideGlobalRuleFile,
-    certifiedRuleSourcePath: native.directories[0] || "",
-    certifiedRuleSourceType: native.directories.length ? "directory" : "",
-    certifiedGlobalRuleFile,
-    source: hasUserOverride ? "user_override" : sourcePath || certifiedGlobalRuleFile ? "certified_default" : "missing",
-    missingGlobalRuleTarget: !globalRuleFile,
-    directoryTargetOutsideSource: false,
-  };
-}
-
-/**
- * @param {any} tool
- */
-function getUserConfiguredSharedSkillDirectRead(tool) {
-  const projection = listCapabilityProjections(tool, "skills").find((candidate) => (
-    candidate.evidence?.source_confidence === "user_configured"
-    && candidate.evidence?.kind === "skill"
-    && candidate.evidence?.scope === "shared"
-  ));
-  if (!projection) return null;
-  return projection.sourceRole === "shared_source"
-    && !projection.exclusionReason
-    && projectionAllowsAction(projection, "view");
-}
-
-/**
- * @param {any} tool
- * @param {Record<string, any>} overrides
- */
-export function summarizeEffectiveToolCapabilities(tool, overrides = {}) {
-  const override = getToolCapabilityOverride(overrides, tool?.id || "") || {};
-  const ruleState = summarizeRuleSourceState(tool, overrides);
-  const overrideTarget = ruleState.overrideGlobalRuleFile;
-  const certifiedDefaultTarget = ruleState.certifiedGlobalRuleFile;
-  const effectiveTarget = ruleState.globalRuleFile || certifiedDefaultTarget;
-  const explicitDirectReadOverride = override.sharedSkillDirectRead ?? override.shared_skill_direct_read;
-  const inferredDirectReadOverride = getUserConfiguredSharedSkillDirectRead(tool);
-  const hasDirectReadOverride = typeof explicitDirectReadOverride === "boolean"
-    || typeof inferredDirectReadOverride === "boolean";
-  const certifiedDirectReadDefault = getCertifiedSharedSkillDirectReadDefault(tool);
-  const effectiveDirectRead = hasDirectReadOverride
-    ? Boolean(typeof explicitDirectReadOverride === "boolean" ? explicitDirectReadOverride : inferredDirectReadOverride)
-    : certifiedDirectReadDefault;
-
-  return {
-    rules: {
-      certifiedDefaultTarget,
-      effectiveTarget,
-      overrideTarget,
-      source: ruleState.source,
-      missingGlobalRuleTarget: !effectiveTarget,
-      ruleSourceType: ruleState.sourceType,
-      ruleSourcePath: ruleState.sourcePath,
-      directoryTargetOutsideSource: ruleState.directoryTargetOutsideSource,
-    },
-    skills: {
-      certifiedDirectReadDefault,
-      effectiveDirectRead,
-      overrideValue: hasDirectReadOverride ? effectiveDirectRead : null,
-      source: hasDirectReadOverride ? "user_override" : "certified_default",
-    },
-  };
+export function getEffectiveGlobalRuleTarget(tool) {
+  return getUserConfiguredGlobalRuleTarget(tool) || getCertifiedGlobalRuleTarget(tool);
 }
 
 /**
@@ -652,7 +494,7 @@ export function getRulePromptDecision(tool, input = {}) {
   const hasEffectiveTargetInput = Object.prototype.hasOwnProperty.call(input, "effectiveGlobalRuleTarget");
   const effectiveTarget = hasEffectiveTargetInput
     ? normalizedOptionalPath(input.effectiveGlobalRuleTarget)
-    : summarizeEffectiveToolCapabilities(tool, {}).rules.effectiveTarget;
+    : getEffectiveGlobalRuleTarget(tool);
 
   if (context === "global_rule_settings" || context === "global_rules") {
     if (input.hasUnavailableCustomGlobalRuleTarget) {

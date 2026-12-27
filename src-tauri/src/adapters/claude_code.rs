@@ -2,7 +2,7 @@
 
 use super::{adapter_can_write_path, discover_rule_sources_for_adapter, RuleSource, ToolAdapter};
 use crate::platform::tool_adapters::declared::{directory_diagnostics, file_diagnostics};
-use crate::platform::tool_adapters::{command_exists, ToolPresence};
+use crate::platform::tool_adapters::{command_exists, Folders, ToolPresence};
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapability, ToolCapabilityAccess, ToolCapabilityAction,
     ToolCapabilityActionEvidence, ToolCapabilityFormat, ToolCapabilityKind, ToolCapabilityScope,
@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 
 pub struct ClaudeCodeAdapter {
     home: PathBuf,
+    folders: Folders,
 }
 
 impl ClaudeCodeAdapter {
     pub fn new(home: PathBuf) -> Self {
-        Self { home }
+        Self { home, folders: Folders::default() }
     }
 
     fn definition(&self) -> &'static ToolDefinition {
@@ -30,7 +31,7 @@ fn claude_code_presence(cli_detected: bool) -> ToolPresence {
     ToolPresence::from_presence(false, cli_detected)
 }
 
-fn capabilities(home: &Path) -> Vec<ToolCapability> {
+fn capabilities(dir: &Path, state: &Path) -> Vec<ToolCapability> {
     vec![
         capability(
             "global-rule",
@@ -38,7 +39,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::Markdown,
-            home.join(".claude/CLAUDE.md"),
+            dir.join("CLAUDE.md"),
             "CLAUDE.md",
             file_diagnostics(),
             "Claude Code loads the user-level CLAUDE.md memory file as instructions.",
@@ -62,7 +63,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::Directory,
-            home.join(".claude/rules"),
+            dir.join("rules"),
             "Rules directory",
             directory_diagnostics(),
             "Claude Code loads user-level markdown rule files from ~/.claude/rules.",
@@ -86,7 +87,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Tool,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::SkillDirectory,
-            home.join(".claude/skills"),
+            dir.join("skills"),
             "Dedicated Skills",
             directory_diagnostics(),
             "Claude Code discovers personal Skills from ~/.claude/skills; shared ~/.agents/skills direct-read was not verified.",
@@ -112,7 +113,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::Json,
-            home.join(".claude/settings.json"),
+            dir.join("settings.json"),
             "Settings",
             file_diagnostics(),
             "Claude Code user settings live at ~/.claude/settings.json; Rules, Skills, and MCP remain separate capability rows.",
@@ -134,7 +135,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::Json,
-            home.join(".claude.json"),
+            state.to_path_buf(),
             "MCP configuration",
             file_diagnostics(),
             "Claude Code user-scope MCP configuration is stored in ~/.claude.json; this does not certify MCP server lifecycle or connectivity.",
@@ -195,7 +196,15 @@ impl ToolAdapter for ClaudeCodeAdapter {
     }
 
     fn config_dir(&self) -> PathBuf {
+        self.folders.path(&self.default_config_dir())
+    }
+
+    fn default_config_dir(&self) -> PathBuf {
         self.definition().config_dir.resolve_path(&self.home)
+    }
+
+    fn follow_folders(&mut self, folders: Folders) {
+        self.folders = folders;
     }
 
     fn detect(&self) -> bool {
@@ -222,7 +231,7 @@ impl ToolAdapter for ClaudeCodeAdapter {
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
-        Some(self.home.join(".claude/skills"))
+        Some(self.folders.usable(&self.default_config_dir())?.join("skills"))
     }
 
     fn allow_external_generic_symlink(&self) -> bool {
@@ -230,7 +239,10 @@ impl ToolAdapter for ClaudeCodeAdapter {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        capabilities(&self.home)
+        let Some(dir) = self.folders.usable(&self.default_config_dir()) else {
+            return vec![];
+        };
+        capabilities(&dir, &self.folders.path(&self.home.join(".claude.json")))
     }
 }
 

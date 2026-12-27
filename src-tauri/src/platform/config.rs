@@ -24,6 +24,9 @@ pub struct AppConfig {
     pub injection_targets: HashMap<String, String>,
     #[serde(default)]
     pub tool_paths: HashMap<String, ToolPaths>,
+    /// Where the user keeps the folders of a built-in agent, by built-in location.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub tool_folders: HashMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     pub custom_tools: Vec<CustomTool>,
     #[serde(default)]
@@ -230,9 +233,6 @@ pub struct ToolCapabilityOverrides {
     pub custom_rule_source_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_global_rule_target: Option<String>,
-    /// Where the MCP and config files of a built-in agent are, by built-in location.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub custom_files: BTreeMap<String, String>,
     /// These two describe an agent the user added. They come from `CustomTool` and are never saved here.
     #[serde(skip)]
     pub custom_mcp_config_path: Option<String>,
@@ -273,7 +273,6 @@ impl ToolCapabilityOverrides {
                 .map(str::trim)
                 .unwrap_or("")
                 .is_empty()
-            && self.custom_files.is_empty()
             && self.shared_skill_direct_read.is_none()
     }
 
@@ -398,6 +397,7 @@ pub fn default_config() -> AppConfig {
         replaced_rule_hashes: vec![],
         injection_targets: HashMap::new(),
         tool_paths: HashMap::new(),
+        tool_folders: HashMap::new(),
         custom_tools: vec![],
         managed_tools: vec![],
         handled_new_tool_ids: vec![],
@@ -487,49 +487,6 @@ fn walk_dir_recursive(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
 /// Public wrapper for use by other modules.
 pub fn walk_dir_recursive_pub(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
     walk_dir_recursive(dir)
-}
-
-pub fn resolved_skills_dir_with_config(
-    config: &AppConfig,
-    tool_id: &str,
-    adapter_skills_dir: &str,
-) -> String {
-    let raw = if let Some(tp) = config.tool_paths.get(tool_id) {
-        let s = tp.skills_dir.trim();
-        if !s.is_empty() {
-            s.to_string()
-        } else {
-            adapter_skills_dir.to_string()
-        }
-    } else {
-        adapter_skills_dir.to_string()
-    };
-    shellexpand::tilde(&raw).to_string()
-}
-
-pub fn resolved_config_dir_with_config(
-    config: &AppConfig,
-    tool_id: &str,
-    adapter_config_dir: &str,
-) -> String {
-    let raw = if let Some(tp) = config.tool_paths.get(tool_id) {
-        let s = tp.config_dir.trim();
-        if !s.is_empty() {
-            s.to_string()
-        } else {
-            adapter_config_dir.to_string()
-        }
-    } else {
-        adapter_config_dir.to_string()
-    };
-    shellexpand::tilde(&raw).to_string()
-}
-
-/// Effective per-tool skills directory for filesystem scans: uses `tool_paths.skills_dir` when
-/// non-empty, otherwise the adapter default from detection. Tilde-expanded.
-pub fn resolved_skills_dir(tool_id: &str, adapter_skills_dir: &str) -> String {
-    let config = load_config();
-    resolved_skills_dir_with_config(&config, tool_id, adapter_skills_dir)
 }
 
 /// Load config from a specific path. Returns default config if file is missing or invalid.
@@ -715,15 +672,20 @@ mod tests {
                 custom_rule_source_type: Some("single_file".to_string()),
                 custom_rule_source_path: Some("/tmp/CLAUDE.md".to_string()),
                 custom_global_rule_target: Some("/tmp/CLAUDE.md".to_string()),
-                custom_files: [("/a/mcp.json".into(), "/tmp/mcp.json".into())].into(),
                 shared_skill_direct_read: Some(false),
                 ..Default::default()
             },
         );
 
+        config.tool_folders.insert(
+            "codex".into(),
+            [("/a/.codex".to_string(), "/b/codex".to_string())].into(),
+        );
+
         save_config_to(&config, &path).unwrap();
         let loaded = load_config_from(&path);
 
+        assert_eq!(loaded.tool_folders, config.tool_folders);
         assert!(loaded.initialized);
         assert!(loaded.skills_page_visited);
         assert!(loaded.skill_local_inventory.initialized);
@@ -779,13 +741,6 @@ mod tests {
                 .get("claude-code")
                 .and_then(|overrides| overrides.custom_global_rule_target.as_deref()),
             Some("/tmp/CLAUDE.md")
-        );
-        assert_eq!(
-            loaded
-                .tool_capability_overrides
-                .get("claude-code")
-                .and_then(|overrides| overrides.custom_files.get("/a/mcp.json")),
-            Some(&"/tmp/mcp.json".to_string())
         );
         assert_eq!(
             loaded
@@ -1059,71 +1014,5 @@ mod tests {
         let h2 = compute_skill_hash(&skill).unwrap();
 
         assert_ne!(h1, h2);
-    }
-
-    #[test]
-    fn resolved_skills_dir_with_config_prefers_override_when_present() {
-        let mut config = default_config();
-        config.tool_paths.insert(
-            "codex".to_string(),
-            ToolPaths {
-                config_dir: String::new(),
-                skills_dir: "~/custom-codex-skills".to_string(),
-            },
-        );
-
-        let resolved = resolved_skills_dir_with_config(&config, "codex", "/default/codex-skills");
-
-        assert!(resolved.ends_with("/custom-codex-skills"));
-        assert_ne!(resolved, "/default/codex-skills");
-    }
-
-    #[test]
-    fn resolved_skills_dir_with_config_falls_back_to_adapter_default_when_override_blank() {
-        let mut config = default_config();
-        config.tool_paths.insert(
-            "codex".to_string(),
-            ToolPaths {
-                config_dir: String::new(),
-                skills_dir: "   ".to_string(),
-            },
-        );
-
-        let resolved = resolved_skills_dir_with_config(&config, "codex", "/default/codex-skills");
-
-        assert_eq!(resolved, "/default/codex-skills");
-    }
-
-    #[test]
-    fn resolved_config_dir_with_config_prefers_override_when_present() {
-        let mut config = default_config();
-        config.tool_paths.insert(
-            "codex".to_string(),
-            ToolPaths {
-                config_dir: "~/custom-codex-config".to_string(),
-                skills_dir: String::new(),
-            },
-        );
-
-        let resolved = resolved_config_dir_with_config(&config, "codex", "/default/codex");
-
-        assert!(resolved.ends_with("/custom-codex-config"));
-        assert_ne!(resolved, "/default/codex");
-    }
-
-    #[test]
-    fn resolved_config_dir_with_config_falls_back_to_adapter_default_when_override_blank() {
-        let mut config = default_config();
-        config.tool_paths.insert(
-            "codex".to_string(),
-            ToolPaths {
-                config_dir: "   ".to_string(),
-                skills_dir: String::new(),
-            },
-        );
-
-        let resolved = resolved_config_dir_with_config(&config, "codex", "/default/codex");
-
-        assert_eq!(resolved, "/default/codex");
     }
 }

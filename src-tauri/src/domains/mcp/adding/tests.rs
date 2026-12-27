@@ -1,6 +1,6 @@
 // Purpose: Check what adding and removing an MCP server writes for every built-in tool.
 use super::*;
-use crate::adapters::{ToolCapabilityFormat, ToolCapabilityKind};
+use crate::adapters::ToolCapabilityFormat;
 use crate::platform::tool_capabilities::effective_capabilities::resolve_effective_capabilities;
 use serde_json::json;
 
@@ -386,47 +386,3 @@ fn a_previewed_entry_starts_at_the_margin() {
     assert_eq!(outdented("\n[a]\nurl = \"x\"\n"), "[a]\nurl = \"x\"");
 }
 
-#[test]
-fn a_settings_file_in_another_place_gets_servers_where_the_agent_reads_them() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path();
-    type Create = fn(&std::path::Path) -> Box<dyn crate::adapters::ToolAdapter>;
-    let cases: [(&str, Create, &str, &str, &str); 4] = [
-        ("openclaw", |home| Box::new(crate::adapters::openclaw::OpenClawAdapter::new(home.into())),
-            "a.json", "{\n  // mine\n  \"agents\": {}\n}", "mcp.servers"),
-        ("zcode", crate::adapters::zcode::create, "z.json", "{}", "mcp.servers"),
-        ("hermes-agent", crate::adapters::hermes_agent::create, "h.yaml", "model: x\n", "mcp_servers"),
-        ("codex", |home| Box::new(crate::adapters::codex::CodexAdapter::new(home.into())),
-            "c.toml", "model = 'x'\n", "mcp_servers"),
-    ];
-    for (id, create, name, text, section) in cases {
-        let file = path.join(name).to_string_lossy().to_string();
-        std::fs::write(&file, text).unwrap();
-        let mut config = AppConfig::default();
-        let defaults = create(path).capabilities();
-        let own = defaults.iter()
-            .find(|cap| cap.kind == ToolCapabilityKind::OrdinaryConfig).unwrap();
-        config.tool_capability_overrides.entry(id.into()).or_default()
-            .custom_files.insert(own.source_path.clone(), file.clone());
-        let effective = resolve_effective_capabilities(id, &defaults, &config);
-        let custom: Vec<_> = effective
-            .iter()
-            .filter(|cap| cap.source_path.starts_with(&file))
-            .collect();
-        assert_eq!(custom.len(), 2, "{id}");
-        assert_eq!(custom[0].format, custom[1].format, "{id}");
-        let mcp = custom.iter().find(|cap| cap.kind == ToolCapabilityKind::Mcp).unwrap();
-        let entry = json!({ "command": "x" });
-        let saved = entries::insert(mcp, text, "web", &entry).unwrap();
-        let mut value: serde_json::Value = match custom[0].format {
-            ToolCapabilityFormat::Toml => toml::from_str(&saved).unwrap(),
-            ToolCapabilityFormat::Yaml => serde_yaml::from_str(&saved).unwrap(),
-            _ => crate::platform::tool_capabilities::parse_json_value_for_format(
-                &ToolCapabilityFormat::Jsonc, &saved).unwrap(),
-        };
-        for key in section.split('.') {
-            value = value[key].take();
-        }
-        assert_eq!(value["web"]["command"], "x", "{id}: {saved}");
-    }
-}

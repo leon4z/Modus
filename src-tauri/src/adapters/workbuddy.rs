@@ -22,6 +22,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
 pub(super) fn desktop(home: &Path, id: &str, bundle_id: &'static str) -> Box<dyn ToolAdapter> {
     let definition = registry::definition(id).expect("missing WorkBuddy catalog definition");
     let root = definition.config_dir.resolve_path(home);
+    let built_in = root.clone();
     Box::new(
         DeclaredToolAdapter::new(
             definition.id,
@@ -30,7 +31,7 @@ pub(super) fn desktop(home: &Path, id: &str, bundle_id: &'static str) -> Box<dyn
             root.clone(),
             capabilities(&root),
         )
-        .with_existing_rules(rule_files)
+        .with_existing_rules(move |root| rule_files(&built_in, root))
         .with_skills_dir(root.join("skills"))
         .with_mac_app(home, bundle_id, None),
     )
@@ -65,12 +66,13 @@ fn valid_id(id: &str) -> bool {
 // The desktop first-screen snapshot follows account switches. A cache miss can
 // also mean expiration or a write in progress. Only an explicit logout selects
 // the device. Inspect file metadata only in auth/, never the session contents.
-pub(crate) fn default_soul(root: &Path) -> Option<PathBuf> {
+// `built_in` is the default place of `root`, which tells the two editions apart.
+pub(crate) fn default_soul(built_in: &Path, root: &Path) -> Option<PathBuf> {
     let snapshot = root.join("storage/skeleton/account-snapshot.json");
     // The international desktop stores its own marker in CodeBuddyExtension's
     // shared auth directory. Never fall back to the domestic profile there.
-    let session_path = if root.file_name().is_some_and(|name| name == ".workbuddy-ai") {
-        root.parent()?.join("Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info")
+    let session_path = if built_in.file_name().is_some_and(|name| name == ".workbuddy-ai") {
+        built_in.parent()?.join("Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info")
     } else {
         root.join("auth/workbuddy-desktop.info")
     };
@@ -139,8 +141,8 @@ pub(crate) fn default_soul(root: &Path) -> Option<PathBuf> {
     }
 }
 
-pub(crate) fn check_default(root: &Path, expected: &Path) -> Result<(), String> {
-    if default_soul(root).as_deref() != Some(expected) {
+pub(crate) fn check_default(built_in: &Path, root: &Path, expected: &Path) -> Result<(), String> {
+    if default_soul(built_in, root).as_deref() != Some(expected) {
         return Err(crate::platform::config_writeback::STALE_EDIT.into());
     }
     Ok(())
@@ -167,12 +169,12 @@ fn soul_rule(path: &Path) -> ToolCapability {
     rule
 }
 
-fn rule_files(root: &Path) -> Vec<ToolCapability> {
+fn rule_files(built_in: &Path, root: &Path) -> Vec<ToolCapability> {
     let mut rules = Vec::new();
     if !Snapshot::is_direct(root) {
         return rules;
     }
-    let active = default_soul(root);
+    let active = default_soul(built_in, root);
     let device = root.join("SOUL.md");
     if active.as_ref() == Some(&device) {
         rules.push(soul_rule(&device));

@@ -6,7 +6,6 @@ use crate::domains::agents::{overview, Overview};
 use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
-use crate::platform::tool_catalog::registry::uses_bounded_user_sources;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -23,21 +22,17 @@ fn custom_path_missing(tool: &DetectedTool, config: &app_config::AppConfig) -> b
         .custom_tools
         .iter()
         .any(|custom| custom.id == tool.id);
-    let overrides = config
-        .tool_capability_overrides
-        .get(&tool.id)
-        .filter(|_| !uses_bounded_user_sources(&tool.id));
-    let chosen = |path: fn(&app_config::ToolCapabilityOverrides) -> Option<String>| {
-        is_custom_tool || overrides.and_then(path).is_some()
-    };
-    let moved = |path: &str, default: &str| is_custom_tool || path != default;
-    missing(tool.primary_config_health)
-        && moved(&tool.primary_config_dir, &tool.default_primary_config_dir)
-        || missing(tool.primary_skills_health) && moved(&tool.skills_dir, &tool.default_skills_dir)
-        || missing(tool.rule_directory_health)
-            && chosen(app_config::ToolCapabilityOverrides::normalized_rule_source_path)
-        || is_custom_tool && (missing(tool.mcp_config_health) || missing(tool.tool_config_health))
-        || tool.moved_files.iter().any(|file| missing(file.health))
+    tool.folders.iter().any(|folder| folder.missing)
+        || is_custom_tool
+            && [
+                tool.primary_config_health,
+                tool.primary_skills_health,
+                tool.rule_directory_health,
+                tool.mcp_config_health,
+                tool.tool_config_health,
+            ]
+            .into_iter()
+            .any(missing)
 }
 
 pub(crate) fn get_dashboard_for_config(
@@ -505,93 +500,31 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_reports_paths_the_user_chose_that_do_not_exist() {
+    fn dashboard_reports_a_chosen_folder_that_is_gone() {
         let tmp = tempfile::tempdir().unwrap();
         let gone = tmp.path().join("gone").to_string_lossy().to_string();
-        let chosen = gone.clone();
-        let registry =
-            ToolRegistry::from_adapters_for_tests(vec![Box::new(DashboardHealthAdapter {
-                id: "tool-a",
-                detected: true,
-                config_dir: tmp.path().join("missing-config"),
-            })]);
-        let missing = |change: &dyn Fn(&mut app_config::AppConfig)| {
+        let pi = || crate::adapters::pi_agent::create(tmp.path());
+        let missing = |registry: &ToolRegistry, change: &dyn Fn(&mut app_config::AppConfig)| {
             let mut config = app_config::default_config();
             config.initialized = true;
-            config.managed_tools = vec!["tool-a".to_string()];
+            config.managed_tools = vec!["pi-agent".into(), "mine".into()];
             change(&mut config);
-            get_dashboard_for_config(&registry, &config).tools[0].custom_path_missing
+            let tools = get_dashboard_for_config(registry, &config).tools;
+            tools.iter().any(|tool| tool.custom_path_missing)
         };
-        let with = |overrides: app_config::ToolCapabilityOverrides| {
-            missing(&|config| {
-                config
-                    .tool_capability_overrides
-                    .insert("tool-a".into(), overrides.clone());
-            })
-        };
-
-        assert!(with(app_config::ToolCapabilityOverrides {
-            custom_rule_source_type: Some("directory".into()),
-            custom_rule_source_path: Some(gone.clone()),
-            ..Default::default()
+        let untouched = ToolRegistry::for_moved_test(pi(), tmp.path(), &[]);
+        let moved = ToolRegistry::for_moved_test(pi(), tmp.path(), &[(".pi/agent", "gone")]);
+        assert!(!missing(&untouched, &|_| {}));
+        assert!(missing(&moved, &|_| {}));
+        // Modus creates the global rule file when it syncs the rule.
+        assert!(!missing(&untouched, &|config| {
+            config.tool_capability_overrides.entry("pi-agent".into()).or_default()
+                .custom_global_rule_target = Some(gone.clone());
         }));
-        assert!(!with(app_config::ToolCapabilityOverrides {
-            custom_global_rule_target: Some(gone.clone()),
-            ..Default::default()
+        assert!(missing(&untouched, &|config| {
+            let tool = serde_json::json!({ "id": "mine", "name": "Mine", "mcp_config": gone });
+            config.custom_tools = vec![serde_json::from_value(tool).unwrap()];
         }));
-        for (config_dir, skills_dir) in [(gone.clone(), String::new()), (String::new(), gone)] {
-            assert!(missing(&|config| {
-                config.tool_paths.insert(
-                    "tool-a".into(),
-                    app_config::ToolPaths {
-                        config_dir: config_dir.clone(),
-                        skills_dir: skills_dir.clone(),
-                    },
-                );
-            }));
-        }
-
-        let registry =
-            ToolRegistry::for_config_test(crate::adapters::pi_agent::create(tmp.path()), true);
-        let mut config = app_config::default_config();
-        config.initialized = true;
-        config.managed_tools = vec!["pi-agent".to_string()];
-        let default = tmp.path().join(".pi/agent/mcp.json");
-        config.tool_capability_overrides.entry("pi-agent".into()).or_default()
-            .custom_files.insert(default.to_string_lossy().into_owned(), chosen);
-        assert!(get_dashboard_for_config(&registry, &config).tools[0].custom_path_missing);
-    }
-
-    #[test]
-    fn dashboard_uses_user_config_dir_override_for_primary_config_health() {
-        let tmp = tempfile::tempdir().unwrap();
-        let override_config = tmp.path().join("override-config");
-        std::fs::create_dir_all(&override_config).unwrap();
-        let registry =
-            ToolRegistry::from_adapters_for_tests(vec![Box::new(DashboardHealthAdapter {
-                id: "tool-a",
-                detected: true,
-                config_dir: tmp.path().join("default-missing-config"),
-            })]);
-        let mut config = app_config::default_config();
-        config.initialized = true;
-        config.managed_tools = vec!["tool-a".to_string()];
-        config.tool_paths.insert(
-            "tool-a".to_string(),
-            app_config::ToolPaths {
-                config_dir: override_config.to_string_lossy().to_string(),
-                skills_dir: String::new(),
-            },
-        );
-
-        let dashboard = get_dashboard_for_config(&registry, &config);
-
-        assert_eq!(dashboard.tools.len(), 1);
-        assert_eq!(
-            dashboard.tools[0].primary_config_health,
-            PrimaryConfigHealth::Ok
-        );
-        assert_eq!(dashboard.detected_count, 1);
     }
 
     #[test]

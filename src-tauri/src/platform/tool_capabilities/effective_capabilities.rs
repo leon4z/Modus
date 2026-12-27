@@ -7,7 +7,7 @@ use super::{
 };
 use crate::platform::config::{AppConfig, ToolCapabilityOverrides};
 use crate::platform::tool_catalog::availability::{self, ProtectedSources};
-use crate::platform::tool_catalog::registry::is_trae_desktop;
+use crate::platform::tool_catalog::registry::{self, is_trae_desktop};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -66,36 +66,40 @@ pub(crate) fn resolve_capability_layers<'a>(
             }
         }
     }
-    let mut capabilities = defaults.to_vec();
-    let bounded = crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical_tool_id);
-
-    if let Some(overrides) = overrides {
-        if !bounded || capabilities.iter().any(|capability| {
-            capability.scope == ToolCapabilityScope::Shared && capability.is_readable()
-        }) {
-            apply_shared_skill_override(&mut capabilities, overrides);
+    if canonical_tool_id == "hermes-agent" && hermes_reads_shared_skills(base_capabilities, protected) {
+        for shared in defaults.to_mut().iter_mut().filter(|cap| cap.id == "shared-skills") {
+            shared.access = ToolCapabilityAccess::ReadOnly;
+            shared.action_evidence = super::runtime_action_gates(
+                "Hermes Agent skills.external_dirs",
+                "~/.hermes/config.yaml#skills.external_dirs",
+                &[ToolCapabilityAction::View, ToolCapabilityAction::Read, ToolCapabilityAction::Diagnose],
+            );
         }
-        if bounded {
-            if let Some(target) = overrides.normalized_global_rule_target()
-                .filter(|_| capabilities.iter().any(|capability| {
-                    capability.id == "global-rules" && capability.has_supported_action(&ToolCapabilityAction::Inject)
-                }))
-            {
-                capabilities.push(user_configured_global_rule_target(target));
-            }
-        } else {
-            apply_rule_source_override(&mut capabilities, overrides, &canonical_tool_id);
+    }
+    let mut capabilities = defaults.to_vec();
+
+    if registry::definition(&canonical_tool_id).is_some() {
+        // Settings only moves the folders of a built-in agent, which its adapter already did.
+        // The Rules page can still name another global rule file.
+        let bounded = registry::uses_bounded_user_sources(&canonical_tool_id);
+        if let Some(target) = overrides
+            .and_then(ToolCapabilityOverrides::normalized_global_rule_target)
+            .filter(|_| !bounded || capabilities.iter().any(|capability| {
+                capability.id == "global-rules" && capability.has_supported_action(&ToolCapabilityAction::Inject)
+            }))
+        {
+            capabilities.push(user_configured_global_rule_target(target));
+        }
+    } else {
+        if let Some(overrides) = overrides {
+            apply_shared_skill_override(&mut capabilities, overrides);
+            apply_rule_source_override(&mut capabilities, overrides);
             apply_mcp_config_override(&mut capabilities, overrides);
             apply_tool_config_override(&mut capabilities, overrides);
         }
-        if !crate::platform::tool_catalog::registry::moves_as_one_folder(&canonical_tool_id) {
-            move_files(&mut capabilities, overrides);
+        if let Some(skill_dir) = normalized_custom_tool_skill_dir(config, &canonical_tool_id) {
+            apply_tool_skill_directory_override(&mut capabilities, skill_dir);
         }
-    }
-    if let Some(skill_dir) =
-        normalized_custom_tool_skill_dir(config, &canonical_tool_id).filter(|_| !bounded)
-    {
-        apply_tool_skill_directory_override(&mut capabilities, skill_dir, &canonical_tool_id);
     }
 
     retain_available_sources(&mut capabilities, protected);
@@ -124,6 +128,33 @@ fn kiro_uses_local_v3(
             settings.is_object() && settings.get("chat.agentEngine").is_none_or(|v| v == "v3")
         }),
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+// Hermes Agent reads shared Skills only when its own settings name that folder.
+fn hermes_reads_shared_skills(capabilities: &[ToolCapability], protected: &ProtectedSources) -> bool {
+    let source = |id: &str| capabilities.iter().find(|cap| cap.id == id);
+    let (Some(shared), Some(settings)) = (source("shared-skills"), source("mcp-config")) else {
+        return false;
+    };
+    let path = Path::new(split_section(&settings.source_path).0);
+    if protected.blocks(path, false) || !path.is_file() {
+        return false;
+    }
+    let settings = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_yaml::from_str::<serde_yaml::Value>(&raw).ok());
+    let Some(dirs) = settings.as_ref().and_then(|value| value.get("skills")?.get("external_dirs")) else {
+        return false;
+    };
+    let is_shared = |dir: &str| {
+        super::normalized_path(Path::new(shellexpand::tilde(dir.trim()).as_ref()))
+            == super::normalized_path(Path::new(&shared.source_path))
+    };
+    match dirs {
+        serde_yaml::Value::String(dir) => is_shared(dir),
+        serde_yaml::Value::Sequence(dirs) => dirs.iter().filter_map(|dir| dir.as_str()).any(is_shared),
+        _ => false,
     }
 }
 
@@ -164,18 +195,6 @@ pub(crate) fn retain_available_sources(
     });
 }
 
-/// Another location for a built-in source of Antigravity. What Modus may do there stays the same.
-fn antigravity_source_at(
-    capabilities: &[ToolCapability],
-    id: &str,
-    source_path: String,
-) -> Option<ToolCapability> {
-    let mut source = capabilities.iter().find(|cap| cap.id == id)?.clone();
-    source.source_path = source_path;
-    source.source_confidence = ToolCapabilitySourceConfidence::UserConfigured;
-    Some(source)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RuleSourceOverride {
     Directory(String),
@@ -184,18 +203,11 @@ enum RuleSourceOverride {
 fn apply_rule_source_override(
     capabilities: &mut Vec<ToolCapability>,
     overrides: &ToolCapabilityOverrides,
-    tool_id: &str,
 ) {
     if let Some(source) = normalized_rule_source_override(overrides) {
         match source {
             RuleSourceOverride::Directory(directory) => {
-                let mut custom = user_configured_rule_source_directory(directory);
-                if tool_id == "antigravity-2" {
-                    if let Some(own) = capabilities.iter().find(|cap| cap.id == "direct-rule-files") {
-                        custom.action_evidence = own.action_evidence.clone();
-                    }
-                }
-                capabilities.push(custom);
+                capabilities.push(user_configured_rule_source_directory(directory));
             }
         }
     }
@@ -232,21 +244,11 @@ fn normalized_custom_tool_skill_dir(config: &AppConfig, tool_id: &str) -> Option
 fn apply_tool_skill_directory_override(
     capabilities: &mut Vec<ToolCapability>,
     source_path: String,
-    tool_id: &str,
 ) {
-    if tool_id == "antigravity-2" {
-        // Its other two folders belong to the command line and stay where they are.
-        if let Some(source) = antigravity_source_at(capabilities, "skills", source_path.clone()) {
-            capabilities.retain(|cap| cap.id != "skills");
-            capabilities.insert(0, source);
-            return;
-        }
-    }
     let mut found = false;
     for capability in capabilities.iter_mut().filter(|capability| {
         capability.kind == ToolCapabilityKind::Skill
             && capability.scope == ToolCapabilityScope::Tool
-            && capability.id != "trae-cli-skills"
             && capability.format == ToolCapabilityFormat::SkillDirectory
             && capability.supporting_sources.is_empty()
     }) {
@@ -256,31 +258,6 @@ fn apply_tool_skill_directory_override(
     if !found {
         capabilities.insert(0, user_configured_tool_skill_directory(source_path));
     }
-}
-
-/// Every source in a file moves with it and keeps its format, section and allowed actions.
-fn move_files(capabilities: &mut [ToolCapability], overrides: &ToolCapabilityOverrides) {
-    for capability in capabilities.iter_mut().filter(|cap| is_movable_file(cap)) {
-        let (file, section) = split_section(&capability.source_path);
-        let Some(chosen) = overrides.custom_files.get(file) else {
-            continue;
-        };
-        capability.source_path = format!("{}{section}", split_section(chosen).0);
-        capability.source_confidence = ToolCapabilitySourceConfidence::UserConfigured;
-    }
-}
-
-fn is_movable_file(capability: &ToolCapability) -> bool {
-    matches!(capability.kind, ToolCapabilityKind::Mcp | ToolCapabilityKind::OrdinaryConfig)
-        && capability.scope == ToolCapabilityScope::Global
-        && capability.access == ToolCapabilityAccess::Writable
-        && matches!(
-            capability.format,
-            ToolCapabilityFormat::Json
-                | ToolCapabilityFormat::Jsonc
-                | ToolCapabilityFormat::Toml
-                | ToolCapabilityFormat::Yaml
-        )
 }
 
 /// The file, and the rest starting at `#`.
@@ -613,7 +590,7 @@ mod tests {
             ..Default::default()
         };
         let mut capabilities = vec![];
-        apply_rule_source_override(&mut capabilities, &overrides, "codex");
+        apply_rule_source_override(&mut capabilities, &overrides);
         let source = &capabilities[0];
         let root = super::super::capability_declared_source_path(source).unwrap();
         assert!(root.is_absolute());
@@ -640,6 +617,32 @@ mod tests {
         assert!(read(true));
         std::fs::write(&file, "{").unwrap();
         assert!(!read(true));
+    }
+
+    #[test]
+    fn hermes_reads_shared_skills_only_when_its_settings_name_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let adapter = crate::adapters::hermes_agent::create(tmp.path());
+        let reads = || {
+            let effective = resolve_effective_capabilities(
+                "hermes-agent", &adapter.capabilities(), &AppConfig::default());
+            let shared = effective.iter().find(|cap| cap.id == "shared-skills").unwrap();
+            shared.is_readable() && shared.has_supported_action(&ToolCapabilityAction::View)
+        };
+        let shared = crate::platform::env::generic_skills_dir().display().to_string();
+        let file = tmp.path().join(".hermes/config.yaml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        assert!(!reads());
+        for (text, expected) in [
+            (format!("skills:\n  external_dirs:\n    - /other\n    - {shared}/\n"), true),
+            (format!("skills:\n  external_dirs: {shared}\n"), true),
+            ("skills:\n  external_dirs: [/other]\n".into(), false),
+            ("skills: {}\n".into(), false),
+            ("skills: [".into(), false),
+        ] {
+            std::fs::write(&file, &text).unwrap();
+            assert_eq!(reads(), expected, "{text}");
+        }
     }
 
     #[test]
@@ -793,7 +796,7 @@ mod tests {
     fn user_configured_directory_rule_source_and_global_target_project_independently() {
         let base = vec![rule_capability()];
         let config = config_with_override(
-            "codex",
+            "my-agent",
             ToolCapabilityOverrides {
                 custom_rule_source_type: Some("directory".to_string()),
                 custom_rule_source_path: Some("/tmp/codex/rules".to_string()),
@@ -803,9 +806,9 @@ mod tests {
             },
         );
 
-        let effective = resolve_effective_capabilities("codex", &base, &config);
+        let effective = resolve_effective_capabilities("my-agent", &base, &config);
         let rule_projections =
-            project_capabilities("codex", ToolCapabilityModule::Rules, &effective);
+            project_capabilities("my-agent", ToolCapabilityModule::Rules, &effective);
 
         let directory_projection = rule_projections
             .iter()
@@ -833,7 +836,7 @@ mod tests {
     #[test]
     fn user_configured_directory_rule_source_does_not_constrain_global_target() {
         let config = config_with_override(
-            "codex",
+            "my-agent",
             ToolCapabilityOverrides {
                 custom_rule_source_type: Some("directory".to_string()),
                 custom_rule_source_path: Some("/tmp/codex/rules".to_string()),
@@ -843,7 +846,7 @@ mod tests {
             },
         );
 
-        let effective = resolve_effective_capabilities("codex", &[], &config);
+        let effective = resolve_effective_capabilities("my-agent", &[], &config);
 
         assert!(effective.iter().any(|capability| {
             capability.id == "user-configured-global-rule-target"
@@ -855,7 +858,7 @@ mod tests {
     fn shared_skill_true_override_enables_readable_shared_projection() {
         let base = vec![shared_skill_capability(ToolCapabilityAccess::Unknown)];
         let config = config_with_override(
-            "trae-cn",
+            "my-agent",
             ToolCapabilityOverrides {
                 custom_rule_source_type: None,
                 custom_rule_source_path: None,
@@ -865,9 +868,9 @@ mod tests {
             },
         );
 
-        let effective = resolve_effective_capabilities("trae-cn", &base, &config);
+        let effective = resolve_effective_capabilities("my-agent", &base, &config);
         let skill_projections =
-            project_capabilities("trae-cn", ToolCapabilityModule::Skills, &effective);
+            project_capabilities("my-agent", ToolCapabilityModule::Skills, &effective);
         let shared_projection = skill_projections
             .iter()
             .find(|projection| {
@@ -888,16 +891,16 @@ mod tests {
     fn user_configured_tool_skill_directory_enables_deployable_projection() {
         let mut config = AppConfig::default();
         config.tool_paths.insert(
-            "claude-code".to_string(),
+            "my-agent".to_string(),
             ToolPaths {
                 config_dir: String::new(),
                 skills_dir: "/tmp/custom-claude-skills".to_string(),
             },
         );
 
-        let effective = resolve_effective_capabilities("claude-code", &[], &config);
+        let effective = resolve_effective_capabilities("my-agent", &[], &config);
         let skill_projections =
-            project_capabilities("claude-code", ToolCapabilityModule::Skills, &effective);
+            project_capabilities("my-agent", ToolCapabilityModule::Skills, &effective);
         let projection = skill_projections
             .iter()
             .find(|projection| {
@@ -919,7 +922,7 @@ mod tests {
     fn user_configured_tool_skill_directory_does_not_mutate_compound_source() {
         let mut config = AppConfig::default();
         config.tool_paths.insert(
-            "trae-cn".to_string(),
+            "my-agent".to_string(),
             ToolPaths {
                 config_dir: String::new(),
                 skills_dir: "/tmp/custom-trae-cn-skills".to_string(),
@@ -927,7 +930,7 @@ mod tests {
         );
         let base = vec![compound_skill_capability()];
 
-        let effective = resolve_effective_capabilities("trae-cn", &base, &config);
+        let effective = resolve_effective_capabilities("my-agent", &base, &config);
         let compound = effective
             .iter()
             .find(|capability| capability.id == "compound-skills")
@@ -937,7 +940,7 @@ mod tests {
         assert!(!compound.supporting_sources.is_empty());
 
         let skill_projections =
-            project_capabilities("trae-cn", ToolCapabilityModule::Skills, &effective);
+            project_capabilities("my-agent", ToolCapabilityModule::Skills, &effective);
         let user_projection = skill_projections
             .iter()
             .find(|projection| projection.evidence.id == "user-configured-tool-skill-directory")
@@ -957,7 +960,7 @@ mod tests {
     fn shared_skill_false_override_closes_certified_shared_projection() {
         let base = vec![shared_skill_capability(ToolCapabilityAccess::ReadOnly)];
         let config = config_with_override(
-            "codex",
+            "my-agent",
             ToolCapabilityOverrides {
                 custom_rule_source_type: None,
                 custom_rule_source_path: None,
@@ -967,9 +970,9 @@ mod tests {
             },
         );
 
-        let effective = resolve_effective_capabilities("codex", &base, &config);
+        let effective = resolve_effective_capabilities("my-agent", &base, &config);
         let skill_projections =
-            project_capabilities("codex", ToolCapabilityModule::Skills, &effective);
+            project_capabilities("my-agent", ToolCapabilityModule::Skills, &effective);
         let shared_projection = skill_projections
             .iter()
             .find(|projection| {
@@ -1029,10 +1032,11 @@ mod tests {
         assert!(effective
             .iter()
             .any(|capability| capability.id == "user-configured-global-rule-target"));
+        // Only the global rule file can be chosen for a built-in agent.
         assert!(effective.iter().any(|capability| {
             capability.kind == ToolCapabilityKind::Skill
                 && capability.scope == ToolCapabilityScope::Shared
-                && capability.access == ToolCapabilityAccess::Unsupported
+                && capability.access == ToolCapabilityAccess::ReadOnly
         }));
     }
 

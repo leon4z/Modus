@@ -1213,42 +1213,6 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_servers_in_a_file_the_user_chose_keep_their_format_and_protection() {
-        let home = tempfile::tempdir().unwrap();
-        let own = home.path().join(".gemini/config/mcp_config.json");
-        fs::create_dir_all(own.parent().unwrap()).unwrap();
-        fs::write(&own, r#"{"mcpServers":{"old":{"command":"x"}}}"#).unwrap();
-        let chosen = home.path().join("chosen.json");
-        let original = r#"{"mcpServers":{"demo":{"serverUrl":"https://host/old"}},"extra":1}"#;
-        fs::write(&chosen, original).unwrap();
-        let registry = ToolRegistry::for_config_test(crate::adapters::antigravity_2::create(home.path()), true);
-        let mut config = app_config::AppConfig::default();
-        config.tool_capability_overrides.entry("antigravity-2".into()).or_default()
-            .custom_files.insert(own.to_string_lossy().into_owned(), chosen.to_string_lossy().into_owned());
-        let tool = || "antigravity-2".to_string();
-        let sources = list_mcp_config_sources_for_config_domain(&registry, tool(), &config);
-        assert_eq!(sources.len(), 1);
-        assert!(sources[0].editable && sources[0].server_count == Some(1));
-        let id = sources[0].id.clone();
-        let read = || read_mcp_server_config_fragment_for_config_domain(
-            &registry, tool(), id.clone(), "demo".into(), &config,
-        ).unwrap();
-        let detail = read();
-        assert_eq!(detail.server.server_type, "streamable-http");
-        let save = |content: &str, revision| save_mcp_server_config_fragment_domain(
-            &registry, tool(), id.clone(), "demo".into(), content.into(), revision, &config,
-        );
-        let both = r#"{"url":"https://a","serverUrl":"https://b"}"#;
-        assert!(save(both, detail.revision.clone()).is_err());
-        let next = r#"{"serverUrl":"https://host/new"}"#;
-        let saved = save(next, detail.revision.clone()).unwrap();
-        assert_eq!(fs::read_to_string(saved.backup_path).unwrap(), original);
-        assert!(fs::read_to_string(&chosen).unwrap().contains("https://host/new"));
-        assert_eq!(save(next, detail.revision).unwrap_err(), STALE_EDIT);
-        assert!(fs::read_to_string(&own).unwrap().contains("old"));
-    }
-
-    #[test]
     fn antigravity_read_reports_both_address_forms_without_exposing_connection_secrets() {
         let home = tempfile::tempdir().unwrap();
         let capability = crate::adapters::antigravity_2::create(home.path()).capabilities().into_iter()
@@ -1435,7 +1399,7 @@ mod tests {
         );
         let mut config = app_config::AppConfig::default();
         config.tool_capability_overrides.entry("deepseek-harness".into()).or_default()
-            .custom_files.insert(profile.to_string_lossy().into_owned(), "/outside/mcp.json".into());
+            .custom_mcp_config_path = Some("/outside/mcp.json".into());
         let sources = list_mcp_config_sources_for_config_domain(&registry, "deepseek-harness".into(), &config);
         assert_eq!(sources.len(), 2);
         assert!(sources
@@ -1903,44 +1867,6 @@ mod tests {
                 1
             );
         }
-    }
-
-    #[test]
-    fn trae_override_preserves_other_section_and_never_falls_back_to_default() {
-        let tmp = tempfile::tempdir().unwrap();
-        let default = tmp.path().join("Library/Application Support/Trae/User/mcp.json")
-            .to_string_lossy().into_owned();
-        let path = tmp.path().join("selected.json");
-        let raw = r#"{"mcpServers":{"bad":{},"bad":{}},"servers":{"ok":{"command":"echo"}}}"#;
-        fs::write(&path, raw).unwrap();
-        let registry =
-            ToolRegistry::for_config_test(crate::adapters::trae::create(tmp.path()), true);
-        let mut config = app_config::AppConfig::default();
-        config.tool_capability_overrides.insert(
-            "trae".into(),
-            app_config::ToolCapabilityOverrides {
-                custom_files: [(default, path.to_string_lossy().into_owned())].into(),
-                ..Default::default()
-            },
-        );
-        let sources = list_mcp_config_sources_for_config_domain(&registry, "trae".into(), &config);
-        assert_eq!(sources.len(), 2);
-        assert!(sources.iter().all(|s| s.path.as_deref() == path.to_str()));
-        assert!(sources
-            .iter()
-            .any(|s| s.state == McpDiagnosticState::Malformed));
-        assert!(sources.iter().any(|s| s.server_count == Some(1)));
-        for source in ["mcp-config", "launcher-mcp"] {
-            assert!(read_mcp_server_config_fragment_for_config_domain(
-                &registry,
-                "trae".into(),
-                source.into(),
-                "bad".into(),
-                &config,
-            )
-            .is_err());
-        }
-        assert_eq!(fs::read_to_string(path).unwrap(), raw);
     }
 
     #[test]
@@ -2494,21 +2420,14 @@ skills = true # keep
     #[test]
     fn pi_agent_custom_path_retains_native_validation_redaction_and_exact_replacement() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("selected.json");
+        fs::create_dir(tmp.path().join("new")).unwrap();
+        let path = tmp.path().join("new/mcp.json");
         let fragment = r#"{"command":"/private/bin/node","args":["private-argument"]}"#;
         let raw = format!(r#"{{"extra": 1.0000, "mcpServers":{{"demo":{fragment}}}}}"#);
         fs::write(&path, &raw).unwrap();
-        let registry =
-            ToolRegistry::for_config_test(crate::adapters::pi_agent::create(tmp.path()), true);
-        let mut config = app_config::AppConfig::default();
-        config
-            .tool_capability_overrides
-            .entry("pi-agent".into())
-            .or_default()
-            .custom_files.insert(
-                tmp.path().join(".pi/agent/mcp.json").to_string_lossy().into_owned(),
-                path.to_string_lossy().into_owned(),
-            );
+        let registry = ToolRegistry::for_moved_test(
+            crate::adapters::pi_agent::create(tmp.path()), tmp.path(), &[(".pi/agent", "new")]);
+        let config = app_config::AppConfig::default();
         let sources = list_mcp_config_sources_for_config_domain(&registry, "pi".into(), &config);
         assert_eq!(sources.len(), 1);
         let source = &sources[0];

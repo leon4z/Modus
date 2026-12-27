@@ -8,7 +8,7 @@ use crate::adapters::{
     ToolSourceDiagnosticState,
 };
 use crate::platform::tool_adapters::declared::{directory_diagnostics, file_diagnostics};
-use crate::platform::tool_adapters::{command_exists, is_executable_file, ToolPresence};
+use crate::platform::tool_adapters::{command_exists, is_executable_file, Folders, ToolPresence};
 use crate::platform::tool_capabilities::runtime_action_gates;
 use crate::platform::tool_catalog::registry;
 use serde_json::Value;
@@ -18,11 +18,12 @@ use std::path::{Path, PathBuf};
 pub struct PiAgentAdapter {
     home: PathBuf,
     config_dir: PathBuf,
+    folders: Folders,
 }
 
 impl PiAgentAdapter {
     fn new(home: PathBuf, config_dir: PathBuf) -> Self {
-        Self { home, config_dir }
+        Self { home, config_dir, folders: Folders::default() }
     }
 }
 
@@ -48,7 +49,15 @@ impl ToolAdapter for PiAgentAdapter {
     }
 
     fn config_dir(&self) -> PathBuf {
+        self.folders.path(&self.config_dir)
+    }
+
+    fn default_config_dir(&self) -> PathBuf {
         self.config_dir.clone()
+    }
+
+    fn follow_folders(&mut self, folders: Folders) {
+        self.folders = folders;
     }
 
     fn detect(&self) -> bool {
@@ -75,7 +84,7 @@ impl ToolAdapter for PiAgentAdapter {
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
-        Some(self.config_dir.join("skills"))
+        Some(self.folders.usable(&self.config_dir)?.join("skills"))
     }
 
     fn supports_generic_skills(&self) -> bool {
@@ -87,7 +96,8 @@ impl ToolAdapter for PiAgentAdapter {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        capabilities(&self.home, &self.config_dir)
+        let dir = self.folders.usable(&self.config_dir);
+        dir.map(|dir| capabilities(&self.home, &dir)).unwrap_or_default()
     }
 }
 

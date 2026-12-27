@@ -378,7 +378,7 @@ pub(crate) fn inject_default_rules_for_tools_with_config(
         let adapter = registry
             .get_adapter(owner)
             .ok_or("Missing WorkBuddy adapter")?;
-        crate::adapters::workbuddy::check_default(&adapter.config_dir(), target_path)?;
+        crate::adapters::workbuddy::check_default(&adapter.default_config_dir(), &adapter.config_dir(), target_path)?;
     }
 
     preview::replace(
@@ -404,7 +404,13 @@ pub(crate) fn set_injection_target_domain(tool_id: String, path: String) -> Resu
     app_config::update_config(|config| {
         let canonical = canonical_tool_id(&tool_id, &[]);
         let target = path.trim();
-        if target.is_empty() {
+        let mut custom = config.custom_tools.iter_mut();
+        if let Some(tool) = custom.find(|tool| canonical_tool_id(&tool.id, &[]) == canonical) {
+            // An agent the user added keeps every location in its own record.
+            tool.global_rule_file = target.to_string();
+            tool.rule_file = target.to_string();
+            config.tool_capability_overrides.remove(&canonical);
+        } else if target.is_empty() {
             if let Some(overrides) = config.tool_capability_overrides.get_mut(&canonical) {
                 overrides.custom_global_rule_target = None;
             }

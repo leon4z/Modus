@@ -5,7 +5,7 @@ use super::{
     ToolCapability, ToolCapabilityKind,
 };
 use crate::platform::tool_adapters::declared::{directory_diagnostics, file_diagnostics};
-use crate::platform::tool_adapters::{command_exists, MacAppInventory, ToolPresence};
+use crate::platform::tool_adapters::{command_exists, Folders, MacAppInventory, ToolPresence};
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityFormat,
     ToolCapabilityScope, ToolCapabilitySourceConfidence, ToolCapabilitySourceKind,
@@ -17,11 +17,12 @@ use std::path::{Path, PathBuf};
 
 pub struct CodexAdapter {
     home: PathBuf,
+    folders: Folders,
 }
 
 impl CodexAdapter {
     pub fn new(home: PathBuf) -> Self {
-        Self { home }
+        Self { home, folders: Folders::default() }
     }
 
     fn definition(&self) -> &'static ToolDefinition {
@@ -69,8 +70,7 @@ fn rule_file(dir: &Path, name: &str, active: bool) -> ToolCapability {
     )
 }
 
-fn capabilities(home: &Path) -> Vec<ToolCapability> {
-    let dir = home.join(".codex");
+fn capabilities(dir: &Path) -> Vec<ToolCapability> {
     let priority = dir.join("AGENTS.override.md");
     let mut result = Vec::new();
     // Never redirect an injection to the base file if the override cannot be inspected.
@@ -79,14 +79,14 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             let empty = fs::read_to_string(&priority)
                 .map(|text| text.trim().is_empty())
                 .ok();
-            result.push(rule_file(&dir, "AGENTS.override.md", empty == Some(false)));
+            result.push(rule_file(dir, "AGENTS.override.md", empty == Some(false)));
             empty == Some(true)
         }
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         Ok(_) => false,
     };
     if use_base || dir.join("AGENTS.md").is_file() {
-        result.push(rule_file(&dir, "AGENTS.md", use_base));
+        result.push(rule_file(dir, "AGENTS.md", use_base));
     }
     result.extend([
         capability(
@@ -95,7 +95,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Tool,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::SkillDirectory,
-            home.join(".codex/skills"),
+            dir.join("skills"),
             "Dedicated Skills",
             directory_diagnostics(),
             "Codex discovers personal Skills from the active Codex home Skills directory.",
@@ -142,7 +142,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::Toml,
-            home.join(".codex/config.toml"),
+            dir.join("config.toml"),
             "Config",
             file_diagnostics(),
             "Codex reads and validates the user-level config.toml file; Rules, Skills, and MCP remain separate capability rows.",
@@ -164,7 +164,7 @@ fn capabilities(home: &Path) -> Vec<ToolCapability> {
             ToolCapabilityScope::Global,
             ToolCapabilityAccess::Writable,
             ToolCapabilityFormat::Toml,
-            home.join(".codex/config.toml"),
+            dir.join("config.toml"),
             "MCP configuration",
             file_diagnostics(),
             "Codex user-scope MCP configuration is stored under mcp_servers tables in config.toml; this does not certify server lifecycle or connectivity.",
@@ -226,7 +226,15 @@ impl ToolAdapter for CodexAdapter {
     }
 
     fn config_dir(&self) -> PathBuf {
+        self.folders.path(&self.default_config_dir())
+    }
+
+    fn default_config_dir(&self) -> PathBuf {
         self.definition().config_dir.resolve_path(&self.home)
+    }
+
+    fn follow_folders(&mut self, folders: Folders) {
+        self.folders = folders;
     }
 
     fn detect(&self) -> bool {
@@ -258,7 +266,7 @@ impl ToolAdapter for CodexAdapter {
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
-        Some(self.home.join(".codex/skills"))
+        Some(self.folders.usable(&self.default_config_dir())?.join("skills"))
     }
 
     fn supports_generic_skills(&self) -> bool {
@@ -270,7 +278,8 @@ impl ToolAdapter for CodexAdapter {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
-        capabilities(&self.home)
+        let dir = self.folders.usable(&self.default_config_dir());
+        dir.map(|dir| capabilities(&dir)).unwrap_or_default()
     }
 }
 

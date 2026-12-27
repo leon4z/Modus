@@ -4,7 +4,7 @@ use super::registry;
 use crate::platform::config::{
     AppConfig, SkillLocalSourceRecord, ToolCapabilityOverrides, ToolPaths,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) fn canonical_tool_id(tool_id: &str) -> String {
     registry::canonical_id(tool_id)
@@ -83,7 +83,6 @@ fn normalize_tool_capability_overrides(overrides: &mut ToolCapabilityOverrides) 
         normalized_override_path(overrides.custom_rule_source_path.as_deref());
     overrides.custom_global_rule_target =
         normalized_override_path(overrides.custom_global_rule_target.as_deref());
-    overrides.custom_files = normalized_files(std::mem::take(&mut overrides.custom_files));
     overrides.custom_rule_source_type =
         normalized_rule_source_type(overrides.custom_rule_source_type.as_deref());
 
@@ -98,17 +97,6 @@ fn normalize_tool_capability_overrides(overrides: &mut ToolCapabilityOverrides) 
                 .unwrap_or_else(|| "directory".to_string()),
         );
     }
-}
-
-/// Leaves out files that are where they are by default.
-pub(crate) fn normalized_files(files: BTreeMap<String, String>) -> BTreeMap<String, String> {
-    files
-        .into_iter()
-        .filter_map(|(default, chosen)| {
-            let chosen = normalized_override_path(Some(&chosen))?;
-            (chosen != default).then_some((default, chosen))
-        })
-        .collect()
 }
 
 fn normalized_override_path(value: Option<&str>) -> Option<String> {
@@ -145,9 +133,6 @@ fn merge_tool_capability_overrides(
     }
     if existing.custom_rule_source_path.is_none() {
         existing.custom_rule_source_path = incoming.custom_rule_source_path;
-    }
-    for (default, chosen) in incoming.custom_files {
-        existing.custom_files.entry(default).or_insert(chosen);
     }
     if existing.shared_skill_direct_read.is_none() {
         existing.shared_skill_direct_read = incoming.shared_skill_direct_read;
@@ -334,11 +319,6 @@ mod tests {
                 custom_rule_source_type: Some(" file ".to_string()),
                 custom_rule_source_path: Some("  ~/.claude/CUSTOM.md  ".to_string()),
                 custom_global_rule_target: Some("  ~/.claude/CUSTOM.md  ".to_string()),
-                custom_files: [
-                    ("/a/mcp.json".into(), "  ~/.claude/mcp.json  ".into()),
-                    ("/a/settings.json".into(), "/a/settings.json".into()),
-                ]
-                .into(),
                 shared_skill_direct_read: Some(false),
                 ..Default::default()
             },
@@ -395,10 +375,6 @@ mod tests {
         assert_eq!(
             overrides.custom_global_rule_target.as_deref(),
             Some("~/.claude/CUSTOM.md")
-        );
-        assert_eq!(
-            overrides.custom_files,
-            [("/a/mcp.json".into(), "~/.claude/mcp.json".into())].into()
         );
         assert_eq!(overrides.shared_skill_direct_read, Some(false));
     }
@@ -478,11 +454,6 @@ mod tests {
                 custom_rule_source_type: Some("directory".to_string()),
                 custom_rule_source_path: Some("~/.claude/legacy-rules".to_string()),
                 custom_global_rule_target: Some("~/.claude/legacy.md".to_string()),
-                custom_files: [
-                    ("/a/mcp.json".into(), "~/legacy-mcp.json".into()),
-                    ("/a/settings.json".into(), "~/legacy.json".into()),
-                ]
-                .into(),
                 shared_skill_direct_read: Some(false),
                 ..Default::default()
             },
@@ -493,7 +464,6 @@ mod tests {
                 custom_rule_source_type: Some("single_file".to_string()),
                 custom_rule_source_path: Some("~/.claude/canonical.md".to_string()),
                 custom_global_rule_target: Some("~/.claude/canonical.md".to_string()),
-                custom_files: [("/a/settings.json".into(), "~/canonical.json".into())].into(),
                 ..Default::default()
             },
         );
@@ -520,14 +490,6 @@ mod tests {
             overrides.custom_global_rule_target.as_deref(),
             Some("~/.claude/canonical.md")
         );
-        assert_eq!(
-            overrides.custom_files,
-            [
-                ("/a/mcp.json".into(), "~/legacy-mcp.json".into()),
-                ("/a/settings.json".into(), "~/canonical.json".into()),
-            ]
-            .into()
-        );
         assert_eq!(overrides.shared_skill_direct_read, Some(false));
     }
 
@@ -540,7 +502,6 @@ mod tests {
                 custom_rule_source_type: Some("directory".to_string()),
                 custom_rule_source_path: Some("   ".to_string()),
                 custom_global_rule_target: Some("   ".to_string()),
-                custom_files: [("/a/mcp.json".into(), "   ".into())].into(),
                 ..Default::default()
             },
         );

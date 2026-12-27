@@ -44,7 +44,7 @@ import {
 } from "$lib/features/rules/index.js";
 import { getLanguage, getModulePerformanceDiagnosticsEnabled, getRuntimeInfo, setModulePerformanceDiagnosticsEnabled, setTheme } from "$lib/features/settings/index.js";
 import { executeInstall, readSkillFile, scanSkillInventory, scanSkillInventoryEntry } from "$lib/features/skills/index.js";
-import { getHandledNewToolIds, getManagedTools, listTools, setHandledNewToolIds, setToolPath } from "$lib/features/tools/index.js";
+import { getHandledNewToolIds, getManagedTools, listTools, setHandledNewToolIds, setToolFolder } from "$lib/features/tools/index.js";
 
 describe("frontend domain API boundaries", () => {
   beforeEach(() => {
@@ -159,11 +159,11 @@ describe("frontend domain API boundaries", () => {
     await setHandledNewToolIds(["cursor"]);
     expect(invokeMock).toHaveBeenLastCalledWith("set_handled_new_tool_ids", { toolIds: ["cursor"] });
 
-    await setToolPath("codex", "/config", "/skills");
-    expect(invokeMock).toHaveBeenLastCalledWith("set_tool_path", {
+    await setToolFolder("codex", "/default", "/chosen");
+    expect(invokeMock).toHaveBeenLastCalledWith("set_tool_folder", {
       toolId: "codex",
-      configDir: "/config",
-      skillsDir: "/skills",
+      defaultFolder: "/default",
+      folder: "/chosen",
     });
 
     await listConfigFiles("codex");

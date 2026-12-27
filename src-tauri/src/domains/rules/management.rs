@@ -921,7 +921,7 @@ fn remove_managed_block_from_target(
         && target.source == EffectiveGlobalRuleTargetSource::CertifiedDefault
     {
         let adapter = registry.get_adapter(tool_id).ok_or("Missing WorkBuddy adapter")?;
-        crate::adapters::workbuddy::check_default(&adapter.config_dir(), &path)?;
+        crate::adapters::workbuddy::check_default(&adapter.default_config_dir(), &adapter.config_dir(), &path)?;
     }
     preview::replace(&path, tool_id, Some(&snapshot), &cleaned)
 }

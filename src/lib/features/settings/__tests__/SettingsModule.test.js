@@ -32,28 +32,24 @@ const apiMocks = vi.hoisted(() => ({
   addCustomTool: vi.fn(),
   exportApplicationLogs: vi.fn(),
   exportModulePerformanceLogs: vi.fn(),
+  findFolderSources: vi.fn(),
   getCustomTools: vi.fn(),
-  getInjectionTargets: vi.fn(),
   getManagedTools: vi.fn(),
   getModulePerformanceDiagnosticsEnabled: vi.fn(),
   getRuntimeInfo: vi.fn(),
   getSkillPerformanceDiagnosticsEnabled: vi.fn(),
-  getToolCapabilityOverrides: vi.fn(),
-  getToolPaths: vi.fn(),
   getTranslationProviderConfig: vi.fn(),
   listApplicationLogs: vi.fn(),
   listModulePerformanceLogs: vi.fn(),
   readApplicationLog: vi.fn(),
   readModulePerformanceLog: vi.fn(),
   removeCustomTool: vi.fn(),
-  setInjectionTarget: vi.fn(),
   setLanguage: vi.fn(),
   setManagedTools: vi.fn(),
   setModulePerformanceDiagnosticsEnabled: vi.fn(),
   setSkillPerformanceDiagnosticsEnabled: vi.fn(),
   setTheme: vi.fn(),
-  setToolCapabilityOverrides: vi.fn(),
-  setToolPath: vi.fn(),
+  setToolFolder: vi.fn(),
   setTranslationProviderConfig: vi.fn(),
   setTranslationApiKey: vi.fn(),
   testTranslationProvider: vi.fn(),
@@ -197,12 +193,14 @@ describe("SettingsModule", () => {
     return row;
   }
 
-  async function editSettingsToolRow(toolId) {
-    await waitFor(() => {
-      expect(settingsToolRow(toolId)).toBeTruthy();
-    });
-    const row = settingsToolRow(toolId);
-    await fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+  function folder(path, more = {}) {
+    return { default_path: path, path, clients: [], missing: false, ...more };
+  }
+
+  async function changeFolder(toolId, value, name = "Change") {
+    const row = await expandSettingsToolRow(toolId);
+    await fireEvent.click(within(row).getByRole("button", { name }));
+    await fireEvent.input(within(row).getByRole("textbox"), { target: { value } });
     return row;
   }
 
@@ -212,21 +210,12 @@ describe("SettingsModule", () => {
     activeSettingsTab.set("general");
     focusedSettingsToolId.set(null);
     toolStores.tools.set([
-      { id: "cursor", name: "Cursor", detected: true, config_dir: "/cursor/config", skills_dir: "/cursor/skills" },
-      { id: "codex", name: "Codex", detected: true, config_dir: "/codex/config", skills_dir: "/codex/skills" },
+      { id: "cursor", name: "Cursor", detected: true, folders: [folder("/cursor")] },
+      { id: "codex", name: "Codex", detected: true, folders: [folder("/codex")] },
     ]);
     toolStores.managedToolIds.set(["cursor", "codex"]);
     toolStores.theme.set("system");
     toolStores.loadTools.mockResolvedValue([]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      cursor: { config_dir: "/cursor/config", skills_dir: "/cursor/skills" },
-      codex: { config_dir: "/codex/config", skills_dir: "/codex/skills" },
-    });
-    apiMocks.getInjectionTargets.mockResolvedValue({
-      cursor: "/cursor/rules.md",
-      codex: "/codex/rules.md",
-    });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({});
     apiMocks.getCustomTools.mockResolvedValue([]);
     apiMocks.getManagedTools.mockResolvedValue(["cursor", "codex"]);
     apiMocks.getModulePerformanceDiagnosticsEnabled.mockResolvedValue(false);
@@ -248,9 +237,7 @@ describe("SettingsModule", () => {
     apiMocks.setManagedTools.mockResolvedValue(undefined);
     apiMocks.setModulePerformanceDiagnosticsEnabled.mockResolvedValue(undefined);
     apiMocks.setSkillPerformanceDiagnosticsEnabled.mockResolvedValue(undefined);
-    apiMocks.setToolPath.mockResolvedValue(undefined);
-    apiMocks.setInjectionTarget.mockResolvedValue(undefined);
-    apiMocks.setToolCapabilityOverrides.mockResolvedValue(undefined);
+    apiMocks.setToolFolder.mockResolvedValue({ rules: 0, skills: 0, servers: 0, configs: 0 });
     apiMocks.setTheme.mockResolvedValue(undefined);
     apiMocks.setLanguage.mockResolvedValue(undefined);
     apiMocks.setTranslationProviderConfig.mockResolvedValue({
@@ -306,14 +293,14 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     expect(screen.queryByLabelText("Add Custom Agent")).not.toBeInTheDocument();
 
     await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
 
-    expect(screen.getByLabelText("Add Custom Agent")).toBeInTheDocument();
+    expect(screen.getByLabelText("Add Agent")).toBeInTheDocument();
 
     await fireEvent.click(screen.getByRole("button", { name: "General" }));
     expect(screen.queryByLabelText("Add Custom Agent")).not.toBeInTheDocument();
@@ -931,78 +918,83 @@ describe("SettingsModule", () => {
     }
   });
 
-  it("creates a custom tool with expanded configuration fields and pickers", async () => {
+  it("adds an agent from its folder and leaves what was not found to the user", async () => {
     activeSettingsTab.set("tools");
     render(SettingsModule);
-
-    await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
-    });
+    await waitFor(() => expect(apiMocks.getCustomTools).toHaveBeenCalled());
     toolStores.loadTools.mockClear();
     apiMocks.setManagedTools.mockClear();
 
-    await fireEvent.click(screen.getByLabelText("Add Custom Agent"));
+    await fireEvent.click(screen.getByLabelText("Add Agent"));
     const dialog = screen.getByRole("dialog");
+    const field = (name) => within(dialog).getByLabelText(name);
+    const confirm = within(dialog).getByRole("button", { name: "Confirm" });
+    expect(within(dialog).getAllByRole("textbox")).toHaveLength(2);
+    expect(field("Name")).toBeRequired();
+    expect(confirm).toBeDisabled();
+    await fireEvent.input(field("Name"), { target: { value: "Nova Tool" } });
 
-    expect(
-      within(dialog).getByText(
-        "Custom agents use generic sources. Confirm that the target agent actually reads these Rules, Skills, MCP, or configuration files.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(
-        "Fill at least one configuration item to connect Rules, Skills, MCP, or Config modules; you can still save an empty draft.",
-      ),
-    ).toBeInTheDocument();
+    apiMocks.findFolderSources.mockRejectedValueOnce("folder_missing");
+    await fireEvent.input(field("Config Folder"), { target: { value: "/none" } });
+    await fireEvent.click(confirm);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This folder does not exist.");
+    expect(apiMocks.addCustomTool).not.toHaveBeenCalled();
 
-    for (const input of within(dialog).getAllByRole("textbox")) {
-      expect(input).not.toHaveAttribute("placeholder");
-    }
+    const sources = { rule_directory: "", global_rule_file: "/nova/AGENTS.md", skills_dir: "/nova/skills", mcp_config: "", tool_config: "/nova/settings.json" };
+    apiMocks.findFolderSources.mockResolvedValue(sources);
+    dialogMocks.open.mockResolvedValueOnce("/nova");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Pick Folder" }));
+    await waitFor(() => expect(field("Global Rule File")).toHaveValue("/nova/AGENTS.md"));
+    expect(field("Skills Directory")).toHaveValue("/nova/skills");
+    expect(field("MCP Configuration")).toHaveValue("");
+    await fireEvent.input(field("MCP Configuration"), { target: { value: "/nova/servers.json" } });
+    await fireEvent.click(confirm);
 
-    const nameInput = within(dialog).getByLabelText("Name");
-    const confirmButton = within(dialog).getByRole("button", { name: "Confirm" });
-    expect(within(dialog).getByText("*")).toBeInTheDocument();
-    expect(nameInput).toBeRequired();
-    expect(confirmButton).toBeDisabled();
-
-    await fireEvent.input(nameInput, { target: { value: "Nova Tool" } });
-    expect(confirmButton).toBeEnabled();
-
-    dialogMocks.open
-      .mockResolvedValueOnce("/picked/rules")
-      .mockResolvedValueOnce("/picked/global.md");
-    await fireEvent.click(within(dialog).getAllByRole("button", { name: "Pick Folder" })[0]);
-    await fireEvent.click(within(dialog).getAllByRole("button", { name: "Pick File" })[0]);
-    await waitFor(() => {
-      expect(
-        within(dialog).getByText("At least one configuration item is filled. Saving will connect the matching feature module."),
-      ).toBeInTheDocument();
-    });
-
-    await fireEvent.input(within(dialog).getByLabelText("Skills Directory"), { target: { value: "/picked/skills" } });
-    await fireEvent.input(within(dialog).getByLabelText("MCP Configuration"), { target: { value: "/picked/mcp.json" } });
-    await fireEvent.input(within(dialog).getByLabelText("Agent Configuration"), { target: { value: "/picked/settings.json" } });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Direct" }));
-    await fireEvent.click(confirmButton);
-
-    await waitFor(() => {
-      expect(apiMocks.addCustomTool).toHaveBeenCalledWith({
-        id: "nova_tool",
-        name: "Nova Tool",
-        icon: "wrench",
-        config_dir: "",
-        rule_directory: "/picked/rules",
-        global_rule_file: "/picked/global.md",
-        skills_dir: "/picked/skills",
-        shared_skill_direct_read: true,
-        mcp_config: "/picked/mcp.json",
-        tool_config: "/picked/settings.json",
-        rule_file: "/picked/global.md",
-      });
-    });
-    expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["cursor", "codex", "nova_tool"]);
+    await waitFor(() => expect(apiMocks.addCustomTool).toHaveBeenCalledWith({
+      id: "nova_tool", name: "Nova Tool", icon: "wrench", config_dir: "", ...sources,
+      shared_skill_direct_read: false, mcp_config: "/nova/servers.json", rule_file: "/nova/AGENTS.md",
+    }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(get(toolStores.managedToolIds)).toEqual(["cursor", "codex", "nova_tool"]);
     expect(toolStores.loadTools).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the folder to be read before adding the agent", async () => {
+    activeSettingsTab.set("tools");
+    render(SettingsModule);
+    await fireEvent.click(await screen.findByLabelText("Add Agent"));
+    const dialog = screen.getByRole("dialog");
+    let answer = (/** @type {any} */ _) => {};
+    apiMocks.findFolderSources.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "Slow" } });
+    await fireEvent.input(within(dialog).getByLabelText("Config Folder"), { target: { value: "/slow" } });
+    await fireEvent.change(within(dialog).getByLabelText("Config Folder"));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    expect(apiMocks.addCustomTool).not.toHaveBeenCalled();
+    answer({ skills_dir: "/slow/skills" });
+    await waitFor(() => expect(apiMocks.addCustomTool).toHaveBeenCalledWith(expect.objectContaining({ skills_dir: "/slow/skills" })));
+  });
+
+  it("replaces what an earlier folder filled in, but not what was typed", async () => {
+    activeSettingsTab.set("tools");
+    render(SettingsModule);
+    await fireEvent.click(await screen.findByLabelText("Add Agent"));
+    const dialog = screen.getByRole("dialog");
+    const field = (name) => within(dialog).getByLabelText(name);
+    const look = async (folder) => {
+      apiMocks.findFolderSources.mockResolvedValueOnce({ skills_dir: folder + "/skills", mcp_config: folder + "/mcp.json" });
+      await fireEvent.input(field("Config Folder"), { target: { value: folder } });
+      await fireEvent.change(field("Config Folder"));
+      await waitFor(() => expect(field("Skills Directory")).toHaveValue(folder + "/skills"));
+    };
+    await look("/one");
+    await fireEvent.input(field("Agent Configuration"), { target: { value: "/mine.json" } });
+    await look("/two");
+    expect(field("MCP Configuration")).toHaveValue("/two/mcp.json");
+    await fireEvent.input(field("MCP Configuration"), { target: { value: "/corrected.json" } });
+    await look("/three");
+    expect(field("MCP Configuration")).toHaveValue("/corrected.json");
+    expect(field("Agent Configuration")).toHaveValue("/mine.json");
   });
 
   it("keeps empty custom tool definitions outside managed scope", async () => {
@@ -1010,12 +1002,12 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
     toolStores.loadTools.mockClear();
     apiMocks.setManagedTools.mockClear();
 
-    await fireEvent.click(screen.getByLabelText("Add Custom Agent"));
+    await fireEvent.click(screen.getByLabelText("Add Agent"));
     const dialog = screen.getByRole("dialog");
     await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "Draft Tool" } });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
@@ -1045,7 +1037,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     await waitFor(() => {
@@ -1064,7 +1056,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     expect(screen.getByText("About Modus")).toBeInTheDocument();
@@ -1075,7 +1067,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     await fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
@@ -1099,7 +1091,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     const aboutRow = screen.getByText("About Modus").closest(".settings-list-row");
@@ -1311,867 +1303,131 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     expect(screen.queryByRole("heading", { name: /local data/i })).not.toBeInTheDocument();
     expect(apiMocks.getLegacyLocalDataReport).toBeUndefined();
   });
 
-  it("keeps tool editing scoped to a single row at a time", async () => {
-    activeSettingsTab.set("tools");
-    render(SettingsModule);
-
-    await editSettingsToolRow("cursor");
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    });
-    await fireEvent.input(screen.getByDisplayValue("/cursor/skills"), { target: { value: "/cursor/changed" } });
-    const codexRow = settingsToolRow("codex");
-    const secondEditButton = within(codexRow).getByRole("button", { name: "Edit" });
-    expect(secondEditButton).toBeEnabled();
-
-    await fireEvent.click(secondEditButton);
-
-    await waitFor(() => {
-      expect(screen.queryByDisplayValue("/cursor/changed")).not.toBeInTheDocument();
-      expect(screen.getByDisplayValue("/codex/skills")).toBeInTheDocument();
-    });
-  });
-
-  it("keeps tool details collapsed by default and uses icon actions in edit mode", async () => {
-    activeSettingsTab.set("tools");
-    render(SettingsModule);
-
-    await waitFor(() => {
-      expect(settingsToolRow("cursor")).toBeTruthy();
-    });
-    expect(screen.queryByText("/cursor/skills")).not.toBeInTheDocument();
-
-    await expandSettingsToolRow("cursor");
-    expect(screen.getByText("/cursor/skills")).toBeInTheDocument();
-
-    const expandButton = within(settingsToolRow("cursor")).getByRole("button", { name: "Collapse settings" });
-    expect(expandButton).toHaveClass("st-row-expand-btn");
-    expect(expandButton.querySelector("svg")).toHaveAttribute("width", "13");
-    expect(expandButton.querySelector("svg")).toHaveAttribute("height", "13");
-
-    const editButton = within(settingsToolRow("cursor")).getByRole("button", { name: "Edit" });
-    expect(editButton).toHaveClass("icon-btn");
-    expect(editButton).toHaveClass("st-row-action-btn");
-    expect(editButton.textContent?.trim()).toBe("");
-
-    await editSettingsToolRow("cursor");
-    const cursorRow = settingsToolRow("cursor");
-    const cancelButton = within(cursorRow).getByRole("button", { name: "Cancel" });
-    expect(cancelButton).toHaveClass("icon-btn");
-    expect(cancelButton).toHaveClass("st-row-action-btn");
-    expect(cancelButton.textContent?.trim()).toBe("");
-
-    const picker = within(cursorRow).getAllByRole("button", { name: "Pick Folder" })[0];
-    expect(picker).toHaveClass("icon-btn");
-    expect(picker).toHaveClass("st-picker-btn");
-    expect(picker.querySelector("svg")).toHaveAttribute("width", "13");
-    expect(picker.querySelector("svg")).toHaveAttribute("height", "13");
-
-    const fieldRows = Array.from(cursorRow.querySelectorAll(".st-field-row"));
-    const skillsRow = /** @type {HTMLElement} */ (fieldRows.find((fieldRow) => fieldRow.textContent?.includes("Skills Directory")));
-
-    await fireEvent.input(within(skillsRow).getByDisplayValue("/cursor/skills"), { target: { value: "/cursor/skills-changed" } });
-    const skillsResetButton = within(skillsRow).getByRole("button", { name: "Reset" });
-    expect(skillsResetButton).toHaveClass("icon-btn");
-    expect(skillsResetButton).toHaveClass("st-picker-btn");
-    expect(skillsResetButton.textContent?.trim()).toBe("");
-    await fireEvent.click(skillsResetButton);
-    expect(within(skillsRow).getByDisplayValue("/cursor/skills")).toBeInTheDocument();
-
-    await fireEvent.input(within(skillsRow).getByDisplayValue("/cursor/skills"), { target: { value: "/cursor/changed" } });
-    const confirmButton = within(cursorRow).getByRole("button", { name: "Confirm" });
-    expect(confirmButton).toHaveClass("icon-btn");
-    expect(confirmButton).toHaveClass("st-row-action-btn");
-    expect(confirmButton.textContent?.trim()).toBe("");
-
-    await fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => {
-      expect(within(cursorRow).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-    });
-    expect(screen.queryByDisplayValue("/cursor/changed")).not.toBeInTheDocument();
-  });
-
-  it("shows directory paths or fixed files for all 16 built-in tools", async () => {
-    activeSettingsTab.set("tools");
-    const sources = [
-      ["antigravity-2", [".gemini/config/rules"], ".gemini/GEMINI.md"],
-      ["claude-code", [".claude/rules"], ".claude/CLAUDE.md"],
-      ["codebuddy", [".codebuddy/rules"], ".codebuddy/CODEBUDDY.md"],
-      ["codex", [], ".codex/AGENTS.md"],
-      ["cursor", [".cursor/rules", ".grok/rules"], ".cursor/rules/AGENTS.mdc"],
-      ["deepseek-harness", [], ".dsh/AGENTS.md"],
-      ["github-copilot", [".copilot/instructions"], ".copilot/copilot-instructions.md"],
-      ["hermes-agent", [], ".hermes/SOUL.md"],
-      ["kiro", [".kiro/steering"], ".kiro/steering/AGENTS.md"],
-      ["openclaw", [".openclaw/workspace", ".openclaw/workspace-mac"], ".openclaw/workspace/AGENTS.md"],
-      ["opencode", [], ".config/opencode/AGENTS.md"],
-      ["pi-agent", [], ".pi/agent/AGENTS.md"],
-      ["qoder", [".qoder/rules"], ".qoder/AGENTS.md"],
-      ["trae", [".trae/user_rules"], ".trae/user_rules/AGENTS.md"],
-      ["trae-cn", [".trae-cn/user_rules"], ".trae-cn/user_rules/AGENTS.md"],
-      ["workbuddy", [], ".workbuddy/user-123-personal/SOUL.md"],
-    ];
-    const capability = (path, format) => ({
-      id: path, kind: "rule", scope: "global", access: "writable", format,
-      source_path: "/home/" + path, source_confidence: "official_docs",
-    });
-    const tools = sources.map(([id, dirs, file]) => ({
-      id, name: id, detected: true, config_dir: "/home/." + id,
-      capabilities: [
-        ...(file ? [capability(file, id === "cursor" ? "mdc" : "markdown")] : []),
-        ...[...dirs].reverse().map(dir => capability(dir, dir === ".cursor/rules" ? "mdc" :
-          id === "github-copilot" ? "instructions_markdown" : "directory")),
-      ],
-    }));
-    toolStores.tools.set(tools);
-    toolStores.managedToolIds.set(tools.map(tool => tool.id));
-    apiMocks.getToolPaths.mockResolvedValue({});
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-    render(SettingsModule);
-
-    for (const [id, dirs, file] of sources) {
-      const row = await expandSettingsToolRow(id);
-      const field = within(row).getByText("Rule Directory").closest(".st-field-row");
-      const expected = dirs.length ? "/home/" + dirs[0]
-        : id === "workbuddy" ? "Fixed files (grouped by account)" : "Fixed files";
-      expect(field.querySelector(".st-field-value").textContent.trim(), id).toBe(expected);
-      if (file) expect(within(row).getByText("/home/" + file)).toBeInTheDocument();
-    }
-    locale.set("zh");
-    expect(await screen.findByText("固定文件（按账户分组）")).toBeInTheDocument();
-    expect(within(settingsToolRow("codex")).getByText("固定文件")).toBeInTheDocument();
-  });
-
-  it("shows only the default Grok Build directory when resetting a custom directory", async () => {
-    activeSettingsTab.set("tools");
-    const roots = ["/home/.cursor/rules", "/home/.grok/rules"];
-    const custom = "/custom/rules";
-    toolStores.tools.set([{
-      id: "cursor", name: "Grok Build", detected: true, config_dir: "/home/.cursor",
-      capabilities: [...roots, roots[0] + "/", "/project/rules", custom].map((path, i) => ({
-        id: String(i), kind: "rule", access: "writable", format: "directory", source_path: path,
-        scope: i === 3 ? "project" : "global",
-        source_confidence: path === custom ? "user_configured" : "official_docs",
-      })),
-    }]);
-    toolStores.managedToolIds.set(["cursor"]);
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      cursor: { customRuleSourceType: "directory", customRuleSourcePath: custom },
-    });
-    render(SettingsModule);
-    const row = await expandSettingsToolRow("cursor");
-    expect(await within(row).findByText(custom)).toBeInTheDocument();
-    await fireEvent.click(within(row).getByRole("button", { name: "Reset Defaults" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.querySelector(".reset-defaults-row .reset-defaults-value:last-child").textContent).toBe(roots[0]);
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await editSettingsToolRow("cursor");
-    const field = within(row).getByText("Rule Directory").closest(".st-field-row");
-    await fireEvent.click(within(field).getByRole("button", { name: "Reset" }));
-    expect(within(field).getByRole("textbox")).toHaveValue(roots[0]);
-    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
-      "cursor", expect.objectContaining({ customRuleSourcePath: null })
-    ));
-  });
-
-  it("shows fixed WorkBuddy files without an active target and keeps labels out of path inputs", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([{
-      id: "workbuddy", name: "WorkBuddy", detected: true, config_dir: "/home/.workbuddy",
-      capabilities: [{
-        id: "identity-rule", kind: "rule", scope: "global", access: "writable", format: "markdown",
-        source_path: "/home/.workbuddy/IDENTITY.md", source_confidence: "certified_local_product_behavior",
-        action_evidence: [{ action: "read", supported: true }, { action: "edit", supported: true }],
-      }],
-    }]);
-    toolStores.managedToolIds.set(["workbuddy"]);
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      workbuddy: { customRuleSourceType: "directory", customRuleSourcePath: "/custom/rules" },
-    });
-    render(SettingsModule);
-    const row = await expandSettingsToolRow("workbuddy");
-    expect(await within(row).findByText("/custom/rules")).toBeInTheDocument();
-    await fireEvent.click(within(row).getByRole("button", { name: "Reset Defaults" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Fixed files (grouped by account)")).toBeInTheDocument();
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await editSettingsToolRow("workbuddy");
-    const directory = within(row).getByPlaceholderText("Rule directory path");
-    expect(directory).toHaveValue("/custom/rules");
-    await fireEvent.input(directory, { target: { value: "" } });
-    expect(directory).toHaveValue("");
-    expect(within(row).getByPlaceholderText("Global Rule file path")).toHaveValue("");
-    expect(apiMocks.setToolCapabilityOverrides).not.toHaveBeenCalled();
-  });
-
-  it("shows unsupported rule defaults while keeping local custom controls available", async () => {
+  it("shows one folder per agent, and one per client only when they differ", async () => {
     activeSettingsTab.set("tools");
     toolStores.tools.set([
-      {
-        id: "cursor",
-        name: "Cursor",
-        detected: true,
-        config_dir: "/cursor/config",
-        skills_dir: "/cursor/skills",
-        capabilities: [
-          {
-            id: "user-rules",
-            kind: "rule",
-            scope: "global",
-            access: "unsupported",
-            format: "unknown",
-            source_path: "",
-            source_confidence: "official_docs",
-            notes: "Cursor User Rules are app-internal settings and do not expose a stable file-backed sync target.",
-          },
-        ],
-      },
-      {
-        id: "trae",
-        name: "Trae",
-        detected: true,
-        config_dir: "/trae/config",
-        skills_dir: "",
-        capabilities: [
-          {
-            id: "user-rules",
-            kind: "rule",
-            scope: "global",
-            access: "unsupported",
-            format: "unknown",
-            source_path: "",
-            source_confidence: "official_community",
-            notes: "Trae global rules are not confirmed as a stable external file-backed target.",
-          },
-        ],
-      },
+      { id: "codex", name: "Codex", detected: true, folders: [folder("/Users/visual/.codex")] },
+      { id: "cursor", name: "Grok Build", detected: true, folders: [
+        folder("/Users/visual/.cursor", { clients: ["APP", "CLI"] }), folder("/Users/visual/.grok", { clients: ["CLI"] }),
+      ] },
     ]);
-    toolStores.managedToolIds.set(["cursor", "trae"]);
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-
     render(SettingsModule);
-
-    await expandSettingsToolRow("cursor");
-    await expandSettingsToolRow("trae");
-    expect((await screen.findAllByText("Unsupported")).length).toBeGreaterThanOrEqual(4);
-    expect(screen.queryByText(/built-in user rules do not support file-form sync/)).not.toBeInTheDocument();
-
-    await editSettingsToolRow("cursor");
-
-    expect(screen.getByPlaceholderText("Rule directory path")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Global Rule file path")).toBeInTheDocument();
+    await waitFor(() => expect(settingsToolRow("codex")).toBeTruthy());
+    expect(screen.queryByText("Config Folder")).toBeNull();
+    const rows = async (id) => [...(await expandSettingsToolRow(id)).querySelectorAll(".st-field-row")]
+      .map((row) => [...row.querySelectorAll(".st-field-label, .st-field-value")].map((node) => node.textContent.trim()).join(" "));
+    expect(await rows("codex")).toEqual(["Config Folder ~/.codex"]);
+    expect(await rows("cursor")).toEqual(["Config FolderAPPCLI ~/.cursor", "Config FolderCLI ~/.grok"]);
+    expect(within(settingsToolRow("codex")).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Collapse settings", "Change"]);
   });
 
-  it("shows missing Global Rule target guidance without creating a target", async () => {
+  it("moves an agent to another folder and says what was found there", async () => {
     activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "trae",
-        name: "Trae",
-        detected: true,
-        config_dir: "/trae/config",
-        skills_dir: "",
-        capabilities: [
-          {
-            id: "user-rules",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "directory",
-            source_path: "/trae/user_rules",
-            source_confidence: "certified_local_product_behavior",
-            action_evidence: [
-              { action: "create", supported: true, evidence: "verified" },
-              { action: "read", supported: true, evidence: "verified" },
-            ],
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["trae"]);
-    apiMocks.getToolPaths.mockResolvedValue({});
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-
     render(SettingsModule);
-
-    await expandSettingsToolRow("trae");
-    expect(await screen.findByText("/trae/user_rules")).toBeInTheDocument();
-    expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByText("This agent does not support a Global Rule file")).not.toBeInTheDocument();
-    expect(screen.queryByText("Missing target")).not.toBeInTheDocument();
-
-    await editSettingsToolRow("trae");
-
-    expect(screen.queryByPlaceholderText("Target file path for generic rule injection")).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Global Rule file path")).toBeInTheDocument();
-  });
-
-  it("lets unsupported and unconfirmed rule fields be corrected with custom overrides", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "unsupported-rules",
-        name: "Unsupported Rules",
-        detected: true,
-        config_dir: "/unsupported/config",
-        skills_dir: "/unsupported/skills",
-        capabilities: [
-          {
-            id: "rules",
-            kind: "rule",
-            scope: "global",
-            access: "unsupported",
-            format: "unknown",
-            source_path: "",
-            source_confidence: "certified_local_product_behavior",
-            notes: "Local verification proved this tool does not support Rules management.",
-          },
-        ],
-      },
-      {
-        id: "unknown-rules",
-        name: "Unknown Rules",
-        detected: true,
-        config_dir: "/unknown/config",
-        skills_dir: "/unknown/skills",
-        capabilities: [
-          {
-            id: "rules",
-            kind: "rule",
-            scope: "global",
-            access: "unknown",
-            format: "unknown",
-            source_path: "",
-            source_confidence: "unknown",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["unsupported-rules", "unknown-rules"]);
-    apiMocks.getToolPaths.mockResolvedValue({});
-    apiMocks.getInjectionTargets.mockResolvedValue({
-      "unsupported-rules": "/unsupported/legacy.md",
-    });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      "unsupported-rules": {
-        customGlobalRuleTarget: "/unsupported/custom.md",
-      },
-    });
-
-    render(SettingsModule);
-
-    await expandSettingsToolRow("unsupported-rules");
-    expect((await screen.findAllByText("Unsupported")).length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByText("Rule management is not confirmed for this tool")).not.toBeInTheDocument();
-    expect(screen.queryByText("Missing target")).not.toBeInTheDocument();
-    expect(screen.queryByText("/unsupported/legacy.md")).not.toBeInTheDocument();
-    expect(await screen.findByText("/unsupported/custom.md")).toBeInTheDocument();
-    expect(screen.getAllByText("Custom").length).toBeGreaterThanOrEqual(1);
-
-    await editSettingsToolRow("unsupported-rules");
-
-    expect(screen.queryByPlaceholderText("Target file path for generic rule injection")).not.toBeInTheDocument();
-    await fireEvent.input(screen.getByPlaceholderText("Rule directory path"), {
-      target: { value: "/unsupported/rules" },
-    });
-    await fireEvent.input(screen.getByDisplayValue("/unsupported/custom.md"), {
-      target: { value: "/unsupported/new-global.md" },
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("unsupported-rules", {
-        customRuleSourceType: "directory",
-        customRuleSourcePath: "/unsupported/rules",
-        customGlobalRuleTarget: "/unsupported/new-global.md",
-        customFiles: {},
-        sharedSkillDirectRead: null,
-      });
-    });
-  });
-
-  it("shows direct shared Skill availability from certified defaults", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-        supports_generic_skills: true,
-        capabilities: [],
-      },
-    ]);
-    toolStores.managedToolIds.set(["codex"]);
-
-    render(SettingsModule);
-
-    await expandSettingsToolRow("codex");
-    expect(await screen.findByText("Direct")).toBeInTheDocument();
-    expect(screen.queryByText(/Default:/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Current:/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Certified default")).not.toBeInTheDocument();
-  });
-
-  it("marks customized primary Skill directories", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "windsurf",
-        name: "Windsurf",
-        detected: true,
-        config_dir: "/Users/visual/.codeium/windsurf1",
-        default_config_dir: "/Users/visual/.codeium/windsurf",
-        skills_dir: "/Users/visual/.codeium/windsurf/skills1",
-        default_skills_dir: "/Users/visual/.codeium/windsurf/skills",
-        supports_generic_skills: true,
-      },
-    ]);
-    toolStores.managedToolIds.set(["windsurf"]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      windsurf: {
-        config_dir: "/Users/visual/.codeium/windsurf1",
-        skills_dir: "/Users/visual/.codeium/windsurf/skills1",
-      },
-    });
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({});
-
-    render(SettingsModule);
-
-    await expandSettingsToolRow("windsurf");
-    expect(await screen.findByText("/Users/visual/.codeium/windsurf/skills1")).toBeInTheDocument();
-    expect(screen.queryByText("/Users/visual/.codeium/windsurf1")).not.toBeInTheDocument();
-
-    const row = /** @type {HTMLElement} */ (document.querySelector('[data-settings-tool-id="windsurf"]'));
-    expect(row).toBeTruthy();
-    const fieldRows = Array.from(row.querySelectorAll(".st-field-row"));
-    const skillsRow = fieldRows.find((fieldRow) => fieldRow.textContent?.includes("Skills Directory"));
-    expect(skillsRow).toHaveTextContent("Custom");
-  });
-
-  it("confirms and resets custom tool settings back to defaults", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "windsurf",
-        name: "Windsurf",
-        detected: true,
-        config_dir: "/Users/visual/.codeium/windsurf",
-        skills_dir: "/Users/visual/.codeium/windsurf/skills",
-        supports_generic_skills: true,
-        capabilities: [
-          {
-            id: "mcp-config",
-            kind: "mcp",
-            scope: "global",
-            access: "writable",
-            format: "json",
-            source_path: "/Users/visual/.codeium/windsurf/mcp_config.json",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["windsurf"]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      windsurf: {
-        config_dir: "/Users/visual/.codeium/windsurf-custom",
-        skills_dir: "/Users/visual/.codeium/windsurf/skills-custom",
-      },
-    });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      windsurf: {
-        customFiles: { "/Users/visual/.codeium/windsurf/mcp_config.json": "/Users/visual/.codeium/windsurf/custom-mcp.json" },
-        sharedSkillDirectRead: false,
-      },
-    });
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-
-    render(SettingsModule);
-
-    const windsurfRow = await expandSettingsToolRow("windsurf");
-    expect(windsurfRow).toHaveTextContent("Custom");
-    const resetButton = within(windsurfRow).getByRole("button", { name: "Reset Defaults" });
-    expect(resetButton).toHaveClass("icon-btn");
-    expect(resetButton).toHaveClass("st-row-action-btn");
-    expect(resetButton.textContent?.trim()).toBe("");
-
-    await fireEvent.click(within(windsurfRow).getByRole("button", { name: "Edit" }));
-    expect(within(windsurfRow).queryByRole("button", { name: "Reset Defaults" })).not.toBeInTheDocument();
-    await fireEvent.click(within(windsurfRow).getByRole("button", { name: "Cancel" }));
-
-    await fireEvent.click(within(windsurfRow).getByRole("button", { name: "Reset Defaults" }));
-
-    const dialog = await screen.findByRole("dialog", { name: "Reset to Defaults" });
-    expect(dialog).not.toHaveTextContent("Config Directory");
-    expect(dialog).toHaveTextContent("Skills Directory");
-    expect(dialog).toHaveTextContent("Shared Skills Support");
-    expect(dialog).toHaveTextContent("MCP Configuration");
-    expect(dialog).not.toHaveTextContent("/Users/visual/.codeium/windsurf-custom");
-    expect(dialog).toHaveTextContent("/Users/visual/.codeium/windsurf/skills-custom");
-
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Reset" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolPath).toHaveBeenCalledWith(
-        "windsurf",
-        "/Users/visual/.codeium/windsurf-custom",
-        "/Users/visual/.codeium/windsurf/skills"
-      );
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("windsurf", {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: null,
-        customFiles: {},
-        sharedSkillDirectRead: null,
-      });
-      expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("moves each source of Antigravity, and DeepSeek Harness as one folder", async () => {
-    activeSettingsTab.set("tools");
-    const mcp = (id, path, access, format) => ({
-      id, kind: "mcp", scope: "global", access, format, source_path: path,
-    });
-    toolStores.tools.set([
-      {
-        id: "antigravity-2", name: "Antigravity", detected: true,
-        capabilities: [mcp("antigravity-mcp", "/test/.gemini/config/mcp_config.json#mcpServers", "writable", "json")],
-      },
-      {
-        id: "deepseek-harness", name: "DeepSeek Harness", detected: true,
-        config_dir: "/test/.dsh", default_config_dir: "/test/.dsh", skills_dir: "/test/.dsh/skills", default_skills_dir: "/test/.dsh/skills",
-        capabilities: [
-          mcp("dsh-mcp-desktop", "/test/.dsh/profiles/desktop/cordis.patch.yml#cordis-desktop-servers", "read_only", "yaml"),
-          mcp("dsh-mcp-home", "/test/.dsh/cordis.patch.yml#cordis-user-insert", "read_only", "yaml"),
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["antigravity-2", "deepseek-harness"]);
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      "deepseek-harness": { customFiles: { "/test/.dsh/cordis.patch.yml": "/ignored/mcp.json" } },
-    });
-    render(SettingsModule);
-    const antigravity = await expandSettingsToolRow("antigravity-2");
-    const dsh = await expandSettingsToolRow("deepseek-harness");
-    expect(antigravity).toHaveTextContent("/test/.gemini/config/mcp_config.json");
-    expect(dsh).toHaveTextContent("/test/.dsh/profiles/desktop/cordis.patch.yml");
-    expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
-    expect(dsh).not.toHaveTextContent("/ignored/mcp.json");
-    await fireEvent.click(within(dsh).getByRole("button", { name: "Edit" }));
-    expect(dsh.querySelector('input[placeholder="MCP configuration file path"]')).toBeNull();
-    expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
-    const folder = within(dsh).getByRole("textbox", { name: "Config Folder" });
-    expect(folder).toHaveValue("/test/.dsh");
-    await fireEvent.input(folder, { target: { value: "/mine/dsh" } });
-    apiMocks.setToolPath.mockClear();
-    await fireEvent.click(within(dsh).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolPath).toHaveBeenCalledWith("deepseek-harness", "/mine/dsh", ""));
-    await waitFor(() => expect(within(dsh).getByRole("button", { name: "Edit" })).toBeInTheDocument());
-    expect(dsh).toHaveTextContent("/test/.dsh/skills");
-
-
-    await fireEvent.click(within(antigravity).getByRole("button", { name: "Edit" }));
-    await fireEvent.input(within(antigravity).getByPlaceholderText("MCP configuration file path"), { target: { value: "/mine/mcp.json" } });
-    await fireEvent.click(within(antigravity).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
-      "antigravity-2", expect.objectContaining({ customFiles: { "/test/.gemini/config/mcp_config.json": "/mine/mcp.json" } })
-    ));
-  });
-
-  it("moves OpenCode as one folder", async () => {
-    activeSettingsTab.set("tools");
-    const file = (kind, path) => ({ id: `${kind}-${path}`, kind, scope: "global", access: "writable", format: "jsonc", source_path: path });
-    const root = "/test/.config/opencode";
-    toolStores.tools.set([{
-      id: "opencode", name: "OpenCode", detected: true,
-      config_dir: root, default_config_dir: root, skills_dir: `${root}/skills`, default_skills_dir: `${root}/skills`,
-      capabilities: ["opencode.json", "opencode.jsonc"].flatMap((name) => [
-        file("mcp", `${root}/${name}#mcp`), file("ordinary_config", `${root}/${name}`),
-      ]),
-    }]);
-    toolStores.managedToolIds.set(["opencode"]);
-    // An earlier reset stored the default Skill folder, which must not stay behind.
-    apiMocks.getToolPaths.mockResolvedValue({ opencode: { config_dir: root, skills_dir: `${root}/skills` } });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({ opencode: { customFiles: { [`${root}/opencode.json`]: "/old/opencode.json" } } });
-    render(SettingsModule);
-    const row = await expandSettingsToolRow("opencode");
-    await fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
-    expect(row).not.toHaveTextContent("/old/opencode.json");
-    expect(row.querySelector('input[placeholder*="configuration file path"]')).toBeNull();
-    await fireEvent.input(within(row).getByRole("textbox", { name: "Config Folder" }), { target: { value: "/mine/opencode" } });
-    apiMocks.setToolPath.mockClear();
-    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolPath).toHaveBeenCalledWith("opencode", "/mine/opencode", ""));
-    expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("opencode", expect.objectContaining({
-      customFiles: {},
-    }));
-  });
-
-  it("changes MCP and agent configuration together when they are one file", async () => {
-    activeSettingsTab.set("tools");
-    const file = (kind, path) => ({ id: kind, kind, scope: "global", access: "writable", format: "jsonc", source_path: path });
-    toolStores.tools.set([{
-      id: "openclaw", name: "OpenClaw", detected: true,
-      capabilities: [file("mcp", "/test/openclaw.json#mcp.servers"), file("ordinary_config", "/test/openclaw.json")],
-    }]);
-    toolStores.managedToolIds.set(["openclaw"]);
-    render(SettingsModule);
-    const row = await expandSettingsToolRow("openclaw");
-    await fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
-    expect(row).toHaveTextContent("MCP and agent configuration are in the same file");
-    const mcp = within(row).getByPlaceholderText("MCP configuration file path");
-    const config = within(row).getByPlaceholderText("Agent configuration file path");
-    await fireEvent.input(mcp, { target: { value: "/mine/a.json" } });
-    expect(config).toHaveValue("/mine/a.json");
-    await fireEvent.input(config, { target: { value: "/test/openclaw.json" } });
-    expect(within(row).queryAllByRole("button", { name: "Reset" })).toHaveLength(0);
-    await fireEvent.input(config, { target: { value: "/mine/b.json" } });
-    expect(mcp).toHaveValue("/mine/b.json");
-    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("openclaw", expect.objectContaining({
-      customFiles: { "/test/openclaw.json": "/mine/b.json" },
-    })));
-  });
-
-  it("moves one of several files and says which client reads it", async () => {
-    activeSettingsTab.set("tools");
-    const [app, ide] = ["/home/.qoder/settings.json", "/home/.qoder/mcp.json"];
-    const file = (id, kind, path) => ({ id, kind, scope: "global", access: "writable", format: "jsonc", source_path: path });
-    const agent = {
-      id: "qoder", name: "Qoder", detected: true, config_dir: "/home/.qoder",
-      capabilities: [
-        file("qoder-cli-mcp", "mcp", `${app}#mcpServers`), file("mcp-config", "mcp", `${ide}#mcpServers`),
-        file("ordinary-settings", "ordinary_config", app), file("ide-settings", "ordinary_config", "/home/ide/settings.json"),
-      ],
-    };
-    toolStores.tools.set([agent]);
-    toolStores.managedToolIds.set(["qoder"]);
-    toolStores.loadTools.mockImplementation(async () => {
-      toolStores.tools.set([{
-        ...agent,
-        capabilities: agent.capabilities.map((cap) => cap.id === "mcp-config" ? { ...cap, source_path: "/mine.json#mcpServers" } : cap),
-        moved_files: [{ default_path: ide, path: "/mine.json", sources: ["mcp-config"], health: "missing" }],
-      }]);
+    const row = await changeFolder("codex", " /mine ");
+    toolStores.loadTools.mockClear();
+    skillInventoryMocks.invalidateSkillInventory.mockClear();
+    apiMocks.setToolFolder.mockResolvedValueOnce({ rules: 1, skills: 6, servers: 2, configs: 2 });
+    toolStores.loadTools.mockImplementationOnce(async () => {
+      toolStores.tools.set([{ id: "codex", name: "Codex", detected: true, folders: [folder("/codex", { path: "/mine" })] }]);
       return [];
     });
-    render(SettingsModule);
-    toolStores.tools.set([agent]);
-    const row = await expandSettingsToolRow("qoder");
-    const files = () => Array.from(row.querySelectorAll("[data-tool-file]")).map((el) => el.textContent.replace(/\s+/g, " ").trim());
-    await editSettingsToolRow("qoder");
-    const field = (name) => within(row).getByRole("textbox", { name });
-    expect(field("Agent Configuration IDE")).toHaveValue("/home/ide/settings.json");
-    await fireEvent.input(field("MCP Configuration IDE"), { target: { value: "/mine.json" } });
-    expect(field("MCP Configuration APP / CLI")).toHaveValue(app);
-    expect(within(row).getAllByRole("button", { name: "Reset" })).toHaveLength(1);
-    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
-      "qoder", expect.objectContaining({ customFiles: { [ide]: "/mine.json" } })
-    ));
-    await waitFor(() => expect(files()[1]).toBe("MCP Configuration IDE /mine.json Custom Missing"));
-    expect(files()[0]).toBe(`MCP Configuration APP / CLI ${app}`);
+    await fireEvent.keyDown(within(row).getByRole("textbox"), { key: "Enter" });
+    expect(await within(row).findByRole("status")).toHaveTextContent("Found Rules (1), Skills (6), MCP (2)");
+    expect(apiMocks.setToolFolder).toHaveBeenCalledWith("codex", "/codex", "/mine");
+    expect(row).toHaveTextContent("/mine");
+    expect(within(row).getByText("Custom")).toBeInTheDocument();
+    expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalled();
 
-    await editSettingsToolRow("qoder");
+    apiMocks.setToolFolder.mockResolvedValueOnce({ rules: 0, skills: 0, servers: 0, configs: 1 });
     await fireEvent.click(within(row).getByRole("button", { name: "Reset" }));
-    expect(field("MCP Configuration IDE")).toHaveValue(ide);
+    await waitFor(() => expect(within(row).getByRole("status")).toHaveTextContent("Found config files (1)"));
+    expect(apiMocks.setToolFolder).toHaveBeenLastCalledWith("codex", "/codex", "");
+  });
+
+  it("keeps the old folder and what was typed when a folder is refused", async () => {
+    activeSettingsTab.set("tools");
+    render(SettingsModule);
+    const row = await changeFolder("codex", "/empty");
+    toolStores.loadTools.mockClear();
+    for (const [reason, text] of [
+      ["folder_missing", "This folder does not exist."],
+      ["folder_in_use", "This folder also holds files of other agents or your own."],
+      ["folder_nothing_found", "No Rules, Skills, MCP or config files of Codex were found"],
+      ["disk full", "disk full"],
+    ]) {
+      apiMocks.setToolFolder.mockRejectedValueOnce(reason);
+      await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(within(row).getByRole("alert")).toHaveTextContent(text));
+      expect(within(row).getByRole("textbox")).toHaveValue("/empty");
+      await fireEvent.input(within(row).getByRole("textbox"), { target: { value: "/empty" } });
+      expect(within(row).queryByRole("alert")).toBeNull();
+    }
+    expect(toolStores.loadTools).not.toHaveBeenCalled();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(within(row).queryByRole("textbox")).toBeNull());
+    expect(row).toHaveTextContent("/codex");
+  });
+
+  it("edits one folder at a time and does not save an unchanged one", async () => {
+    activeSettingsTab.set("tools");
+    render(SettingsModule);
+    await changeFolder("cursor", "/typed");
+    const row = await expandSettingsToolRow("codex");
+    await fireEvent.click(within(row).getByRole("button", { name: "Change" }));
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    dialogMocks.open.mockResolvedValueOnce("/picked");
+    await fireEvent.click(within(row).getByRole("button", { name: "Pick Folder" }));
+    await waitFor(() => expect(within(row).getByRole("textbox")).toHaveValue("/picked"));
+    await fireEvent.input(within(row).getByRole("textbox"), { target: { value: "/codex" } });
+    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(within(row).queryByRole("textbox")).toBeNull());
+    expect(apiMocks.setToolFolder).not.toHaveBeenCalled();
+  });
+
+  it("says when the chosen folder is gone and opens that row from the home page", async () => {
+    activeSettingsTab.set("tools");
+    toolStores.tools.set([{ id: "codex", name: "Codex", detected: true, folders: [folder("/codex", { path: "/gone", missing: true })] }]);
+    focusedSettingsToolId.set("codex");
+    render(SettingsModule);
+    expect(await screen.findByText("Folder not found")).toBeInTheDocument();
+    expect(settingsToolRow("codex")).toHaveTextContent("/gone");
   });
 
   it("folds a row while editing and keeps what was typed", async () => {
     activeSettingsTab.set("tools");
-    toolStores.tools.set([{ id: "windsurf", name: "Windsurf", detected: true, config_dir: "/w", skills_dir: "/w/skills", default_skills_dir: "/w/skills", capabilities: [] }]);
-    toolStores.managedToolIds.set(["windsurf"]);
     render(SettingsModule);
-    const row = await editSettingsToolRow("windsurf");
+    const row = await changeFolder("codex", "/codex");
     const toggle = (name) => fireEvent.click(within(row).getByRole("button", { name }));
     await toggle("Collapse settings");
+    await toggle("Expand settings");
     expect(within(row).queryByRole("textbox")).toBeNull();
-    expect(within(row).getByRole("button", { name: "Edit" })).toBeInTheDocument();
-
-    await toggle("Edit");
-    await fireEvent.input(within(row).getByDisplayValue("/w/skills"), { target: { value: "/mine" } });
+    await changeFolder("codex", "/mine");
     await toggle("Collapse settings");
     expect(within(row).queryByRole("textbox")).toBeNull();
-    expect(within(row).getByRole("button", { name: "Confirm" })).toBeInTheDocument();
     await toggle("Expand settings");
-    expect(within(row).getByDisplayValue("/mine")).toBeInTheDocument();
+    expect(within(row).getByRole("textbox")).toHaveValue("/mine");
   });
 
-  it("does not mark redundant MCP defaults as custom", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "windsurf",
-        name: "Windsurf",
-        detected: true,
-        config_dir: "/Users/visual/.codeium/windsurf",
-        skills_dir: "/Users/visual/.codeium/windsurf/skills",
-        default_skills_dir: "/Users/visual/.codeium/windsurf/skills",
-        capabilities: [
-          {
-            id: "mcp-config",
-            kind: "mcp",
-            scope: "global",
-            access: "writable",
-            format: "json",
-            source_path: "/Users/visual/.codeium/windsurf/mcp_config.json",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["windsurf"]);
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      windsurf: {
-        customFiles: { "/Users/visual/.codeium/windsurf/mcp_config.json": "/Users/visual/.codeium/windsurf/mcp_config.json" },
-      },
-    });
-
-    render(SettingsModule);
-
-    const windsurfRow = await expandSettingsToolRow("windsurf");
-    const fieldRows = Array.from(windsurfRow.querySelectorAll(".st-field-row"));
-    const mcpRow = fieldRows.find((fieldRow) => fieldRow.textContent?.includes("MCP Configuration"));
-    expect(mcpRow).toBeTruthy();
-    expect(mcpRow).toHaveTextContent("/Users/visual/.codeium/windsurf/mcp_config.json");
-    expect(mcpRow).not.toHaveTextContent("Custom");
-    expect(within(windsurfRow).queryByRole("button", { name: "Reset Defaults" })).not.toBeInTheDocument();
-
-    await editSettingsToolRow("windsurf");
-    const mcpFilePicker = within(mcpRow).getByRole("button", { name: "Pick File" });
-    expect(mcpFilePicker.closest(".st-field-actions")).toBeTruthy();
-    await fireEvent.input(screen.getByDisplayValue("/Users/visual/.codeium/windsurf/skills"), {
-      target: { value: "/Users/visual/.codeium/windsurf/skills2" },
-    });
-    await fireEvent.click(within(windsurfRow).getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("windsurf", {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: null,
-        customFiles: {},
-        sharedSkillDirectRead: null,
-      });
-    });
-  });
-
-  it("keeps installed tools visible without showing default path health as Settings warnings", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "cursor",
-        name: "Cursor",
-        detected: true,
-        primary_config_health: "missing",
-        primary_skills_health: "missing",
-        config_dir: "/cursor/config",
-        skills_dir: "/cursor/skills",
-      },
-      {
-        id: "leftover",
-        name: "Leftover",
-        detected: false,
-        primary_config_health: "missing",
-        config_dir: "/leftover/config",
-        skills_dir: "",
-      },
-    ]);
-    toolStores.managedToolIds.set(["cursor", "leftover"]);
-
-    render(SettingsModule);
-
-    expect(await screen.findByText("Cursor")).toBeInTheDocument();
-    expect(screen.queryByText("Installed")).not.toBeInTheDocument();
-    await expandSettingsToolRow("cursor");
-    expect(screen.queryByText("Config directory missing")).not.toBeInTheDocument();
-    expect(screen.queryByText("Skills directory missing")).not.toBeInTheDocument();
-    expect(screen.queryByText("Leftover")).not.toBeInTheDocument();
-  });
-
-  it("refreshes tool health when opening Tools settings before showing row-level reasons", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "kiro",
-        name: "Kiro",
-        detected: true,
-        primary_config_health: "ok",
-        primary_skills_health: "ok",
-        config_dir: "/Users/visual/.kiro",
-        skills_dir: "/Users/visual/.kiro/skills",
-      },
-    ]);
-    toolStores.managedToolIds.set(["kiro"]);
-    toolStores.loadTools.mockImplementationOnce(async () => {
-      toolStores.tools.set([
-        {
-          id: "kiro",
-          name: "Kiro",
-          detected: true,
-          primary_config_health: "missing",
-          primary_skills_health: "missing",
-          config_dir: "/Users/visual/.kiro",
-          skills_dir: "/Users/visual/.kiro/skills",
-        },
-      ]);
-      return [];
-    });
-
-    render(SettingsModule);
-
-    expect(await screen.findByText("Kiro")).toBeInTheDocument();
-    await expandSettingsToolRow("kiro");
-    await waitFor(() => {
-      expect(toolStores.loadTools).toHaveBeenCalled();
-      expect(screen.queryByText("Skills directory missing")).not.toBeInTheDocument();
-    });
-  });
-
-  it("focuses routed tools without entering edit mode or surfacing default path health", async () => {
+  it("focuses routed tools without entering edit mode", async () => {
     const scrollIntoView = vi.fn();
     const originalScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = scrollIntoView;
     activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "cursor",
-        name: "Cursor",
-        detected: true,
-        primary_config_health: "unreadable",
-        primary_skills_health: "unreadable",
-        config_dir: "/cursor/config",
-        skills_dir: "/cursor/skills",
-      },
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        primary_config_health: "ok",
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-      },
-    ]);
-    toolStores.managedToolIds.set(["cursor", "codex"]);
-
     render(SettingsModule);
 
     expect(await screen.findByText("Cursor")).toBeInTheDocument();
     await expandSettingsToolRow("cursor");
     const cursorRow = /** @type {HTMLElement} */ (document.querySelector('[data-settings-tool-id="cursor"]'));
     expect(cursorRow).toBeTruthy();
-    expect(cursorRow).toHaveTextContent("/cursor/skills");
-    expect(cursorRow).not.toHaveTextContent("Skills directory unreadable");
 
     focusedSettingsToolId.set("cursor");
 
@@ -2181,513 +1437,6 @@ describe("SettingsModule", () => {
     });
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
     Element.prototype.scrollIntoView = originalScrollIntoView;
-  });
-
-  it("shows missing diagnostics consistently for custom source paths", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "claude-code",
-        name: "Claude Code",
-        detected: true,
-        config_dir: "/Users/visual/.claude",
-        skills_dir: "/Users/visual/.claude/skills1",
-        default_skills_dir: "/Users/visual/.claude/skills",
-        supports_generic_skills: true,
-        rule_directory_health: "missing",
-        global_rule_file_health: "missing",
-        primary_skills_health: "missing",
-        capabilities: [["mcp", ".claude.json"], ["ordinary_config", ".claude/settings.json"]].map(([kind, file]) => ({
-          id: kind, kind, scope: "global", access: "writable", format: "json", source_path: `/Users/visual/${file}1`,
-        })),
-        moved_files: [["mcp", ".claude.json"], ["ordinary_config", ".claude/settings.json"]].map(([kind, file]) => ({
-          default_path: `/Users/visual/${file}`, path: `/Users/visual/${file}1`, sources: [kind], health: "missing",
-        })),
-      },
-    ]);
-    toolStores.managedToolIds.set(["claude-code"]);
-    apiMocks.getManagedTools.mockResolvedValue(["claude-code"]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      "claude-code": {
-        config_dir: "/Users/visual/.claude",
-        skills_dir: "/Users/visual/.claude/skills1",
-      },
-    });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      "claude-code": {
-        customRuleSourcePath: "/Users/visual/.claude/rules1",
-        customGlobalRuleTarget: "/Users/visual/.claude/CLAUDE.md1",
-        customFiles: {
-          "/Users/visual/.claude.json": "/Users/visual/.claude.json1",
-          "/Users/visual/.claude/settings.json": "/Users/visual/.claude/settings.json1",
-        },
-      },
-    });
-
-    render(SettingsModule);
-
-    const row = await expandSettingsToolRow("claude-code");
-
-    await waitFor(() => {
-      const missingLabels = Array.from(row.querySelectorAll(".st-field-attention")).map((label) =>
-        label.textContent?.trim()
-      );
-      expect(missingLabels).toEqual(["Missing", "Missing", "Missing", "Missing", "Missing"]);
-    });
-  });
-
-  it("marks user capability overrides and persists them through Settings", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-        supports_generic_skills: true,
-        capabilities: [
-          {
-            id: "global-rule",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "markdown",
-            source_path: "/codex/AGENTS.md",
-            source_confidence: "official_docs",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["codex"]);
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      codex: {
-        customGlobalRuleTarget: "/codex/CUSTOM.md",
-        sharedSkillDirectRead: false,
-      },
-    });
-
-    render(SettingsModule);
-
-    await expandSettingsToolRow("codex");
-    expect((await screen.findAllByText("/codex/CUSTOM.md")).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("Custom").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Symlink")).toBeInTheDocument();
-    expect(screen.queryByText(/Default:/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Current:/)).not.toBeInTheDocument();
-
-    await editSettingsToolRow("codex");
-    expect(screen.queryByRole("button", { name: "Default" })).not.toBeInTheDocument();
-    const codexRow = settingsToolRow("codex");
-    const fieldRows = Array.from(codexRow.querySelectorAll(".st-field-row"));
-    const sharedSkillRow = fieldRows.find((fieldRow) => fieldRow.textContent?.includes("Shared Skills Support"));
-    expect(sharedSkillRow).toBeTruthy();
-    const sharedResetButton = within(sharedSkillRow).getByRole("button", { name: "Reset" });
-    expect(sharedResetButton).toHaveClass("icon-btn");
-    expect(sharedResetButton).toHaveClass("st-picker-btn");
-    expect(sharedResetButton.closest(".st-field-actions")).toBeTruthy();
-    expect(sharedResetButton.textContent?.trim()).toBe("");
-    await fireEvent.click(sharedResetButton);
-    expect(within(sharedSkillRow).queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
-
-    const globalRuleRow = fieldRows.find((fieldRow) => fieldRow.textContent?.includes("Global Rule File"));
-    expect(globalRuleRow).toBeTruthy();
-    const resetButton = within(globalRuleRow).getByRole("button", { name: "Reset" });
-    expect(resetButton).toHaveClass("icon-btn");
-    expect(resetButton).toHaveClass("st-picker-btn");
-    expect(resetButton.textContent?.trim()).toBe("");
-    await fireEvent.click(resetButton);
-    expect(screen.getByDisplayValue("/codex/AGENTS.md")).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("codex", {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: null,
-        customFiles: {},
-        sharedSkillDirectRead: null,
-      });
-    });
-    expect(apiMocks.setInjectionTarget).not.toHaveBeenCalledWith("codex", "/codex/AGENTS.md");
-  });
-
-  it("keeps a TRAE Direct override when its native default is off", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([{
-      id: "trae", name: "TRAE", detected: true,
-      config_dir: "/home/.trae", skills_dir: "/home/.trae/skills",
-      certified_shared_skill_direct_read: false,
-      supports_generic_skills: true,
-      capabilities: [{ id: "mcp-config", kind: "mcp", scope: "global", access: "writable", format: "json", source_path: "/home/default.json" }],
-    }]);
-    toolStores.managedToolIds.set(["trae"]);
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      "trae": { sharedSkillDirectRead: true, customFiles: { "/home/default.json": "/home/mcp.json" } },
-    });
-    render(SettingsModule);
-    await editSettingsToolRow("trae");
-    expect(within(settingsToolRow("trae")).getByRole("button", { name: "Direct" })).toHaveClass("active");
-    await fireEvent.input(screen.getByDisplayValue("/home/mcp.json"), {
-      target: { value: "/home/next.json" },
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
-      "trae", expect.objectContaining({
-        sharedSkillDirectRead: true, customFiles: { "/home/default.json": "/home/next.json" },
-      }),
-    ));
-  });
-
-  it("invalidates Skill inventory after saving shared Skill direct-read override changes", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-        supports_generic_skills: true,
-        capabilities: [],
-      },
-    ]);
-    toolStores.managedToolIds.set(["codex"]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      codex: { config_dir: "/codex/config", skills_dir: "/codex/skills" },
-    });
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({});
-
-    render(SettingsModule);
-
-    await editSettingsToolRow("codex");
-    expect(await screen.findByText("Direct")).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Symlink" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("codex", {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: null,
-        customFiles: {},
-        sharedSkillDirectRead: false,
-      });
-      expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("persists source edits for detected tools that are not enabled for management", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-        capabilities: [
-          {
-            id: "global-rule",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "markdown",
-            source_path: "/codex/AGENTS.md",
-            source_confidence: "official_docs",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set([]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      codex: { config_dir: "/codex/config", skills_dir: "/codex/skills" },
-    });
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({});
-
-    render(SettingsModule);
-
-    await editSettingsToolRow("codex");
-    await fireEvent.input(screen.getByDisplayValue("/codex/AGENTS.md"), {
-      target: { value: "/codex/CUSTOM.md" },
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("codex", {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: "/codex/CUSTOM.md",
-        customFiles: {},
-        sharedSkillDirectRead: null,
-      });
-    });
-  });
-
-  it("does not invalidate Skill inventory for unrelated Global Rule target changes", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-        supports_generic_skills: true,
-        capabilities: [
-          {
-            id: "global-rule",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "markdown",
-            source_path: "/codex/AGENTS.md",
-            source_confidence: "official_docs",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["codex"]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      codex: { config_dir: "/codex/config", skills_dir: "/codex/skills" },
-    });
-    apiMocks.getInjectionTargets.mockResolvedValue({});
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({});
-
-    render(SettingsModule);
-
-    await editSettingsToolRow("codex");
-    expect(screen.getByDisplayValue("/codex/AGENTS.md")).toBeInTheDocument();
-    await fireEvent.input(screen.getByDisplayValue("/codex/AGENTS.md"), { target: { value: "/codex/NEW.md" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("codex", {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: "/codex/NEW.md",
-        customFiles: {},
-        sharedSkillDirectRead: null,
-      });
-    });
-    expect(skillInventoryMocks.invalidateSkillInventory).not.toHaveBeenCalled();
-  });
-
-  it("ignores stale configured Global Rule targets when a certified default exists", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-        capabilities: [
-          {
-            id: "global-rule",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "markdown",
-            source_path: "/codex/AGENTS.md",
-            source_confidence: "official_docs",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["codex"]);
-    apiMocks.getInjectionTargets.mockResolvedValue({
-      codex: "/codex/legacy.md",
-    });
-
-    render(SettingsModule);
-
-    await expandSettingsToolRow("codex");
-    expect((await screen.findAllByText("/codex/AGENTS.md")).length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByText("/codex/legacy.md")).not.toBeInTheDocument();
-    expect(screen.queryByText("Default")).not.toBeInTheDocument();
-  });
-
-  it("keeps a pinned WorkBuddy file even while it matches the current account", async () => {
-    activeSettingsTab.set("tools");
-    const path = "/home/.workbuddy/user-123-personal/SOUL.md";
-    toolStores.tools.set([{
-      id: "workbuddy", name: "WorkBuddy", detected: true, config_dir: "/home/.workbuddy",
-      skills_dir: "/home/.workbuddy/skills", certified_global_rule_target: path,
-    }]);
-    toolStores.managedToolIds.set(["workbuddy"]);
-    apiMocks.getInjectionTargets.mockResolvedValue({ workbuddy: path });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({ workbuddy: { customGlobalRuleTarget: path } });
-    render(SettingsModule);
-    await editSettingsToolRow("workbuddy");
-    expect(await screen.findByDisplayValue(path)).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Direct" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
-      "workbuddy", expect.objectContaining({ customGlobalRuleTarget: path })
-    ));
-  });
-
-  it("does not persist certified default Global Rule targets during unrelated Settings saves", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "codex",
-        name: "Codex",
-        detected: true,
-        config_dir: "/codex/config",
-        skills_dir: "/codex/skills",
-        supports_generic_skills: true,
-        capabilities: [
-          {
-            id: "global-rule",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "markdown",
-            source_path: "/codex/AGENTS.md",
-            source_confidence: "official_docs",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["codex"]);
-    apiMocks.getInjectionTargets.mockResolvedValue({
-      codex: "/codex/AGENTS.md",
-    });
-
-    render(SettingsModule);
-
-    await waitFor(() => expect(apiMocks.getInjectionTargets).toHaveBeenCalledTimes(1));
-    await editSettingsToolRow("codex");
-    expect(screen.getByDisplayValue("/codex/AGENTS.md")).toBeInTheDocument();
-    await screen.findByRole("button", { name: "Symlink" });
-    await fireEvent.click(screen.getByRole("button", { name: "Symlink" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("codex", {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: null,
-        customFiles: {},
-        sharedSkillDirectRead: false,
-      });
-    });
-    expect(apiMocks.setInjectionTarget).not.toHaveBeenCalledWith("codex", "/codex/AGENTS.md");
-  });
-
-  it("shows capability source rows and persists independent custom paths", async () => {
-    activeSettingsTab.set("tools");
-    toolStores.tools.set([
-      {
-        id: "trae-cn",
-        name: "Trae CN",
-        detected: true,
-        config_dir: "/trae/config",
-        skills_dir: "/trae/skills",
-        capabilities: [
-          {
-            id: "user-rules",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "directory",
-            source_path: "/trae/rules",
-            source_confidence: "certified_local_product_behavior",
-            action_evidence: [
-              { action: "read", supported: true, evidence: "verified" },
-              { action: "create", supported: true, evidence: "verified" },
-              { action: "save", supported: true, evidence: "verified" },
-            ],
-          },
-          {
-            id: "global-rule",
-            kind: "rule",
-            scope: "global",
-            access: "writable",
-            format: "markdown",
-            source_path: "/trae/AGENTS.md",
-            source_confidence: "official_docs",
-            action_evidence: [
-              { action: "inject", supported: true, evidence: "verified" },
-            ],
-          },
-          {
-            id: "mcp-config",
-            kind: "mcp",
-            scope: "global",
-            access: "writable",
-            format: "json",
-            source_path: "/trae/mcp.json",
-          },
-          {
-            id: "ordinary-config",
-            kind: "ordinary_config",
-            scope: "global",
-            access: "writable",
-            format: "json",
-            source_path: "/trae/settings.json",
-          },
-        ],
-      },
-    ]);
-    toolStores.managedToolIds.set(["trae-cn"]);
-    apiMocks.getToolPaths.mockResolvedValue({
-      "trae-cn": { config_dir: "/trae/config", skills_dir: "/trae/skills" },
-    });
-    apiMocks.getToolCapabilityOverrides.mockResolvedValue({
-      "trae-cn": {
-        customRuleSourceType: "directory",
-        customRuleSourcePath: "/custom/rules",
-        customGlobalRuleTarget: "/custom/rules/AGENTS.md",
-        customFiles: { "/trae/mcp.json": "/custom/mcp.json", "/trae/settings.json": "/custom/settings.json" },
-      },
-    });
-
-    render(SettingsModule);
-
-    await expandSettingsToolRow("trae-cn");
-    expect(await screen.findByText("/custom/rules")).toBeInTheDocument();
-    expect(screen.getByText("/custom/rules/AGENTS.md")).toBeInTheDocument();
-    expect(screen.getByText("/custom/mcp.json")).toBeInTheDocument();
-    expect(screen.getByText("/custom/settings.json")).toBeInTheDocument();
-    const labels = Array.from(
-      document.querySelectorAll('[data-settings-tool-id="trae-cn"] .st-field-label')
-    ).map((label) => label.textContent.trim());
-    expect(labels.slice(0, 6)).toEqual([
-      "Rule Directory",
-      "Global Rule File",
-      "Skills Directory",
-      "Shared Skills Support",
-      "MCP Configuration",
-      "Agent Configuration",
-    ]);
-    expect(screen.getAllByText("Custom").length).toBeGreaterThanOrEqual(4);
-
-    await editSettingsToolRow("trae-cn");
-    await fireEvent.input(screen.getByDisplayValue("/custom/rules/AGENTS.md"), {
-      target: { value: "/outside/AGENTS.md" },
-    });
-    await fireEvent.input(screen.getByDisplayValue("/custom/mcp.json"), {
-      target: { value: "/outside/mcp.json" },
-    });
-    await fireEvent.input(screen.getByDisplayValue("/custom/settings.json"), {
-      target: { value: "/outside/settings.json" },
-    });
-    await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-
-    await waitFor(() => {
-      expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("trae-cn", {
-        customRuleSourceType: "directory",
-        customRuleSourcePath: "/custom/rules",
-        customGlobalRuleTarget: "/outside/AGENTS.md",
-        customFiles: { "/trae/mcp.json": "/outside/mcp.json", "/trae/settings.json": "/outside/settings.json" },
-        sharedSkillDirectRead: null,
-      });
-    });
   });
 
   it("shows confirm and persists expanded custom tool edits", async () => {
@@ -2720,7 +1469,6 @@ describe("SettingsModule", () => {
     await fireEvent.input(screen.getByDisplayValue("/zed/rules-old.md"), { target: { value: "/zed/rules-new.md" } });
     await fireEvent.input(screen.getByDisplayValue("/zed/mcp.json"), { target: { value: "/zed/mcp-new.json" } });
     await fireEvent.input(screen.getByDisplayValue("/zed/settings.json"), { target: { value: "/zed/settings-new.json" } });
-    await fireEvent.click(within(settingsToolRow("zed")).getByRole("button", { name: "Direct" }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
@@ -2737,14 +1485,14 @@ describe("SettingsModule", () => {
         rule_directory: "/zed/rules-new",
         global_rule_file: "/zed/rules-new.md",
         skills_dir: "/zed/skills",
-        shared_skill_direct_read: true,
+        shared_skill_direct_read: false,
         mcp_config: "/zed/mcp-new.json",
         tool_config: "/zed/settings-new.json",
         rule_file: "/zed/rules-new.md",
       });
     });
 
-    const reopenedEditButtons = screen.getAllByRole("button", { name: "Edit" });
+    const reopenedEditButtons = await screen.findAllByRole("button", { name: "Edit" });
     await fireEvent.click(reopenedEditButtons[reopenedEditButtons.length - 1]);
 
     await waitFor(() => {
@@ -2796,7 +1544,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     await fireEvent.click(screen.getByRole("button", { name: "English" }));
@@ -2823,7 +1571,7 @@ describe("SettingsModule", () => {
     const { container } = render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     const rows = Array.from(container.querySelectorAll(".settings-list-row"));
@@ -2838,7 +1586,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     const systemButtons = screen.getAllByRole("button", { name: "System" });
@@ -2855,7 +1603,7 @@ describe("SettingsModule", () => {
     render(SettingsModule);
 
     await waitFor(() => {
-      expect(apiMocks.getToolPaths).toHaveBeenCalled();
+      expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
     const toggle = screen.getByRole("checkbox", { name: "Enable module performance diagnostics" });
@@ -2907,8 +1655,7 @@ describe("SettingsModule", () => {
     activeSettingsTab.set("tools");
     render(SettingsModule);
 
-    await editSettingsToolRow("cursor");
-    await fireEvent.input(screen.getByDisplayValue("/cursor/skills"), { target: { value: "/Users/visual/.cursor/password=secret/skills" } });
+    await changeFolder("cursor", "/Users/visual/.cursor/password=secret");
     await fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
     await waitFor(() => {
@@ -2931,7 +1678,7 @@ describe("SettingsModule", () => {
 
     const loggedEvents = loggerMocks.logAppEvent.mock.calls.map(([event]) => JSON.stringify(event));
     expect(loggedEvents.join("\n")).not.toContain("password=secret");
-    expect(loggedEvents.join("\n")).not.toContain("/Users/visual/.cursor/password=secret/skills");
+    expect(loggedEvents.join("\n")).not.toContain("/Users/visual/.cursor/password=secret");
   });
 
   it("preserves settings operation success when logging fails", async () => {
@@ -2946,6 +1693,6 @@ describe("SettingsModule", () => {
     await waitFor(() => {
       expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["codex"]);
     });
-    expect(screen.getAllByText("/cursor/skills").length).toBeGreaterThanOrEqual(1);
+    expect(settingsToolRow("cursor")).toHaveTextContent("/cursor");
   });
 });

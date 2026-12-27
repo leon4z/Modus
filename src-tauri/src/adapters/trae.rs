@@ -90,25 +90,35 @@ pub(super) fn desktop(
         .join("User");
     let mut sources = capabilities(&root, &user);
     // A CN desktop can own the CLI profile but cannot move it into .trae-cn.
-    add_cli_sources(
+    let cli = add_cli_sources(
         &mut sources,
         &home.join(".trae"),
         std::env::var_os("TRAE_HOME").map(PathBuf::from),
     );
-    DeclaredToolAdapter::new(
+    let mut adapter = DeclaredToolAdapter::new(
         definition.id,
         definition.name,
         definition.icon,
         root.clone(),
         sources,
     )
+    .with_agent_folder(root.clone(), &[])
     .with_skills_dir(root.join("skills"))
     .with_generic_skills(true)
     .with_mac_app(home, if id == "trae-cn" { CHINA } else { INTERNATIONAL }, None)
-    .with_detection_commands(&["traecli"])
+    .with_detection_commands(&["traecli"]);
+    if let Some(cli) = cli.filter(|cli| *cli != root) {
+        adapter = adapter.with_agent_folder(cli, &["CLI"]);
+    }
+    adapter
 }
 
-fn add_cli_sources(sources: &mut Vec<DeclaredCapability>, root: &Path, custom: Option<PathBuf>) {
+/// Returns the folder of the command line.
+fn add_cli_sources(
+    sources: &mut Vec<DeclaredCapability>,
+    root: &Path,
+    custom: Option<PathBuf>,
+) -> Option<PathBuf> {
     use ToolCapabilityAction::{Delete, Edit, Save, Uninstall};
     use ToolCapabilityFormat::{Markdown, SkillDirectory, Toml};
     use ToolCapabilityKind::{Mcp, OrdinaryConfig, Rule, Skill};
@@ -132,7 +142,7 @@ fn add_cli_sources(sources: &mut Vec<DeclaredCapability>, root: &Path, custom: O
             })
             || !crate::platform::config_writeback::Snapshot::is_direct(cli))
     {
-        return;
+        return None;
     }
     for (id, file, label) in [
         (
@@ -183,6 +193,7 @@ fn add_cli_sources(sources: &mut Vec<DeclaredCapability>, root: &Path, custom: O
         "CLI · traecli.toml",
         &[Edit, Save],
     ));
+    Some(cli.to_path_buf())
 }
 
 fn capabilities(root: &Path, user: &Path) -> Vec<DeclaredCapability> {
@@ -689,9 +700,9 @@ mod tests {
     }
 
     #[test]
-    fn shared_skill_switch_is_per_app_and_modus_override_wins() {
+    fn shared_skill_switch_is_per_app() {
         use crate::adapters::ToolRegistry;
-        use crate::platform::config::{AppConfig, ToolCapabilityOverrides};
+        use crate::platform::config::AppConfig;
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("Library/Application Support/Trae CN/User/settings.json");
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
@@ -704,18 +715,11 @@ mod tests {
             let tool = registry.detect_all_for_config(config).remove(0);
             (tool.certified_shared_skill_direct_read, tool.supports_generic_skills)
         };
-        let mut config = AppConfig::default();
+        let config = AppConfig::default();
         assert_eq!(state(&cn, &config), (true, true));
         std::fs::write(&settings, r#"{/* user */"AI.skills.enableAgentsDir":false,}"#).unwrap();
         assert_eq!(state(&cn, &config), (false, false));
         assert_eq!(state(&app, &config), (true, true));
-        config.tool_capability_overrides.insert("trae-cn".to_string(), ToolCapabilityOverrides {
-            shared_skill_direct_read: Some(true),
-            ..Default::default()
-        });
-        assert_eq!(state(&cn, &config), (false, true));
-        config.tool_capability_overrides.clear();
-        assert_eq!(state(&cn, &config), (false, false));
         std::fs::write(&settings, "{}").unwrap();
         assert_eq!(state(&cn, &config), (true, true));
     }

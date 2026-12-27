@@ -192,8 +192,8 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             installed,
             settings,
         } => {
-            let list = read(&home.join(installed));
-            let mut layers = vec![read(&scene.settings(settings))];
+            let list = read(&scene.own(installed));
+            let mut layers = vec![read(&scene.own(settings))];
             if let Some(project) = scene.project {
                 let dir = if settings.starts_with(".qoder") {
                     settings.split('/').next().unwrap_or(settings)
@@ -207,12 +207,12 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             listed(scene, &list, &switches(&layers))
         }
         Plugins::Antigravity => {
-            let state = read(&home.join(".gemini/config/config.json"));
+            let state = read(&scene.own(".gemini/config/config.json"));
             let on = |name: &str| {
                 let entry = state.get("plugins").and_then(|plugins| plugins.get(name));
                 entry.and_then(|entry| entry.get("enabled")) != Some(&Value::Bool(false))
             };
-            let mut found: Vec<Plugin> = folders(&home.join(".gemini/config/plugins"))
+            let mut found: Vec<Plugin> = folders(&scene.own(".gemini/config/plugins"))
                 .into_iter()
                 .map(|(name, path)| Plugin::folder(scene, &name, &path, Some(on(&name))))
                 .collect();
@@ -222,19 +222,19 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             found
         }
         Plugins::Copilot => {
-            let settings = read(&scene.settings(".copilot/settings.json"));
+            let settings = read(&scene.own(".copilot/settings.json"));
             copilot(scene, &settings)
         }
         Plugins::Grok => {
-            let registry = read(&home.join(".grok/installed-plugins/registry.json"));
-            let settings = read(&scene.settings(".grok/config.toml"));
+            let registry = read(&scene.own(".grok/installed-plugins/registry.json"));
+            let settings = read(&scene.own(".grok/config.toml"));
             grok(scene, &registry, &settings)
         }
         Plugins::Hermes => {
-            let settings = read(&scene.settings(".hermes/config.yaml"));
+            let settings = read(&scene.own(".hermes/config.yaml"));
             let on = strings(at(&settings, "plugins.enabled"));
             let off = strings(at(&settings, "plugins.disabled"));
-            folders(&home.join(".hermes/plugins"))
+            folders(&scene.own(".hermes/plugins"))
                 .into_iter()
                 .filter(|(_, path)| path.join("plugin.yaml").is_file())
                 .map(|(name, path)| {
@@ -244,7 +244,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                 .collect()
         }
         Plugins::Kimi => {
-            let list = read(&home.join(".kimi-code/plugins/installed.json"));
+            let list = read(&scene.own(".kimi-code/plugins/installed.json"));
             let mut found = Vec::new();
             for entry in array(&list, "plugins") {
                 if let (Some(id), Some(root)) = (text(&entry, "id"), text(&entry, "root")) {
@@ -255,29 +255,28 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             found
         }
         Plugins::Kiro => {
-            let list = read(&home.join(".kiro/powers/installed.json"));
+            let list = read(&scene.own(".kiro/powers/installed.json"));
             array(&list, "installedPowers")
                 .iter()
                 .filter_map(|entry| text(entry, "name"))
                 .filter(|name| !name.contains('/') && !name.starts_with('.'))
-                .map(|name| (name, home.join(".kiro/powers/installed").join(name)))
+                .map(|name| (name, scene.own(".kiro/powers/installed").join(name)))
                 .filter(|(_, root)| root.is_dir())
                 .map(|(name, root)| Plugin::folder(scene, name, &root, Some(true)))
                 .collect()
         }
         // The switch lives in the app's own database.
-        Plugins::MiniMax => folders(&home.join(".minimax/plugins"))
+        Plugins::MiniMax => folders(&scene.own(".minimax/plugins"))
             .into_iter()
             .map(|(name, path)| Plugin::folder(scene, name, &path, None))
             .collect(),
         Plugins::OpenClaw => {
-            let settings = read(&scene.settings(".openclaw/openclaw.json"));
+            let settings = read(&scene.own(".openclaw/openclaw.json"));
             openclaw(scene, &settings)
         }
         Plugins::OpenCode => {
             let mut found = Vec::new();
-            let own = scene.places.folder.clone();
-            let mut dirs = vec![(own.unwrap_or_else(|| home.join(".config/opencode")), true)];
+            let mut dirs = vec![(scene.own(".config/opencode"), true)];
             for dir in scene.project.map(Project::upward).unwrap_or_default() {
                 if dir != home {
                     dirs.extend([(dir.join(".opencode"), true), (dir.to_path_buf(), false)]);
@@ -298,14 +297,14 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             found
         }
         Plugins::Pi => {
-            let mut dirs = vec![home.join(".pi/agent")];
+            let mut dirs = vec![scene.own(".pi/agent")];
             // Without trust Pi leaves the project's own files alone.
             if scene.gate(Section::Plugins).is_none() {
                 dirs.extend(scene.project.map(|project| project.cwd.join(".pi")));
             }
             let mut found = Vec::new();
             for dir in dirs {
-                let path = scene.places.file(dir.join("settings.json"));
+                let path = dir.join("settings.json");
                 for entry in array(&read(&path), "packages") {
                     let name = entry.as_str().or_else(|| text(&entry, "source"));
                     found.extend(name.and_then(|name| package(scene, name, &path)));
@@ -315,8 +314,8 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             found
         }
         Plugins::ZCode => {
-            let settings = read(&scene.settings(".zcode/cli/config.json"));
-            let list = read(&home.join(".zcode/cli/plugins/installed_plugins.json"));
+            let settings = read(&scene.own(".zcode/cli/config.json"));
+            let list = read(&scene.own(".zcode/cli/plugins/installed_plugins.json"));
             zcode(scene, &settings, &list)
         }
     };
@@ -394,8 +393,7 @@ fn listed(scene: &Scene, list: &Value, on: &BTreeMap<String, bool>) -> Vec<Plugi
 }
 
 fn copilot(scene: &Scene, settings: &Value) -> Vec<Plugin> {
-    let home = scene.home;
-    let installed = home.join(".copilot/installed-plugins");
+    let installed = scene.own(".copilot/installed-plugins");
     let root = |id: &str| {
         let Some((name, market)) = id.rsplit_once('@') else {
             return Some(installed.join("_direct").join(id));
@@ -464,7 +462,7 @@ fn grok(scene: &Scene, registry: &Value, settings: &Value) -> Vec<Plugin> {
             found.push(Plugin::folder(scene, *name, &root, enabled(name, id)));
         }
     }
-    let mut dirs = vec![scene.home.join(".grok/plugins")];
+    let mut dirs = vec![scene.own(".grok/plugins")];
     if scene.gate(Section::Plugins).is_none() {
         let project = scene.project.map(Project::in_repository);
         dirs.extend(
@@ -499,7 +497,7 @@ fn openclaw(scene: &Scene, settings: &Value) -> Vec<Plugin> {
             None => PathBuf::from(path),
         })
         .filter(|path| scene.may_read(path));
-    let mut roots: Vec<PathBuf> = folders(&home.join(".openclaw/extensions"))
+    let mut roots: Vec<PathBuf> = folders(&scene.own(".openclaw/extensions"))
         .into_iter()
         .map(|(_, path)| path)
         .collect();
@@ -523,7 +521,6 @@ fn openclaw(scene: &Scene, settings: &Value) -> Vec<Plugin> {
 }
 
 fn zcode(scene: &Scene, settings: &Value, list: &Value) -> Vec<Plugin> {
-    let home = scene.home;
     let on = switches(&[settings.get("plugins").cloned().unwrap_or_default()]);
     let hidden = strings(at(settings, "plugins.suppressedBuiltins"));
     let all_off = at(settings, "plugins.enabled") == Some(&Value::Bool(false));
@@ -537,7 +534,7 @@ fn zcode(scene: &Scene, settings: &Value, list: &Value) -> Vec<Plugin> {
             known.push(id.to_string());
         }
     }
-    let cache = home.join(".zcode/cli/plugins/cache").join(ZCODE_MARKET);
+    let cache = scene.own(".zcode/cli/plugins/cache").join(ZCODE_MARKET);
     for (name, folder) in folders(&cache) {
         let id = format!("{name}@{ZCODE_MARKET}");
         let chosen = on.get(&id).copied();
@@ -601,7 +598,7 @@ fn programs(dir: &Path, inside: &[&str]) -> Vec<Plugin> {
 // ── Hooks kept as folders ──────────────────────────────────────────
 
 pub(super) fn hermes_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut AgentContext) {
-    let path = scene.settings(".hermes/config.yaml");
+    let path = scene.own(".hermes/config.yaml");
     let settings = match config(&path) {
         Ok(settings) => settings.unwrap_or_default(),
         Err(()) => {
@@ -613,7 +610,7 @@ pub(super) fn hermes_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut A
     if let Some(listed) = settings.get("hooks") {
         found.extend(super::hooks::collect(listed, Shape::Events, &source));
     }
-    for (name, dir) in folders(&scene.home.join(".hermes/hooks")) {
+    for (name, dir) in folders(&scene.own(".hermes/hooks")) {
         let file = dir.join("HOOK.yaml");
         let Ok(Some(description)) = config(&file) else {
             continue;
@@ -629,7 +626,7 @@ pub(super) fn hermes_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut A
 }
 
 pub(super) fn openclaw_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut AgentContext) {
-    let path = scene.settings(".openclaw/openclaw.json");
+    let path = scene.own(".openclaw/openclaw.json");
     let settings = match config(&path) {
         Ok(settings) => settings.unwrap_or_default(),
         Err(()) => {
@@ -644,7 +641,7 @@ pub(super) fn openclaw_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut
             .get("entries")
             .and_then(|entries| entries.get(name)?.get("enabled")?.as_bool())
     };
-    let own = scene.home.join(".openclaw");
+    let own = scene.own(".openclaw");
     // Hooks in the workspace stay off until the user names them.
     for (dir, default) in [
         (own.join("hooks"), true),

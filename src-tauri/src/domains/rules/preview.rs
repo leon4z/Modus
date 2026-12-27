@@ -34,7 +34,8 @@ pub struct Preview {
     #[serde(skip)]
     pub(super) entry: Option<super::entry::EntryChange>,
     #[serde(skip)]
-    workbuddy_root: Option<PathBuf>,
+    /// The built-in folder and the one in use.
+    workbuddy_root: Option<(PathBuf, PathBuf)>,
     #[serde(skip)]
     injection_content: Option<String>,
     pub managed_paths: Vec<PathBuf>,
@@ -491,8 +492,8 @@ pub(super) fn inspect_with_config(
         }
         if managed && is_workbuddy(owner) && automatic {
             let root = adapter.config_dir();
-            crate::adapters::workbuddy::check_default(&root, &path)?;
-            workbuddy_root = Some(root);
+            crate::adapters::workbuddy::check_default(&adapter.default_config_dir(), &root, &path)?;
+            workbuddy_root = Some((adapter.default_config_dir(), root));
         }
         if op == Inject && is_workbuddy(owner) && path == adapter.config_dir().join("SOUL.md") {
             warnings.push("device_only");
@@ -538,8 +539,8 @@ pub(super) fn apply_injection(checked: Preview, owner: &str) -> Result<String, S
     }
     let content = checked.injection_content.ok_or("No active rule")?;
     // A different tool may own this shared write. Recheck even in that case.
-    if let Some(root) = checked.workbuddy_root {
-        crate::adapters::workbuddy::check_default(&root, &checked.path)?;
+    if let Some((built_in, root)) = checked.workbuddy_root {
+        crate::adapters::workbuddy::check_default(&built_in, &root, &checked.path)?;
     }
     replace(&checked.path, owner, checked.snapshot.as_ref(), &content)?;
     Ok(format!(

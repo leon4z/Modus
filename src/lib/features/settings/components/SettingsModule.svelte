@@ -10,6 +10,7 @@
   import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import { onMount, tick } from "svelte";
+  import { formatPath } from "$lib/shared/utils/utils.js";
   import { spotlight } from "$lib/shared/utils/spotlight.js";
   import {
     ALargeSmall, House,
@@ -90,40 +91,25 @@
   } from "$lib/shared/diagnostics/modulePerformance.js";
   import {
     addCustomTool,
-    clientSourceLabels,
+    findFolderSources,
     getCustomTools,
-    getInjectionTargets,
-    getToolName,
-    getToolCapabilityOverrides,
-    getCertifiedGlobalRuleTarget,
-    getCertifiedSharedSkillDirectReadDefault,
     getManagedTools,
-    getToolPaths,
     loadTools,
     removeCustomTool,
     setManagedTools,
-    setToolCapabilityOverrides,
-    setToolPath,
-    listCapabilityProjections,
-    summarizeRuleSourceState,
-    isWorkBuddy,
-    movesAsOneFolder,
-    usesBoundedUserSources,
+    setToolFolder,
   } from "$lib/features/tools/index.js";
   import { invalidateSkillInventory } from "$lib/features/skills/index.js";
 
   const PROJECT_GITHUB_URL = "https://github.com/leon4z/Modus";
   const FEEDBACK_URL = `${PROJECT_GITHUB_URL}/issues/new/choose`;
 
-  /** @type {Record<string, any>} */
-  let settingsToolPaths = $state({});
-  /** @type {Record<string, string>} */
-  let settingsInjectionTargets = $state({});
-  /** @type {Record<string, any>} */
-  let settingsCapabilityOverrides = $state({});
-  let settingsOriginal = $state("");
   let settingsMsg = $state("");
   let settingsSaving = $state(false);
+  /** @type {{ toolId: string, folder: string, value: string, error: string } | null} */
+  let folderEdit = $state(null);
+  /** @type {{ toolId: string, folder: string, text: string } | null} */
+  let folderResult = $state(null);
   /** @type {string | null} 工具配置同一时间仅一行处于编辑态 */
   let settingsEditingId = $state(/** @type {string | null} */ (null));
   /** @type {any[]} 与 customTools 同步，用于取消编辑时还原 rule_file 等 */
@@ -161,7 +147,10 @@
   let showAddTool = $state(false);
   let newTool = $state(createEmptyCustomToolDraft());
   let expandedSettingsToolIds = $state(new Set());
-  let resetDefaultsToolId = $state("");
+  /** Set once the folder in the dialog has been looked at. @type {{ folder: string, found: Record<string, string>, error: string } | null} */
+  let newToolLookup = $state(null);
+  /** The latest lookup, so that saving waits for it. */
+  let newToolLooking = Promise.resolve();
   let runtimeInfo = $state(defaultRuntimeInfo());
   let runtimeInfoLoadFailed = $state(false);
   let runtimeInfoReady = $state(false);
@@ -170,10 +159,7 @@
     activeSettingsTab.set("tools");
   }
 
-  let settingsDirty = $derived(
-    JSON.stringify({ p: settingsToolPaths, t: settingsInjectionTargets, o: settingsCapabilityOverrides }) !== settingsOriginal ||
-    JSON.stringify(customTools) !== JSON.stringify(customToolsBaseline)
-  );
+  let settingsDirty = $derived(JSON.stringify(customTools) !== JSON.stringify(customToolsBaseline));
   let customToolIds = $derived(new Set(customTools.map((/** @type {any} */ tool) => tool.id)));
   let builtInSettingsTools = $derived($detectedTools.filter((/** @type {any} */ tool) => !customToolIds.has(tool.id)));
   let settingsDiagnosticsModule = $derived($activeSettingsTab === "tools" ? "tools" : "settings");
@@ -239,6 +225,9 @@
 
   /** @param {string} toolId */
   async function focusSettingsToolRow(toolId) {
+    // Outside the effect that calls this, which must not follow the open rows.
+    await tick();
+    expandSettingsTool(toolId);
     await tick();
     if (typeof document === "undefined") return;
     const row = Array.from(document.querySelectorAll("[data-settings-tool-id]"))
@@ -251,14 +240,6 @@
   /** @param {string} tab @returns {"general" | "tools"} */
   function normalizeSettingsDiagnosticsTab(tab) {
     return tab === "tools" ? "tools" : "general";
-  }
-
-  function parseSettingsOriginal() {
-    try {
-      return JSON.parse(settingsOriginal || "{}");
-    } catch {
-      return {};
-    }
   }
 
   function defaultRuntimeInfo() {
@@ -385,26 +366,6 @@
     await restartIntoAppUpdate();
   }
 
-  /** @param {Record<string, any>} paths */
-  function skillPathSnapshot(paths) {
-    return Object.fromEntries(
-      Object.entries(paths || {})
-        .map(([toolId, value]) => [toolId, `${value?.config_dir || ""}\n${value?.skills_dir || value?.skillsDir || ""}`])
-        .sort(([a], [b]) => a.localeCompare(b))
-    );
-  }
-
-  /** @param {Record<string, any>} overrides */
-  function sharedSkillOverrideSnapshot(overrides) {
-    const entries = Object.entries(overrides || {})
-      .map(([toolId, value]) => {
-        const directRead = value?.sharedSkillDirectRead ?? value?.shared_skill_direct_read;
-        return [toolId, typeof directRead === "boolean" ? directRead : null];
-      });
-    entries.sort((left, right) => String(left[0]).localeCompare(String(right[0])));
-    return Object.fromEntries(entries);
-  }
-
   /** @param {any[]} tools */
   function customToolSkillSnapshot(tools) {
     return Object.fromEntries(
@@ -416,18 +377,7 @@
   }
 
   function skillAffectingSettingsChanged() {
-    const original = parseSettingsOriginal();
-    const before = {
-      paths: skillPathSnapshot(original.p || {}),
-      overrides: sharedSkillOverrideSnapshot(original.o || {}),
-      customTools: customToolSkillSnapshot(customToolsBaseline),
-    };
-    const after = {
-      paths: skillPathSnapshot(settingsToolPaths),
-      overrides: sharedSkillOverrideSnapshot(settingsCapabilityOverrides),
-      customTools: customToolSkillSnapshot(customTools),
-    };
-    return JSON.stringify(before) !== JSON.stringify(after);
+    return JSON.stringify(customToolSkillSnapshot(customToolsBaseline)) !== JSON.stringify(customToolSkillSnapshot(customTools));
   }
 
   /** @param {string} reason @param {"general" | "tools"} [tab] */
@@ -454,27 +404,17 @@
     const preferenceVersion = modulePerformancePreferenceVersion;
     try {
       const [
-        paths,
-        injectionTargets,
-        capabilityOverrides,
         nextCustomTools,
         nextModulePerformanceDiagnosticsEnabled,
         nextRuntimeInfo,
         nextTranslationProviderConfig,
       ] = await Promise.all([
-        trackModulePerformanceRequest(run, "tool-paths", () => getToolPaths()),
-        trackModulePerformanceRequest(run, "injection-targets", () => getInjectionTargets()),
-        trackModulePerformanceRequest(run, "capability-overrides", () => getToolCapabilityOverrides()),
         trackModulePerformanceRequest(run, "custom-tools", () => getCustomTools()),
         trackModulePerformanceRequest(run, "diagnostics-preference", () => getModulePerformanceDiagnosticsEnabled().catch(() => false)),
         trackModulePerformanceRequest(run, "runtime-info", () => loadRuntimeInfo()),
         trackModulePerformanceRequest(run, "translation-provider", () => getTranslationProviderConfig().catch(() => defaultTranslationProviderConfig())),
         trackModulePerformanceRequest(run, "tool-list", () => loadTools().catch(() => [])),
       ]);
-      settingsToolPaths = Object.fromEntries(Object.entries(paths || {}).map(([id, value]) => [id, toolPathEntry(id, value)]));
-      settingsInjectionTargets = injectionTargets;
-      settingsCapabilityOverrides = capabilityOverrides || {};
-      settingsOriginal = JSON.stringify({ p: settingsToolPaths, t: injectionTargets, o: capabilityOverrides || {} });
       customTools = (nextCustomTools || []).map(normalizeCustomTool);
       customToolsBaseline = JSON.parse(JSON.stringify(customTools));
       runtimeInfo = normalizeRuntimeInfo(nextRuntimeInfo?.info);
@@ -653,40 +593,16 @@
   }
 
   /** @param {string} toolId */
-  function revertToolSettingsFromOriginal(toolId) {
-    const original = JSON.parse(settingsOriginal);
-    if (original.p && original.p[toolId]) {
-      settingsToolPaths[toolId] = toolPathEntry(toolId, original.p[toolId]);
-    } else {
-      const nextPaths = { ...settingsToolPaths };
-      delete nextPaths[toolId];
-      settingsToolPaths = nextPaths;
-    }
-    const nextTargets = { ...settingsInjectionTargets };
-    if (original.t && Object.prototype.hasOwnProperty.call(original.t, toolId)) {
-      nextTargets[toolId] = original.t[toolId];
-    } else {
-      delete nextTargets[toolId];
-    }
-    settingsInjectionTargets = nextTargets;
-    const nextOverrides = { ...settingsCapabilityOverrides };
-    if (original.o && Object.prototype.hasOwnProperty.call(original.o, toolId)) {
-      nextOverrides[toolId] = original.o[toolId];
-    } else {
-      delete nextOverrides[toolId];
-    }
-    settingsCapabilityOverrides = nextOverrides;
-    settingsToolPaths = { ...settingsToolPaths };
-    const baselineCustomTool = customToolsBaseline.find((tool) => tool.id === toolId);
-    if (baselineCustomTool) {
-      customTools = customTools.map((tool) => (tool.id === toolId ? { ...baselineCustomTool } : tool));
-    }
+  function revertCustomTool(toolId) {
+    const saved = customToolsBaseline.find((tool) => tool.id === toolId);
+    if (saved) customTools = customTools.map((tool) => (tool.id === toolId ? { ...saved } : tool));
   }
 
   /** @param {string} toolId */
   function openSettingsEdit(toolId) {
     if (settingsSaving || settingsEditingId === toolId) return;
-    if (settingsEditingId) revertToolSettingsFromOriginal(settingsEditingId);
+    if (settingsEditingId) revertCustomTool(settingsEditingId);
+    folderEdit = null;
     expandSettingsTool(toolId);
     settingsEditingId = toolId;
   }
@@ -706,58 +622,86 @@
   function toggleSettingsToolDetails(toolId) {
     // Unsaved changes stay, and so do the buttons in the row that save or drop them.
     if (settingsEditingId === toolId && !settingsDirty) cancelSettingsEdit();
+    const edited = folderEdit?.toolId === toolId ? $detectedTools.find((tool) => tool.id === toolId) : null;
+    if (edited?.folders?.some((/** @type {any} */ folder) => folder.path === folderEdit?.value)) folderEdit = null;
     if (expandedSettingsToolIds.has(toolId)) expandedSettingsToolIds.delete(toolId);
     else expandedSettingsToolIds.add(toolId);
     expandedSettingsToolIds = new Set(expandedSettingsToolIds);
   }
 
-  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir"} field */
-  function sourcePathIsUserConfigured(tool, field) {
-    if (field === "rule_directory") return Boolean(customRuleSourcePath(tool));
-    if (field === "global_rule_file") return Boolean(customGlobalRuleTarget(tool));
-    if (field === "skills_dir") return primaryToolPathIsCustom(tool, "skills_dir");
-    return false;
-  }
-
-  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir"} field */
-  function sourcePathHealth(tool, field) {
-    if (field === "rule_directory") return tool?.rule_directory_health;
-    if (field === "global_rule_file") return tool?.global_rule_file_health;
-    if (field === "skills_dir") return tool?.primary_skills_health;
-    return "";
-  }
-
-  /** @param {"rule_directory" | "global_rule_file" | "skills_dir" | "mcp_config" | "tool_config"} field @param {"missing" | "unreadable"} state */
-  function sourcePathHealthLabel(field, state) {
-    const keyByField = {
-      rule_directory: state === "missing" ? "settings.tools.rule_directory_missing" : "settings.tools.rule_directory_unreadable",
-      global_rule_file: state === "missing" ? "settings.tools.global_rule_file_missing" : "settings.tools.global_rule_file_unreadable",
-      skills_dir: state === "missing" ? "settings.tools.skills_attention_missing" : "settings.tools.skills_attention_unreadable",
-      mcp_config: state === "missing" ? "settings.tools.mcp_config_missing" : "settings.tools.mcp_config_unreadable",
-      tool_config: state === "missing" ? "settings.tools.tool_config_missing" : "settings.tools.tool_config_unreadable",
-    };
-    return $t(keyByField[field]);
-  }
-
-  /** @param {any} tool @param {"rule_directory" | "global_rule_file" | "skills_dir"} field */
-  function sourcePathAttentionLabel(tool, field) {
-    if (!sourcePathIsUserConfigured(tool, field)) return "";
-    const health = sourcePathHealth(tool, field);
-    if (health === "missing" || health === "unreadable") {
-      return sourcePathHealthLabel(field, health);
-    }
-    return "";
-  }
-
   function cancelSettingsEdit() {
-    if (settingsSaving || !settingsEditingId) return;
-    revertToolSettingsFromOriginal(settingsEditingId);
+    if (settingsSaving) return;
+    folderEdit = null;
+    if (settingsEditingId) revertCustomTool(settingsEditingId);
     settingsEditingId = null;
+  }
+
+  /** @param {any} tool @param {any} folder */
+  function openFolderEdit(tool, folder) {
+    if (settingsSaving) return;
+    cancelSettingsEdit();
+    folderResult = null;
+    folderEdit = { toolId: tool.id, folder: folder.default_path, value: folder.path, error: "" };
+  }
+
+  /** @param {string} toolId @param {any} folder */
+  function isFolderEdited(toolId, folder) {
+    return folderEdit?.toolId === toolId && folderEdit.folder === folder.default_path;
+  }
+
+  async function pickToolFolder() {
+    const edit = folderEdit;
+    const selected = await pickPath(true, edit?.value);
+    if (selected && edit && folderEdit === edit) folderEdit = { ...edit, value: selected, error: "" };
+  }
+
+  /** @param {any} tool @param {any} folder @param {string} value Empty for the built-in location. */
+  async function saveToolFolder(tool, folder, value) {
+    if (settingsSaving) return;
+    const chosen = value.trim();
+    if (chosen === folder.path) {
+      folderEdit = null;
+      return;
+    }
+    settingsSaving = true;
+    folderResult = null;
+    try {
+      const found = await setToolFolder(tool.id, folder.default_path, chosen);
+      folderEdit = null;
+      folderResult = { toolId: tool.id, folder: folder.default_path, text: foundInFolder(found) };
+      logSettingsEvent({ action: "settings_tool_configuration_update", result: "ok", toolId: tool.id });
+      await loadTools();
+      invalidateSkillInventory();
+    } catch (/** @type {any} */ error) {
+      logSettingsEvent({ action: "settings_tool_configuration_update", result: "failed", toolId: tool.id, error });
+      folderEdit = { toolId: tool.id, folder: folder.default_path, value: chosen || folder.path, error: folderError(error, tool.name) };
+    } finally {
+      settingsSaving = false;
+    }
+  }
+
+  /** @param {any} error @param {string} name */
+  function folderError(error, name) {
+    const reason = String(error?.message || error || "");
+    return ["folder_missing", "folder_in_use", "folder_nothing_found"].includes(reason)
+      ? $t(`settings.tools.error_${reason}`, { name })
+      : $t("global.msg.save_failed", { err: reason });
+  }
+
+  /** @param {{ rules: number, skills: number, servers: number, configs: number }} found */
+  function foundInFolder(found) {
+    const items = /** @type {const} */ (["rules", "skills", "servers"])
+      .filter((kind) => found[kind] > 0)
+      .map((kind) => $t(`settings.tools.found_${kind}`, { count: found[kind] }));
+    if (!items.length && found.configs > 0) items.push($t("settings.tools.found_configs", { count: found.configs }));
+    return items.length
+      ? $t("settings.tools.found", { items: items.join($t("settings.tools.found_separator")) })
+      : $t("global.msg.saved");
   }
 
   /** @param {KeyboardEvent} event */
   function handleSettingsKeydown(event) {
-    if (event.key !== "Escape" || settingsSaving || !settingsEditingId) return;
+    if (event.key !== "Escape" || settingsSaving || (!settingsEditingId && !folderEdit)) return;
     if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
     event.preventDefault();
     cancelSettingsEdit();
@@ -808,441 +752,70 @@
     }
   }
 
-  /** @param {string} toolId @param {string} field */
-  async function pickFolder(toolId, field) {
+  /** @param {boolean} directory @param {string} [startAt] */
+  async function pickPath(directory, startAt) {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: true, multiple: false, title: $t("settings.tools.pick_folder") });
-    if (!selected) return;
-    if (field === "rule_source") {
-      const tool = [...$detectedTools, ...customTools].find((entry) => entry.id === toolId);
-      if (tool) setRuleSourcePath(tool, selected);
-      return;
-    }
-    setSettingsPath(toolId, field, selected);
-  }
-
-  /** @param {string} toolId @param {string} field */
-  async function pickFile(toolId, field) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: false, multiple: false, title: $t("settings.tools.pick_file") });
-    if (!selected) return;
-    if (field === "global_rule_file") {
-      const tool = [...$detectedTools, ...customTools].find((entry) => entry.id === toolId);
-      if (tool) setGlobalRuleTarget(tool, selected);
-      return;
-    }
-    if (field === "injection") {
-      const tool = [...$detectedTools, ...customTools].find((entry) => entry.id === toolId);
-      if (tool) {
-        setGlobalRuleTarget(tool, selected);
-      } else {
-        setSettingsInjection(toolId, selected);
-      }
-      return;
-    }
-    if (field === "rule_file") {
-      customTools = customTools.map((tool) => (tool.id === toolId ? { ...tool, rule_file: selected } : tool));
-      return;
-    }
-    setSettingsPath(toolId, field, selected);
-  }
-
-  /** @param {any} tool @param {string} defaultPath */
-  async function pickToolFile(tool, defaultPath) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: false, multiple: false, title: $t("settings.tools.pick_file") });
-    if (selected) setToolFile(tool, defaultPath, selected);
-  }
-
-  /** @param {string} field */
-  async function pickNewToolFolder(field) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: true, multiple: false, title: $t("settings.tools.pick_folder") });
-    if (!selected) return;
-    newTool = { ...newTool, [field]: selected };
-  }
-
-  /** @param {string} field */
-  async function pickNewToolFile(field) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: false, multiple: false, title: $t("settings.tools.pick_file") });
-    if (!selected) return;
-    newTool = { ...newTool, [field]: selected };
-  }
-
-  /** @param {string} toolId @param {string} field */
-  async function pickCustomToolFolder(toolId, field) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: true, multiple: false, title: $t("settings.tools.pick_folder") });
-    if (!selected) return;
-    if (field === "skills_dir") {
-      setSettingsPath(toolId, "skills_dir", selected);
-      return;
-    }
-    setCustomToolField(toolId, field, selected);
-  }
-
-  /** @param {string} toolId @param {string} field */
-  async function pickCustomToolFile(toolId, field) {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: false, multiple: false, title: $t("settings.tools.pick_file") });
-    if (!selected) return;
-    setCustomToolField(toolId, field, selected);
-  }
-
-  /** @param {string} toolId @param {string} field */
-  function getToolPath(toolId, field) {
-    const paths = settingsToolPaths[toolId];
-    return paths ? paths[field] || "" : "";
-  }
-
-  /** @param {string} toolId @param {string} field */
-  function hasToolPathField(toolId, field) {
-    return Boolean(settingsToolPaths[toolId] && Object.prototype.hasOwnProperty.call(settingsToolPaths[toolId], field));
-  }
-
-  /** Without a Skill folder of its own, one inside a movable folder follows that folder. @param {string} toolId @param {any} [value] */
-  function toolPathEntry(toolId, value) {
-    const entry = { config_dir: value?.config_dir || "", skills_dir: value?.skills_dir || "" };
-    return movesAsOneFolder(toolId) && !entry.skills_dir ? { config_dir: entry.config_dir } : entry;
-  }
-
-  /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
-  function defaultToolPath(tool, field) {
-    if (field === "config_dir") return String(tool?.default_config_dir || tool?.config_dir || "");
-    return String(tool?.default_skills_dir || tool?.skills_dir || "");
-  }
-
-  /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
-  function currentPrimaryToolPath(tool, field) {
-    if (!usesBoundedUserSources(tool.id) && hasToolPathField(tool.id, field)) return String(settingsToolPaths[tool.id]?.[field] || "");
-    return String(tool?.[field] || "");
-  }
-
-  /** @param {string} value */
-  function comparableToolPath(value) {
-    return String(value || "").trim().replace(/\/+$/, "");
-  }
-
-  /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
-  function primaryToolPathIsCustom(tool, field) {
-    return comparableToolPath(currentPrimaryToolPath(tool, field)) !== comparableToolPath(defaultToolPath(tool, field));
-  }
-
-  /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
-  function primaryToolPathSourceLabel(tool, field) {
-    return primaryToolPathIsCustom(tool, field) ? $t("settings.tools.source_user_override") : "";
-  }
-
-  /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
-  function resetPrimaryToolPath(tool, field) {
-    setSettingsPath(tool.id, field, defaultToolPath(tool, field));
-  }
-
-  /** The folder that holds everything of an agent whose files only move together. @param {any} tool */
-  function customToolFolder(tool) {
-    if (!movesAsOneFolder(tool?.id)) return "";
-    return customPathValue(getToolPath(tool.id, "config_dir"), defaultToolPath(tool, "config_dir"));
-  }
-
-  /** @param {any} tool */
-  function toolFolderAttention(tool) {
-    if (!customToolFolder(tool)) return "";
-    const state = tool.primary_config_health;
-    return ["missing", "unreadable"].includes(state) ? $t(`settings.tools.folder_${state}`) : "";
-  }
-
-  /** @param {any} tool @param {string} kind @param {string} access */
-  function hasCapability(tool, kind, access) {
-    const module = kind === "rule" ? "rules" : kind === "skill" ? "skills" : kind;
-    return listCapabilityProjections(tool, module).some((/** @type {any} */ projection) => {
-      if (access === "unsupported") return projection.exclusionReason === "unsupported";
-      if (access === "unknown") return projection.exclusionReason === "unknown";
-      return projection.evidence?.access === access;
+    return open({
+      directory,
+      multiple: false,
+      title: $t(directory ? "settings.tools.pick_folder" : "settings.tools.pick_file"),
+      ...(startAt ? { defaultPath: startAt } : {}),
     });
   }
 
-  /** @param {string} toolId @param {string} target */
-  function sharedInjectionLabel(toolId, target) {
-    if (!target) return "";
-    const peers = Object.entries(settingsInjectionTargets)
-      .filter(([peerId, peerTarget]) => peerId !== toolId && peerTarget === target)
-      .map(([peerId]) => getToolName(peerId));
-    return peers.length > 0
-      ? $t("settings.tools.shared_injection", { target, peers: peers.join("、") })
-      : target;
+  /** @param {string} field @param {boolean} directory */
+  async function pickNewToolPath(field, directory) {
+    const selected = await pickPath(directory);
+    if (selected) newTool = { ...newTool, [field]: selected };
   }
 
-  /** @param {string} toolId */
-  function capabilityOverride(toolId) {
-    return settingsCapabilityOverrides[toolId] || settingsCapabilityOverrides[toolId.replaceAll("-", "_")] || {};
+  async function pickNewToolConfigFolder() {
+    const selected = await pickPath(true);
+    if (!selected) return;
+    newTool = { ...newTool, config_dir: selected };
+    await lookIntoNewToolFolder();
   }
 
-  /** @param {string} toolId @param {{ customRuleSourceType?: string | null, customRuleSourcePath?: string | null, customGlobalRuleTarget?: string | null, customFiles?: Record<string, string>, sharedSkillDirectRead?: boolean | null }} patch */
-  function setCapabilityOverride(toolId, patch) {
-    const current = capabilityOverride(toolId);
-    const next = {
-      customRuleSourceType: current.customRuleSourceType ?? current.custom_rule_source_type ?? null,
-      customRuleSourcePath: current.customRuleSourcePath ?? current.custom_rule_source_path ?? null,
-      customGlobalRuleTarget: current.customGlobalRuleTarget ?? current.custom_global_rule_target ?? null,
-      customFiles: customFiles(toolId),
-      sharedSkillDirectRead: current.sharedSkillDirectRead ?? current.shared_skill_direct_read ?? null,
-      ...patch,
-    };
-    if (
-      !next.customRuleSourceType
-      && !next.customRuleSourcePath
-      && !next.customGlobalRuleTarget
-      && Object.keys(next.customFiles).length === 0
-      && typeof next.sharedSkillDirectRead !== "boolean"
-    ) {
-      const withoutTool = { ...settingsCapabilityOverrides };
-      delete withoutTool[toolId];
-      delete withoutTool[toolId.replaceAll("-", "_")];
-      settingsCapabilityOverrides = withoutTool;
+  /** Fills in what Modus recognizes, and leaves the rest to the user. */
+  function lookIntoNewToolFolder() {
+    const folder = newTool.config_dir.trim();
+    if (folder !== (newToolLookup?.folder ?? "")) newToolLooking = fillFromFolder(folder);
+    return newToolLooking;
+  }
+
+  /** @param {string} folder */
+  async function fillFromFolder(folder) {
+    // What the user changed after it was filled in stays.
+    const untouched = Object.entries(newToolLookup?.found || {})
+      .filter(([field, path]) => newTool[/** @type {keyof typeof newTool} */ (field)] === path);
+    newTool = { ...newTool, ...Object.fromEntries(untouched.map(([field]) => [field, ""])) };
+    if (!folder) {
+      newToolLookup = null;
       return;
     }
-    settingsCapabilityOverrides = {
-      ...settingsCapabilityOverrides,
-      [toolId]: next,
-    };
-  }
-
-  /** @param {any} tool */
-  function rawCustomGlobalRuleTarget(tool) {
-    const override = capabilityOverride(tool.id);
-    return String(override.customGlobalRuleTarget ?? override.custom_global_rule_target ?? "").trim();
-  }
-
-  /** @param {any} tool */
-  function rawCustomRuleSourcePath(tool) {
-    const override = capabilityOverride(tool.id);
-    return String(override.customRuleSourcePath ?? override.custom_rule_source_path ?? "").trim();
-  }
-
-  /** Chosen places of MCP and config files, by built-in path. @param {string} toolId @returns {Record<string, string>} */
-  function customFiles(toolId) {
-    if (movesAsOneFolder(toolId)) return {};
-    const override = capabilityOverride(toolId);
-    const files = Object.entries(override.customFiles ?? override.custom_files ?? {});
-    return Object.fromEntries(files.filter(([path, chosen]) => customPathValue(chosen, path)));
-  }
-
-  /** @param {string} value @param {string} defaultValue */
-  function customPathValue(value, defaultValue) {
-    const trimmed = String(value || "").trim();
-    if (!trimmed) return "";
-    return comparableToolPath(trimmed) === comparableToolPath(defaultValue) ? "" : trimmed;
-  }
-
-  /** @param {any} tool */
-  function customGlobalRuleTarget(tool) {
-    // The current account can coincide with a pinned file until the next switch.
-    if (isWorkBuddy(tool.id)) return rawCustomGlobalRuleTarget(tool);
-    return customPathValue(rawCustomGlobalRuleTarget(tool), globalRuleDefaultTarget(tool));
-  }
-
-  /** @param {any} tool */
-  function customRuleSourcePath(tool) {
-    if (usesBoundedUserSources(tool?.id)) return "";
-    return customPathValue(rawCustomRuleSourcePath(tool), defaultRuleSourcePath(tool));
-  }
-
-  /** @param {any} tool */
-  function ruleSourceState(tool) {
-    return summarizeRuleSourceState(tool, settingsCapabilityOverrides);
-  }
-
-  /** @param {any} tool */
-  function globalRuleDefaultTarget(tool) {
-    const certified = getCertifiedGlobalRuleTarget(tool);
-    if (certified) return certified;
-    return "";
-  }
-
-  /** @param {any} tool */
-  function effectiveGlobalRuleTarget(tool) {
-    if (isWorkBuddy(tool.id)) return customGlobalRuleTarget(tool) || globalRuleDefaultTarget(tool);
-    const state = ruleSourceState(tool);
-    return state.globalRuleFile || globalRuleDefaultTarget(tool);
-  }
-
-  /** @param {any} tool */
-  function canEditGlobalRuleTarget(tool) {
-    return Boolean(tool) && (!usesBoundedUserSources(tool.id) || Boolean(globalRuleDefaultTarget(tool)));
-  }
-
-  /** @param {any} tool */
-  function canEditRuleSource(tool) {
-    return Boolean(tool) && !usesBoundedUserSources(tool.id);
-  }
-
-  /** @param {any} tool */
-  function globalRuleTargetSource(tool) {
-    if (customGlobalRuleTarget(tool)) return $t("settings.tools.source_user_override");
-    return "";
-  }
-
-  /** @param {any} tool */
-  function globalRuleTargetPrompt(tool) {
-    const state = ruleSourceState(tool);
-    if (usesBoundedUserSources(tool?.id) && !canEditGlobalRuleTarget(tool)) {
-      const source = listCapabilityProjections(tool, "rules").find((projection) => projection.evidence.id === "global-rules");
-      return projectionSourcePath(source) || $t("settings.tools.value_missing");
+    newToolLookup = { folder, found: {}, error: "" };
+    try {
+      const sources = await findFolderSources(folder);
+      if (newToolLookup?.folder !== folder) return;
+      const found = Object.fromEntries(Object.entries(sources)
+        .filter(([field, path]) => path && !newTool[/** @type {keyof typeof newTool} */ (field)]));
+      newTool = { ...newTool, ...found };
+      newToolLookup = { folder, found, error: "" };
+    } catch (error) {
+      if (newToolLookup?.folder === folder) newToolLookup = { folder, found: {}, error: folderError(error, newTool.name) };
     }
-    if (effectiveGlobalRuleTarget(tool)) return sharedInjectionLabel(tool.id, effectiveGlobalRuleTarget(tool));
-    if (isWorkBuddy(tool.id)) return $t("rules.tool.account_unavailable");
-    if (state.sourceType === "directory" && state.sourcePath) return $t("settings.tools.value_missing");
-    if (globalRuleFileIsUnconfigured(tool)) return $t("settings.tools.value_missing");
-    return $t("settings.tools.value_unsupported");
   }
 
-  /** @param {any} tool @param {Record<string, any>} [overrides] */
-  function ruleSourceDisplayValue(tool, overrides = settingsCapabilityOverrides) {
-    const state = summarizeRuleSourceState(tool, overrides);
-    if (state.sourcePaths.length) return state.sourcePaths.join("\n");
-    if (state.hasFixedRuleFiles) {
-      return $t(isWorkBuddy(tool.id) ? "settings.tools.fixed_rule_files_by_account" : "settings.tools.fixed_rule_files");
-    }
-    if (ruleDirectoryIsUnconfigured(tool)) return $t("settings.tools.value_missing");
-    return $t("settings.tools.value_unsupported");
+  function closeAddTool() {
+    showAddTool = false;
+    newTool = createEmptyCustomToolDraft();
+    newToolLookup = null;
   }
 
-  /** @param {any} tool */
-  function defaultRuleSourcePath(tool) {
-    return summarizeRuleSourceState(tool, {}).sourcePath || "";
-  }
-
-  /** @param {any} tool */
-  function ruleSourceInputValue(tool) {
-    return ruleSourceState(tool).sourcePath;
-  }
-
-  /** @param {any} tool */
-  function ruleDirectorySourceLabel(tool) {
-    const state = ruleSourceState(tool);
-    if (!state.sourcePath) return "";
-    if (customRuleSourcePath(tool)) return $t("settings.tools.source_user_override");
-    return "";
-  }
-
-  /** @param {any} projection */
-  function projectionSourcePath(projection) {
-    return String(projection?.evidence?.source_path || "").split("#")[0].trim();
-  }
-
-  /** @param {any} projection */
-  function projectionLooksLikeDirectory(projection) {
-    if (projection?.evidence?.format === "directory") return true;
-    const sourcePath = projectionSourcePath(projection).replace(/\/+$/, "");
-    const name = sourcePath.split("/").filter(Boolean).pop() || "";
-    return Boolean(sourcePath && !name.includes("."));
-  }
-
-  /** @param {any} tool */
-  function ruleDirectoryIsUnconfigured(tool) {
-    return listCapabilityProjections(tool, "rules").some((/** @type {any} */ projection) => (
-      projection.sourceRole === "native_file_source"
-      && projectionLooksLikeDirectory(projection)
-      && (projection.exclusionReason === "missing_path" || !projectionSourcePath(projection))
-    ));
-  }
-
-  /** @param {any} tool */
-  function globalRuleFileIsUnconfigured(tool) {
-    return listCapabilityProjections(tool, "rules").some((/** @type {any} */ projection) => (
-      projection.sourceRole === "global_target"
-      && (projection.exclusionReason === "missing_path" || !projectionSourcePath(projection))
-    ));
-  }
-
-  /** @param {any} tool @param {string} value */
-  function setRuleSourcePath(tool, value) {
-    const trimmed = String(value || "").trim();
-    setCapabilityOverride(tool.id, {
-      customRuleSourceType: trimmed ? "directory" : null,
-      customRuleSourcePath: trimmed || null,
-    });
-  }
-
-  /** @param {any} tool @param {string} value */
-  function setGlobalRuleTarget(tool, value) {
-    const trimmed = String(value || "").trim();
-    const pinned = trimmed && (isWorkBuddy(tool.id) || trimmed !== getCertifiedGlobalRuleTarget(tool));
-    const nextTarget = { ...settingsInjectionTargets };
-    if (pinned) {
-      nextTarget[tool.id] = trimmed;
-    } else {
-      delete nextTarget[tool.id];
-    }
-    settingsInjectionTargets = nextTarget;
-    setCapabilityOverride(tool.id, {
-      customGlobalRuleTarget: pinned ? trimmed : null,
-    });
-  }
-
-  /** @param {any} tool */
-  function resetGlobalRuleTarget(tool) {
-    setGlobalRuleTarget(tool, "");
-  }
-
-  /** @param {any} tool */
-  function resetRuleSource(tool) {
-    setCapabilityOverride(tool.id, {
-      customRuleSourceType: null,
-      customRuleSourcePath: null,
-    });
-  }
-
-  /** @param {any} tool @param {string} defaultPath @param {string} value */
-  function setToolFile(tool, defaultPath, value) {
-    const { [defaultPath]: _, ...files } = customFiles(tool.id);
-    const path = customPathValue(value, defaultPath);
-    setCapabilityOverride(tool.id, { customFiles: path ? { ...files, [defaultPath]: path } : files });
-  }
-
-  /** @param {any} tool */
-  function sharedSkillOverrideValue(tool) {
-    if (!canEditSharedSkillValue(tool)) return null;
-    const override = capabilityOverride(tool.id);
-    const value = override.sharedSkillDirectRead ?? override.shared_skill_direct_read;
-    return typeof value === "boolean" ? value : null;
-  }
-
-  /** @param {any} tool */
-  function sharedSkillDefaultValue(tool) {
-    return getCertifiedSharedSkillDirectReadDefault(tool);
-  }
-
-  /** @param {any} tool */
-  function canEditSharedSkillValue(tool) {
-    return !usesBoundedUserSources(tool?.id) || sharedSkillDefaultValue(tool);
-  }
-
-  /** @param {any} tool */
-  function sharedSkillEffectiveValue(tool) {
-    const override = sharedSkillOverrideValue(tool);
-    return typeof override === "boolean" ? override : sharedSkillDefaultValue(tool);
-  }
-
-  /** @param {boolean} value */
-  function directReadLabel(value) {
-    return value ? $t("settings.tools.direct_read_yes") : $t("settings.tools.direct_read_no");
-  }
-
-  /** @param {any} tool @param {boolean} value */
-  function setSharedSkillDirectReadMode(tool, value) {
-    const defaultValue = sharedSkillDefaultValue(tool);
-    setCapabilityOverride(tool.id, {
-      sharedSkillDirectRead: value === defaultValue ? null : value,
-    });
-  }
-
-  /** @param {any} tool */
-  function resetSharedSkillSupport(tool) {
-    setCapabilityOverride(tool.id, {
-      sharedSkillDirectRead: null,
-    });
+  /** @param {string} toolId @param {string} field @param {boolean} directory */
+  async function pickCustomToolPath(toolId, field, directory) {
+    const selected = await pickPath(directory);
+    if (selected) setCustomToolField(toolId, field, selected);
   }
 
   function createEmptyCustomToolDraft() {
@@ -1340,157 +913,28 @@
     return Boolean(tool?.shared_skill_direct_read ?? tool?.sharedSkillDirectRead);
   }
 
-  /** @param {any} tool */
-  function customToolSkillsValue(tool) {
-    return getToolPath(tool.id, "skills_dir") || tool.skills_dir || "";
-  }
-
-  /** @param {any} tool */
-  function skillsDisplayValue(tool) {
-    const value = currentPrimaryToolPath(tool, "skills_dir");
-    if (value) return value;
-    if (hasCapability(tool, "skill", "unsupported")) {
-      return $t("settings.tools.skills_unsupported_file_sync");
-    }
-    return $t("settings.tools.value_missing");
-  }
-
-  /** @param {any} tool */
-  function injectionDisplayValue(tool) {
-    return globalRuleTargetPrompt(tool);
-  }
-
-  /** The files of a group, each with the clients that read it when others read another one. @param {any} tool @param {"mcp" | "ordinary_config"} module */
-  function toolFileRows(tool, module) {
-    const roles = module === "mcp" ? ["global_config"] : ["config_file", "ordinary_config_file"];
-    /** @type {Map<string, { id: string, path: string, health: string, editable: boolean }>} */
-    const rows = new Map();
-    const sources = [];
-    for (const projection of listCapabilityProjections(tool, module)) {
-      if (!roles.includes(projection.sourceRole)) continue;
-      if (projection.exclusionReason && !(module === "mcp" && usesBoundedUserSources(tool.id) && projection.exclusionReason === "read_only")) continue;
-      const source = projection.evidence;
-      const moved = tool.moved_files?.find((/** @type {any} */ file) => file.sources.includes(source.id));
-      const path = moved?.default_path ?? String(source.source_path || "").split("#")[0].trim();
-      if (!path) continue;
-      sources.push({ id: source.id, path });
-      if (!rows.has(path)) {
-        rows.set(path, { id: source.id, path, health: moved?.health || "", editable: source.access === "writable" && !movesAsOneFolder(tool.id) });
-      }
-    }
-    const clients = clientSourceLabels(tool.id, sources);
-    return [...rows.values()].map((row) => ({ ...row, client: clients.get(row.path) || "" }));
-  }
-
-  /** @param {any} tool @param {string} defaultPath */
-  function customToolFile(tool, defaultPath) {
-    return customPathValue(customFiles(tool.id)[defaultPath], defaultPath);
-  }
-
-  /** @param {any} tool @param {"mcp" | "ordinary_config"} module */
-  function noToolFilesLabel(tool, module) {
-    const projections = listCapabilityProjections(tool, module);
-    const excluded = projections.find((/** @type {any} */ projection) => projection.exclusionReason);
-    return projections.length === 0 || excluded?.exclusionReason === "unsupported"
-      ? $t("settings.tools.value_unsupported")
-      : $t("settings.tools.value_missing");
-  }
-
-  function validateSettingsBeforeSave() {
-    return "";
-  }
-
-  /** @param {string} toolId @param {string} field @param {string} value */
-  function setSettingsPath(toolId, field, value) {
-    if (!settingsToolPaths[toolId]) settingsToolPaths[toolId] = toolPathEntry(toolId);
-    settingsToolPaths[toolId][field] = value;
-    settingsToolPaths = { ...settingsToolPaths };
-  }
-
-  /** @param {string} toolId @param {string} value */
-  function setSettingsInjection(toolId, value) {
-    settingsInjectionTargets[toolId] = value;
-    settingsInjectionTargets = { ...settingsInjectionTargets };
-  }
-
-  /** @param {any} tool */
-  async function saveCapabilityOverride(tool) {
-    const override = capabilityOverride(tool.id);
-    const ruleSourcePath = customRuleSourcePath(tool);
-    const sharedSkillOverride = sharedSkillOverrideValue(tool);
-    const sharedSkillDefault = sharedSkillDefaultValue(tool);
-    await setToolCapabilityOverrides(tool.id, {
-      customRuleSourceType: ruleSourcePath ? (override.customRuleSourceType ?? override.custom_rule_source_type ?? "directory") : null,
-      customRuleSourcePath: ruleSourcePath || null,
-      customGlobalRuleTarget: canEditGlobalRuleTarget(tool) ? customGlobalRuleTarget(tool) || null : null,
-      customFiles: customFiles(tool.id),
-      sharedSkillDirectRead: sharedSkillOverride !== null && sharedSkillOverride !== sharedSkillDefault ? sharedSkillOverride : null,
-    });
-  }
-
   async function saveSettings() {
-    const validationMessage = validateSettingsBeforeSave();
-    if (validationMessage) {
-      settingsMsg = validationMessage;
-      return;
-    }
+    const edited = customTools.find((tool) => tool.id === settingsEditingId);
+    if (!edited) return;
     settingsSaving = true;
     settingsMsg = "";
-    const editedToolId = settingsEditingId;
     const shouldInvalidateSkillInventory = skillAffectingSettingsChanged();
     try {
-      /** @type {any[]} */
-      const persistedCustomTools = [];
-
-      for (const tool of $detectedTools) {
-        if (customToolIds.has(tool.id)) continue;
-        const paths = settingsToolPaths[tool.id];
-        if (paths) {
-          const saved = movesAsOneFolder(tool.id)
-            ? { config_dir: customToolFolder(tool), skills_dir: customPathValue(paths.skills_dir, defaultToolPath(tool, "skills_dir")) }
-            : paths;
-          settingsToolPaths[tool.id] = toolPathEntry(tool.id, saved);
-          await setToolPath(tool.id, saved.config_dir || "", saved.skills_dir || "");
-        }
-        await saveCapabilityOverride(tool);
-      }
-
-      for (const customTool of customTools) {
-        const paths = settingsToolPaths[customTool.id];
-        if (paths) {
-          await setToolPath(customTool.id, paths.config_dir || "", paths.skills_dir || "");
-        }
-        await saveCapabilityOverride(customTool);
-        const nextCustomTool = normalizeCustomTool({
-          ...customTool,
-          config_dir: paths?.config_dir || customTool.config_dir || "",
-          skills_dir: paths?.skills_dir || customTool.skills_dir || "",
-          rule_file: customTool.global_rule_file || customTool.rule_file || "",
-        });
-        await addCustomTool(nextCustomTool);
-        persistedCustomTools.push(nextCustomTool);
-      }
-      await syncManagedCustomToolsForSources(persistedCustomTools, customToolsBaseline);
-
-      if (editedToolId) {
-        logSettingsEvent({ action: "settings_tool_configuration_update", result: "ok", toolId: editedToolId });
-      }
+      await addCustomTool(edited);
+      await syncManagedCustomToolsForSources([edited], customToolsBaseline);
+      logSettingsEvent({ action: "settings_tool_configuration_update", result: "ok", toolId: edited.id });
       await loadTools();
       if (shouldInvalidateSkillInventory) {
         invalidateSkillInventory();
       }
-      settingsOriginal = JSON.stringify({ p: settingsToolPaths, t: settingsInjectionTargets, o: settingsCapabilityOverrides });
       settingsEditingId = null;
-      customTools = persistedCustomTools;
-      customToolsBaseline = JSON.parse(JSON.stringify(persistedCustomTools));
+      customToolsBaseline = JSON.parse(JSON.stringify(customTools));
       settingsMsg = $t("global.msg.saved");
       setTimeout(() => {
         settingsMsg = "";
       }, 2000);
     } catch (/** @type {any} */ e) {
-      if (editedToolId) {
-        logSettingsEvent({ action: "settings_tool_configuration_update", result: "failed", toolId: editedToolId, error: e });
-      }
+      logSettingsEvent({ action: "settings_tool_configuration_update", result: "failed", toolId: edited.id, error: e });
       settingsMsg = $t("global.msg.save_failed", { err: e });
     } finally {
       settingsSaving = false;
@@ -1499,6 +943,13 @@
 
   async function doAddCustomTool() {
     if (!newTool.name.trim()) return;
+    // The folder can change again while it is read.
+    let looking;
+    do {
+      looking = lookIntoNewToolFolder();
+      await looking;
+    } while (looking !== lookIntoNewToolFolder());
+    if (newToolLookup?.error) return;
     const id = newTool.name.trim().toLowerCase().replace(/\s+/g, "_");
     const tool = normalizeCustomTool({
       id,
@@ -1520,8 +971,7 @@
       customTools = [...customTools, tool];
       customToolsBaseline = JSON.parse(JSON.stringify(customTools));
       await loadTools();
-      newTool = createEmptyCustomToolDraft();
-      showAddTool = false;
+      closeAddTool();
       settingsMsg = $t("global.msg.add_ok", { name: tool.name });
       setTimeout(() => {
         settingsMsg = "";
@@ -1809,180 +1259,50 @@
       checkingService = null;
     }
   }
-
-  /** @param {any} tool */
-  function toolCustomResetItems(tool) {
-    const items = [];
-    if (customRuleSourcePath(tool)) {
-      items.push({
-        label: $t("settings.tools.label_rule_directory"),
-        current: customRuleSourcePath(tool),
-        next: ruleSourceDisplayValue(tool, {}),
-      });
-    }
-    if (customGlobalRuleTarget(tool)) {
-      items.push({
-        label: $t("settings.tools.label_global_rule_file"),
-        current: customGlobalRuleTarget(tool),
-        next: globalRuleDefaultTarget(tool) || $t("settings.tools.value_missing"),
-      });
-    }
-    if (customToolFolder(tool)) {
-      items.push({
-        label: $t("settings.tools.label_folder"),
-        current: customToolFolder(tool),
-        next: defaultToolPath(tool, "config_dir"),
-      });
-    }
-    if (primaryToolPathIsCustom(tool, "skills_dir")) {
-      items.push({
-        label: $t("settings.tools.label_skills"),
-        current: currentPrimaryToolPath(tool, "skills_dir"),
-        next: defaultToolPath(tool, "skills_dir") || $t("settings.tools.value_missing"),
-      });
-    }
-    if (sharedSkillOverrideValue(tool) !== null) {
-      items.push({
-        label: $t("settings.tools.label_shared_skill_direct_read"),
-        current: directReadLabel(sharedSkillEffectiveValue(tool)),
-        next: directReadLabel(sharedSkillDefaultValue(tool)),
-      });
-    }
-    const servers = new Set(toolFileRows(tool, "mcp").map((row) => row.path));
-    for (const [path, current] of Object.entries(customFiles(tool.id))) {
-      items.push({
-        label: $t(servers.has(path) ? "settings.tools.label_mcp_config" : "settings.tools.label_tool_config_files"),
-        current,
-        next: path,
-      });
-    }
-    return items;
-  }
-
-  /** @param {any} tool */
-  function toolHasCustomSettings(tool) {
-    return toolCustomResetItems(tool).length > 0;
-  }
-
-  /** @param {any} tool */
-  function openResetDefaultsDialog(tool) {
-    if (settingsSaving || !toolHasCustomSettings(tool)) return;
-    resetDefaultsToolId = tool.id;
-  }
-
-  function resetDefaultsTool() {
-    return $detectedTools.find((tool) => tool.id === resetDefaultsToolId) || null;
-  }
-
-  function closeResetDefaultsDialog() {
-    resetDefaultsToolId = "";
-  }
-
-  /** @param {any} tool */
-  function resetToolDefaultsInMemory(tool) {
-    if (primaryToolPathIsCustom(tool, "skills_dir")) {
-      settingsToolPaths = {
-        ...settingsToolPaths,
-        [tool.id]: movesAsOneFolder(tool.id) ? toolPathEntry(tool.id) : {
-          config_dir: currentPrimaryToolPath(tool, "config_dir"),
-          skills_dir: defaultToolPath(tool, "skills_dir"),
-        },
-      };
-    }
-    const nextTargets = { ...settingsInjectionTargets };
-    delete nextTargets[tool.id];
-    settingsInjectionTargets = nextTargets;
-    setCapabilityOverride(tool.id, {
-      customRuleSourceType: null,
-      customRuleSourcePath: null,
-      customGlobalRuleTarget: null,
-      customFiles: {},
-      sharedSkillDirectRead: null,
-    });
-  }
-
-  async function confirmResetToolDefaults() {
-    const tool = resetDefaultsTool();
-    if (!tool) return;
-    const affectedItems = toolCustomResetItems(tool);
-    const folderMoved = Boolean(customToolFolder(tool));
-    const shouldResetSkillsPath = primaryToolPathIsCustom(tool, "skills_dir");
-    const shouldInvalidateSkills = affectedItems.some((item) => (
-      item.label === $t("settings.tools.label_skills")
-      || item.label === $t("settings.tools.label_folder")
-      || item.label === $t("settings.tools.label_shared_skill_direct_read")
-    ));
-    settingsSaving = true;
-    settingsMsg = "";
-    try {
-      resetToolDefaultsInMemory(tool);
-      if (folderMoved || (shouldResetSkillsPath && movesAsOneFolder(tool.id))) {
-        await setToolPath(tool.id, "", "");
-      } else if (shouldResetSkillsPath) {
-        await setToolPath(tool.id, currentPrimaryToolPath(tool, "config_dir"), defaultToolPath(tool, "skills_dir"));
-      }
-      await setToolCapabilityOverrides(tool.id, {
-        customRuleSourceType: null,
-        customRuleSourcePath: null,
-        customGlobalRuleTarget: null,
-        customFiles: {},
-        sharedSkillDirectRead: null,
-      });
-      if (settingsEditingId === tool.id) settingsEditingId = null;
-      resetDefaultsToolId = "";
-      await loadSettingsData({ reason: "tool-reset" });
-      if (shouldInvalidateSkills) invalidateSkillInventory();
-      settingsMsg = $t("global.msg.saved");
-      setTimeout(() => {
-        settingsMsg = "";
-      }, 2000);
-    } catch (/** @type {any} */ e) {
-      settingsMsg = $t("global.msg.save_failed", { err: e });
-    } finally {
-      settingsSaving = false;
-    }
-  }
 </script>
 
 <svelte:window onkeydown={handleSettingsKeydown} />
 
-{#snippet toolFiles(/** @type {any} */ tool, /** @type {"mcp" | "ordinary_config"} */ module)}
-  {@const field = module === "mcp" ? "mcp_config" : "tool_config"}
-  {@const label = $t(module === "mcp" ? "settings.tools.label_mcp_config" : "settings.tools.label_tool_config_files")}
-  {@const both = module === "mcp" ? toolFileRows(tool, "ordinary_config").map((row) => row.path) : []}
-  {#each toolFileRows(tool, module) as row (row.path)}
-    {@const custom = customToolFile(tool, row.path)}
-    <div class="st-field-row" data-tool-file={row.id}>
-      <span class="st-field-label st-field-label--clients">{label} {#if row.client}<span class="st-presence-badge">{row.client}</span>{/if}</span>
-      {#if settingsEditingId === tool.id && row.editable}
-        <input class="text-field mono" aria-label={[label, row.client].filter(Boolean).join(" ")} value={custom || row.path} oninput={(e) => { if (e.target) setToolFile(tool, row.path, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(module === "mcp" ? "settings.tools.mcp_config_placeholder" : "settings.tools.tool_config_placeholder")} />
-        <div class="st-field-actions">
-          <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-            <button class="icon-btn st-picker-btn" onclick={() => pickToolFile(tool, row.path)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
-          </Tooltip>
-          {#if custom}
-            <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-              <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => setToolFile(tool, row.path, "")}><RotateCcw size={13} /></button>
-            </Tooltip>
-          {/if}
-        </div>
-        {#if both.includes(row.path)}<span class="st-default-paths">{$t("settings.tools.same_file_hint")}</span>{/if}
-      {:else}
-        <span class="st-field-value paths">{custom || row.path}</span>
-        {#if custom}
+{#snippet toolFolder(/** @type {any} */ tool, /** @type {any} */ folder)}
+  {@const edit = isFolderEdited(tool.id, folder) ? folderEdit : null}
+  {@const result = folderResult?.toolId === tool.id && folderResult?.folder === folder.default_path ? folderResult : null}
+  {@const moved = folder.path !== folder.default_path}
+  {@const label = [$t("settings.tools.label_folder"), ...folder.clients].join(" ")}
+  <div class="st-field-row" data-tool-folder={folder.default_path}>
+    <span class="st-field-label st-field-label--clients">{$t("settings.tools.label_folder")}{#each folder.clients as client}<span class="st-presence-badge">{client}</span>{/each}</span>
+    {#if edit}
+      <input class="text-field mono" aria-label={label} aria-invalid={Boolean(edit.error)} value={edit.value} disabled={settingsSaving} oninput={(e) => { folderEdit = { ...edit, value: e.currentTarget.value, error: "" }; }} onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing) void saveToolFolder(tool, folder, edit.value); }} />
+      <div class="st-field-actions">
+        <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
+          <button type="button" class="icon-btn st-picker-btn" disabled={settingsSaving} onclick={pickToolFolder} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
+        </Tooltip>
+        <Tooltip label={$t("settings.tools.cancel")} placement="bottom">
+          <button type="button" class="icon-btn st-picker-btn" disabled={settingsSaving} onclick={cancelSettingsEdit} aria-label={$t("settings.tools.cancel")}><X size={13} /></button>
+        </Tooltip>
+        <Tooltip label={$t("settings.tools.confirm")} placement="bottom">
+          <button type="button" class="icon-btn st-picker-btn" disabled={settingsSaving} onclick={() => saveToolFolder(tool, folder, edit.value)} aria-label={$t("settings.tools.confirm")}><Check size={13} /></button>
+        </Tooltip>
+      </div>
+      <span class="st-field-note" class:st-field-note--error={edit.error} role={edit.error ? "alert" : undefined}>{edit.error || $t("settings.tools.folder_hint")}</span>
+    {:else}
+      <span class="st-field-value">{formatPath(folder.path)}</span>
+      <div class="st-field-actions">
+        {#if folder.missing}<span class="st-field-attention">{$t("settings.tools.folder_missing")}</span>{/if}
+        {#if moved}
           <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
-          {#if settingsEditingId !== tool.id && (row.health === "missing" || row.health === "unreadable")}
-            <span class="st-field-attention">{sourcePathHealthLabel(field, row.health)}</span>
-          {/if}
+          <Tooltip label={$t("settings.tools.reset")} placement="bottom">
+            <button type="button" class="icon-btn st-picker-btn" disabled={settingsSaving} onclick={() => saveToolFolder(tool, folder, "")} aria-label={$t("settings.tools.reset")}><RotateCcw size={13} /></button>
+          </Tooltip>
         {/if}
+        <Tooltip label={$t("settings.tools.change_folder")} placement="bottom">
+          <button type="button" class="icon-btn st-picker-btn" disabled={settingsSaving} onclick={() => openFolderEdit(tool, folder)} aria-label={[$t("settings.tools.change_folder"), ...folder.clients].join(" ")}><Pencil size={13} /></button>
+        </Tooltip>
+      </div>
+      {#if result}
+        <span class="st-field-note" role="status">{result.text}</span>
       {/if}
-    </div>
-  {:else}
-    <div class="st-field-row">
-      <span class="st-field-label">{label}</span>
-      <span class="st-field-value">{noToolFilesLabel(tool, module)}</span>
-    </div>
-  {/each}
+    {/if}
+  </div>
 {/snippet}
 
 <div class="view-panel">
@@ -2474,7 +1794,7 @@
     {#if $activeSettingsTab === "tools"}
       <div class="st-section">
         <div class="st-card">
-          {#each builtInSettingsTools as tool, index}
+          {#each builtInSettingsTools as tool, index (tool.id)}
             {#if index > 0}<div class="st-divider"></div>{/if}
             <div
               class="st-row-block"
@@ -2518,59 +1838,6 @@
                   </div>
                 </div>
                 <div class="st-row-right">
-                  {#if settingsEditingId !== tool.id && toolHasCustomSettings(tool)}
-                    <Tooltip label={$t("settings.tools.reset_defaults")} placement="bottom">
-                      <button
-                        type="button"
-                        class="icon-btn st-row-action-btn"
-                        aria-label={$t("settings.tools.reset_defaults")}
-                        disabled={settingsSaving}
-                        onclick={() => openResetDefaultsDialog(tool)}
-                      >
-                        <RotateCcw size={13} />
-                      </button>
-                    </Tooltip>
-                  {/if}
-                  {#if settingsEditingId !== tool.id}
-                    <Tooltip label={$t("settings.tools.edit")} placement="bottom">
-                      <button
-                        type="button"
-                        class="icon-btn st-row-action-btn"
-                        aria-label={$t("settings.tools.edit")}
-                        disabled={settingsSaving}
-                        onclick={() => openSettingsEdit(tool.id)}
-                      >
-                        <Pencil size={13} />
-                      </button>
-                    </Tooltip>
-                  {:else}
-                    <div class="st-edit-actions">
-                      <Tooltip label={$t("settings.tools.cancel")} placement="bottom">
-                        <button
-                          type="button"
-                          class="icon-btn st-row-action-btn"
-                          aria-label={$t("settings.tools.cancel")}
-                          disabled={settingsSaving}
-                          onclick={cancelSettingsEdit}
-                        >
-                          <X size={13} />
-                      </button>
-                    </Tooltip>
-                    {#if settingsDirty}
-                      <Tooltip label={$t("settings.tools.confirm")} placement="bottom">
-                        <button
-                          type="button"
-                          class="icon-btn st-row-action-btn"
-                          aria-label={$t("settings.tools.confirm")}
-                          disabled={settingsSaving}
-                          onclick={confirmSettingsEdit}
-                        >
-                          <Check size={13} />
-                        </button>
-                      </Tooltip>
-                    {/if}
-                    </div>
-                  {/if}
                   <label class="st-toggle">
                     <input type="checkbox" checked={$managedToolIds.includes(tool.id)} onchange={() => toggleManaged(tool.id)} />
                   <span class="st-toggle-slider"></span>
@@ -2578,133 +1845,16 @@
               </div>
               </div>
               {#if settingsToolExpanded(tool.id)}
-              <div class="st-fields" class:st-fields--editing={settingsEditingId === tool.id}>
-                {#if movesAsOneFolder(tool.id)}
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_folder")}</span>
-                  {#if settingsEditingId === tool.id}
-                    <input class="text-field mono" aria-label={$t("settings.tools.label_folder")} value={customToolFolder(tool) || defaultToolPath(tool, "config_dir")} oninput={(e) => { if (e.target) setSettingsPath(tool.id, "config_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
-                    <div class="st-field-actions">
-                      <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickFolder(tool.id, "config_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
-                      </Tooltip>
-                      {#if customToolFolder(tool)}
-                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => setSettingsPath(tool.id, "config_dir", "")}><RotateCcw size={13} /></button>
-                        </Tooltip>
-                      {/if}
-                    </div>
-                    <span class="st-default-paths">{$t("settings.tools.folder_hint")}</span>
-                  {:else}
-                    <span class="st-field-value">{customToolFolder(tool) || defaultToolPath(tool, "config_dir")}</span>
-                    {#if customToolFolder(tool)}
-                      <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
-                    {/if}
-                    {#if toolFolderAttention(tool)}<span class="st-field-attention">{toolFolderAttention(tool)}</span>{/if}
-                  {/if}
-                </div>
-                {/if}
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_rule_directory")}</span>
-                  {#if settingsEditingId === tool.id && canEditRuleSource(tool)}
-                    <input class="text-field mono" value={ruleSourceInputValue(tool)} oninput={(e) => { if (e.target) setRuleSourcePath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.rule_source_placeholder")} />
-                    <div class="st-field-actions">
-                      <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickFolder(tool.id, "rule_source")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
-                      </Tooltip>
-                      {#if customRuleSourcePath(tool)}
-                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => resetRuleSource(tool)}><RotateCcw size={13} /></button>
-                        </Tooltip>
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="st-field-value rule-source-value">{ruleSourceDisplayValue(tool)}</span>
-                    {#if ruleDirectorySourceLabel(tool)}
-                      <span class="st-source-badge" class:st-source-badge--override={Boolean(customRuleSourcePath(tool))}>{ruleDirectorySourceLabel(tool)}</span>
-                    {/if}
-                  {/if}
-                  {#if settingsEditingId !== tool.id && sourcePathAttentionLabel(tool, "rule_directory")}
-                    <span class="st-field-attention">{sourcePathAttentionLabel(tool, "rule_directory")}</span>
-                  {/if}
-                </div>
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_global_rule_file")}</span>
-                  {#if settingsEditingId === tool.id && canEditGlobalRuleTarget(tool)}
-                    <input class="text-field mono" value={effectiveGlobalRuleTarget(tool)} oninput={(e) => { if (e.target) setGlobalRuleTarget(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t("settings.tools.global_rule_file_placeholder")} />
-                    <div class="st-field-actions">
-                      <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickFile(tool.id, "global_rule_file")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
-                      </Tooltip>
-                      {#if customGlobalRuleTarget(tool)}
-                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => resetGlobalRuleTarget(tool)}><RotateCcw size={13} /></button>
-                        </Tooltip>
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="st-field-value">{injectionDisplayValue(tool)}</span>
-                    {#if globalRuleTargetSource(tool)}
-                      <span class="st-source-badge st-source-badge--override">{globalRuleTargetSource(tool)}</span>
-                    {/if}
-                  {/if}
-                  {#if settingsEditingId !== tool.id && sourcePathAttentionLabel(tool, "global_rule_file")}
-                    <span class="st-field-attention">{sourcePathAttentionLabel(tool, "global_rule_file")}</span>
-                  {/if}
-                </div>
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_skills")}</span>
-                  {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
-                    <input class="text-field mono" value={currentPrimaryToolPath(tool, "skills_dir")} oninput={(e) => { if (e.target) setSettingsPath(tool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
-                    <div class="st-field-actions">
-                      <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickFolder(tool.id, "skills_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
-                      </Tooltip>
-                      {#if primaryToolPathIsCustom(tool, "skills_dir")}
-                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => resetPrimaryToolPath(tool, "skills_dir")}><RotateCcw size={13} /></button>
-                        </Tooltip>
-                      {/if}
-                    </div>
-                  {:else}
-                    <span class="st-field-value">{skillsDisplayValue(tool)}</span>
-                    {#if primaryToolPathSourceLabel(tool, "skills_dir")}
-                      <span class="st-source-badge st-source-badge--override">{primaryToolPathSourceLabel(tool, "skills_dir")}</span>
-                    {/if}
-                  {/if}
-                  {#if settingsEditingId !== tool.id && sourcePathAttentionLabel(tool, "skills_dir")}
-                    <span class="st-field-attention">{sourcePathAttentionLabel(tool, "skills_dir")}</span>
-                  {/if}
-                </div>
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_shared_skill_direct_read")}{#if tool.id === "kiro" && tool.presence_cli_detected} · CLI 3.7.1+ V3{/if}</span>
-                  {#if settingsEditingId === tool.id && canEditSharedSkillValue(tool)}
-                    <div use:slidingPill class="segmented-control st-inline-segmented">
-                      <button type="button" class="segmented-btn" class:active={sharedSkillEffectiveValue(tool) === true} onclick={() => setSharedSkillDirectReadMode(tool, true)}>{$t("settings.tools.direct_read_yes")}</button>
-                      <button type="button" class="segmented-btn" class:active={sharedSkillEffectiveValue(tool) === false} onclick={() => setSharedSkillDirectReadMode(tool, false)}>{$t("settings.tools.direct_read_no")}</button>
-                    </div>
-                    {#if sharedSkillOverrideValue(tool) !== null}
-                      <div class="st-field-actions">
-                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
-                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => resetSharedSkillSupport(tool)}><RotateCcw size={13} /></button>
-                        </Tooltip>
-                      </div>
-                    {/if}
-                  {:else}
-                    <span class="st-field-value">{directReadLabel(sharedSkillEffectiveValue(tool))}</span>
-                    {#if sharedSkillOverrideValue(tool) !== null}
-                      <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
-                    {/if}
-                  {/if}
-                </div>
-                {@render toolFiles(tool, "mcp")}
-                {@render toolFiles(tool, "ordinary_config")}
+              <div class="st-fields">
+                {#each tool.folders || [] as folder (folder.default_path)}
+                  {@render toolFolder(tool, folder)}
+                {/each}
               </div>
               {/if}
             </div>
           {/each}
 
-          {#each customTools as customTool}
+          {#each customTools as customTool (customTool.id)}
             <div class="st-divider"></div>
             <div class="st-row-block" data-settings-tool-id={customTool.id}>
               <div class="st-row">
@@ -2782,7 +1932,7 @@
                     <input class="text-field mono" value={customTool.rule_directory || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "rule_directory", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFolder(customTool.id, "rule_directory")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
+                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolPath(customTool.id, "rule_directory", true)} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
                       </Tooltip>
                     </div>
                   {:else}
@@ -2795,7 +1945,7 @@
                     <input class="text-field mono" value={customTool.global_rule_file || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "global_rule_file", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFile(customTool.id, "global_rule_file")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
+                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolPath(customTool.id, "global_rule_file", false)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
                       </Tooltip>
                     </div>
                   {:else}
@@ -2805,25 +1955,14 @@
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_skills")}</span>
                   {#if settingsEditingId === customTool.id}
-                    <input class="text-field mono" value={customToolSkillsValue(customTool)} oninput={(e) => { if (e.target) setSettingsPath(customTool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <input class="text-field mono" value={customTool.skills_dir || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "skills_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFolder(customTool.id, "skills_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
+                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolPath(customTool.id, "skills_dir", true)} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
                       </Tooltip>
                     </div>
                   {:else}
-                    <span class="st-field-value">{customToolSkillsValue(customTool) || $t("settings.tools.value_missing")}</span>
-                  {/if}
-                </div>
-                <div class="st-field-row">
-                  <span class="st-field-label">{$t("settings.tools.label_shared_skill_direct_read")}</span>
-                  {#if settingsEditingId === customTool.id}
-                    <div use:slidingPill class="segmented-control st-inline-segmented">
-                      <button type="button" class="segmented-btn" class:active={customToolSharedSkillDirectRead(customTool) === true} onclick={() => setCustomToolField(customTool.id, "shared_skill_direct_read", true)}>{$t("settings.tools.direct_read_yes")}</button>
-                      <button type="button" class="segmented-btn" class:active={customToolSharedSkillDirectRead(customTool) === false} onclick={() => setCustomToolField(customTool.id, "shared_skill_direct_read", false)}>{$t("settings.tools.direct_read_no")}</button>
-                    </div>
-                  {:else}
-                    <span class="st-field-value">{directReadLabel(customToolSharedSkillDirectRead(customTool))}</span>
+                    <span class="st-field-value">{customTool.skills_dir || $t("settings.tools.value_missing")}</span>
                   {/if}
                 </div>
                 <div class="st-field-row">
@@ -2832,7 +1971,7 @@
                     <input class="text-field mono" value={customTool.mcp_config || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "mcp_config", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFile(customTool.id, "mcp_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
+                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolPath(customTool.id, "mcp_config", false)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
                       </Tooltip>
                     </div>
                   {:else}
@@ -2845,7 +1984,7 @@
                     <input class="text-field mono" value={customTool.tool_config || ""} oninput={(e) => { if (e.target) setCustomToolField(customTool.id, "tool_config", /** @type {HTMLInputElement} */ (e.target).value); }} />
                     <div class="st-field-actions">
                       <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolFile(customTool.id, "tool_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
+                        <button class="icon-btn st-picker-btn" onclick={() => pickCustomToolPath(customTool.id, "tool_config", false)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
                       </Tooltip>
                     </div>
                   {:else}
@@ -2869,13 +2008,13 @@
     role="presentation"
     tabindex="-1"
     onclick={(e) => {
-      if (e.target === e.currentTarget) showAddTool = false;
+      if (e.target === e.currentTarget) closeAddTool();
     }}
     onkeydown={(e) => {
       if (e.target !== e.currentTarget) return;
       if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        showAddTool = false;
+        closeAddTool();
       }
     }}
   >
@@ -2886,7 +2025,7 @@
           <p class="add-tool-intro">{$t("settings.tools.add_intro")}</p>
         </div>
         <Tooltip label={$t("settings.tools.add_close")} placement="bottom">
-          <button class="btn-close" onclick={() => (showAddTool = false)} aria-label={$t("settings.tools.add_close")}><X size={16} /></button>
+          <button class="btn-close" onclick={closeAddTool} aria-label={$t("settings.tools.add_close")}><X size={16} /></button>
         </Tooltip>
       </div>
       <div class="modal-body add-tool-modal-body">
@@ -2898,117 +2037,67 @@
           <input id="add-tool-name" class="text-field" bind:value={newTool.name} required aria-required="true" aria-label={$t("settings.tools.add_name")} />
         </div>
         <div class="add-tool-field">
-          <label for="add-tool-rule-directory">{$t("settings.tools.label_rule_directory")}</label>
+          <label for="add-tool-folder">{$t("settings.tools.label_folder")}</label>
           <div class="add-tool-path-row">
-            <input id="add-tool-rule-directory" class="text-field mono" bind:value={newTool.rule_directory} />
+            <input id="add-tool-folder" class="text-field mono" bind:value={newTool.config_dir} placeholder="~/.my-agent" onchange={lookIntoNewToolFolder} />
             <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
-              <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFolder("rule_directory")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
+              <button type="button" class="icon-btn st-picker-btn" onclick={pickNewToolConfigFolder} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
             </Tooltip>
           </div>
+          {#if newToolLookup?.error}<span class="st-field-note st-field-note--error" role="alert">{newToolLookup.error}</span>{/if}
         </div>
-        <div class="add-tool-field">
-          <label for="add-tool-global-rule-file">{$t("settings.tools.label_global_rule_file")}</label>
-          <div class="add-tool-path-row">
-            <input id="add-tool-global-rule-file" class="text-field mono" bind:value={newTool.global_rule_file} />
-            <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-              <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFile("global_rule_file")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
-            </Tooltip>
+        {#if newToolLookup && !newToolLookup.error}
+          <p class="add-tool-intro" role="status">{$t(Object.keys(newToolLookup.found).length ? "settings.tools.add_found" : "settings.tools.add_nothing_found")}</p>
+          <div class="add-tool-field">
+            <label for="add-tool-rule-directory">{$t("settings.tools.label_rule_directory")}</label>
+            <div class="add-tool-path-row">
+              <input id="add-tool-rule-directory" class="text-field mono" bind:value={newTool.rule_directory} />
+              <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
+                <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolPath("rule_directory", true)} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
+              </Tooltip>
+            </div>
           </div>
-        </div>
-        <div class="add-tool-field">
-          <label for="add-tool-skills">{$t("settings.tools.label_skills")}</label>
-          <div class="add-tool-path-row">
-            <input id="add-tool-skills" class="text-field mono" bind:value={newTool.skills_dir} />
-            <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
-              <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFolder("skills_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
-            </Tooltip>
+          <div class="add-tool-field">
+            <label for="add-tool-global-rule-file">{$t("settings.tools.label_global_rule_file")}</label>
+            <div class="add-tool-path-row">
+              <input id="add-tool-global-rule-file" class="text-field mono" bind:value={newTool.global_rule_file} />
+              <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
+                <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolPath("global_rule_file", false)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
+              </Tooltip>
+            </div>
           </div>
-        </div>
-        <div class="add-tool-field">
-          <span class="add-tool-label">{$t("settings.tools.label_shared_skill_direct_read")}</span>
-          <div use:slidingPill class="segmented-control st-inline-segmented add-tool-segmented">
-            <button type="button" class="segmented-btn" class:active={newTool.shared_skill_direct_read === true} onclick={() => (newTool = { ...newTool, shared_skill_direct_read: true })}>{$t("settings.tools.direct_read_yes")}</button>
-            <button type="button" class="segmented-btn" class:active={newTool.shared_skill_direct_read === false} onclick={() => (newTool = { ...newTool, shared_skill_direct_read: false })}>{$t("settings.tools.direct_read_no")}</button>
+          <div class="add-tool-field">
+            <label for="add-tool-skills">{$t("settings.tools.label_skills")}</label>
+            <div class="add-tool-path-row">
+              <input id="add-tool-skills" class="text-field mono" bind:value={newTool.skills_dir} />
+              <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
+                <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolPath("skills_dir", true)} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
+              </Tooltip>
+            </div>
           </div>
-        </div>
-        <div class="add-tool-field">
-          <label for="add-tool-mcp-config">{$t("settings.tools.label_mcp_config")}</label>
-          <div class="add-tool-path-row">
-            <input id="add-tool-mcp-config" class="text-field mono" bind:value={newTool.mcp_config} />
-            <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-              <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFile("mcp_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
-            </Tooltip>
+          <div class="add-tool-field">
+            <label for="add-tool-mcp-config">{$t("settings.tools.label_mcp_config")}</label>
+            <div class="add-tool-path-row">
+              <input id="add-tool-mcp-config" class="text-field mono" bind:value={newTool.mcp_config} />
+              <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
+                <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolPath("mcp_config", false)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
+              </Tooltip>
+            </div>
           </div>
-        </div>
-        <div class="add-tool-field">
-          <label for="add-tool-tool-config">{$t("settings.tools.label_tool_config_files")}</label>
-          <div class="add-tool-path-row">
-            <input id="add-tool-tool-config" class="text-field mono" bind:value={newTool.tool_config} />
-            <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
-              <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolFile("tool_config")} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
-            </Tooltip>
+          <div class="add-tool-field">
+            <label for="add-tool-tool-config">{$t("settings.tools.label_tool_config_files")}</label>
+            <div class="add-tool-path-row">
+              <input id="add-tool-tool-config" class="text-field mono" bind:value={newTool.tool_config} />
+              <Tooltip label={$t("settings.tools.pick_file")} placement="bottom">
+                <button type="button" class="icon-btn st-picker-btn" onclick={() => pickNewToolPath("tool_config", false)} aria-label={$t("settings.tools.pick_file")}><FileText size={13} /></button>
+              </Tooltip>
+            </div>
           </div>
-        </div>
-        <div class="add-tool-source-hint" class:ready={customToolHasFeatureSource(newTool)} role="status">
-          <AlertTriangle size={14} />
-          <span>{customToolHasFeatureSource(newTool) ? $t("settings.tools.add_source_ready_hint") : $t("settings.tools.add_source_minimum_hint")}</span>
-        </div>
+        {/if}
       </div>
       <div class="modal-footer add-tool-modal-footer">
-        <button class="btn btn-cancel" onclick={() => (showAddTool = false)}>{$t("settings.tools.cancel")}</button>
+        <button class="btn btn-cancel" onclick={closeAddTool}>{$t("settings.tools.cancel")}</button>
         <button type="button" class="btn btn-primary" disabled={!newTool.name.trim()} onclick={doAddCustomTool}><Check size={14} /> {$t("settings.tools.add_confirm")}</button>
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if resetDefaultsTool()}
-  {@const resetTool = resetDefaultsTool()}
-  {@const resetItems = resetTool ? toolCustomResetItems(resetTool) : []}
-  <div
-    class="modal-overlay"
-    role="presentation"
-    tabindex="-1"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) closeResetDefaultsDialog();
-    }}
-    onkeydown={(e) => {
-      if (e.target !== e.currentTarget) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeResetDefaultsDialog();
-      }
-    }}
-  >
-    <div class="modal reset-defaults-modal" role="dialog" aria-modal="true" aria-label={$t("settings.tools.reset_defaults_title")} tabindex="0">
-      <div class="modal-header reset-defaults-modal-header">
-        <h3 class="modal-title">{$t("settings.tools.reset_defaults_title")}</h3>
-        <Tooltip label={$t("settings.tools.add_close")} placement="bottom">
-          <button class="icon-btn" onclick={closeResetDefaultsDialog} aria-label={$t("settings.tools.add_close")}><X size={16} /></button>
-        </Tooltip>
-      </div>
-      <div class="modal-body reset-defaults-modal-body">
-        <p class="reset-defaults-desc">{$t("settings.tools.reset_defaults_desc", { tool: resetTool?.name || "" })}</p>
-        <div class="reset-defaults-list">
-          <div class="reset-defaults-head">
-            <span></span>
-            <span>{$t("settings.tools.reset_defaults_current")}</span>
-            <span>{$t("settings.tools.reset_defaults_default")}</span>
-          </div>
-          {#each resetItems as item}
-            <div class="reset-defaults-row">
-              <span class="reset-defaults-label">{item.label}</span>
-              <span class="reset-defaults-value">{item.current || "—"}</span>
-              <span class="reset-defaults-value" class:rule-source-value={item.next?.includes("\n")}>{item.next || "—"}</span>
-            </div>
-          {/each}
-        </div>
-      </div>
-      <div class="modal-footer reset-defaults-modal-footer">
-        <button class="btn btn-secondary" disabled={settingsSaving} onclick={closeResetDefaultsDialog}>{$t("settings.tools.cancel")}</button>
-        <button type="button" class="btn btn-primary" disabled={settingsSaving} onclick={confirmResetToolDefaults}>
-          <RotateCcw size={13} /> {$t("settings.tools.reset_defaults_confirm")}
-        </button>
       </div>
     </div>
   </div>
@@ -3118,20 +2207,17 @@
   .st-toggle input:checked + .st-toggle-slider::before { transform: translateX(11px); }
 
   .st-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 0; padding: 4px 0 10px; }
-  .st-field-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 22px; }
-  .st-fields--editing .st-field-row { grid-template-columns: 120px minmax(0, 1fr) auto; }
+  .st-field-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 22px; }
+  .st-fields--editing .st-field-row { grid-template-columns: 150px minmax(0, 1fr) auto; }
   .st-field-label { font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
   .st-field-label--clients { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
   .st-field-label--clients .st-presence-badge { margin-left: 0; }
   .st-field-value { min-width: 0; font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .st-field-value.rule-source-value, .reset-defaults-value.rule-source-value { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
   .st-field-attention { max-width: 160px; padding: 2px 7px; border-radius: 999px; color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 8%, transparent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st-source-badge { max-width: 140px; justify-self: end; padding: 2px 7px; border-radius: 999px; color: var(--color-text-muted); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--bg-subtle); }
   .st-source-badge--override { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-  .st-field-value.paths, .st-default-paths { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
-  .st-default-paths { grid-column: 2 / -1; font-size: 11px; color: var(--color-text-muted); font-family: var(--font-mono); }
-  .st-field-row:has(> .paths) { align-items: baseline; }
-  .st-field-row:has(> .st-default-paths) > .st-field-label { grid-row: span 2; align-self: start; line-height: 1.6; }
+  .st-field-note { grid-column: 2 / -1; font-size: 11px; line-height: 1.5; color: var(--color-text-muted); }
+  .st-field-note--error { color: var(--color-danger); }
   .st-field-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
   .st-inline-segmented { min-width: 0; justify-self: start; }
   .st-presence-badge { flex-shrink: 0; margin-left: 8px; padding: 1px 6px; border-radius: 4px; color: var(--color-text-muted); background: var(--bg-subtle); font-size: 10px; line-height: 1.4; font-weight: 500; }
@@ -3154,23 +2240,6 @@
   .add-tool-required-label { display: inline-flex; align-items: center; gap: 3px; width: fit-content; }
   .required-mark { color: var(--color-danger); font-weight: 600; }
   .add-tool-path-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-  .add-tool-segmented { width: min(100%, 260px); }
-  .add-tool-source-hint { display: flex; width: 100%; box-sizing: border-box; align-items: flex-start; gap: 8px; border-radius: 8px; background: color-mix(in srgb, var(--color-warning) 10%, transparent); color: var(--color-warning); font-size: 12px; line-height: 1.45; padding: 9px 10px; }
-  .add-tool-source-hint :global(svg) { flex: 0 0 auto; margin-top: 1px; }
-  .add-tool-source-hint.ready { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
   .add-tool-modal-footer { display: flex; justify-content: flex-end; gap: 12px; }
-  .reset-defaults-modal { max-width: 560px; width: min(92vw, 560px); }
-  .reset-defaults-modal-header { display: flex; justify-content: space-between; align-items: center; }
-  .reset-defaults-modal-header h3 { font-size: 15px; font-weight: 600; color: var(--color-text-main); margin: 0; }
-  .reset-defaults-modal-body { display: flex; flex-direction: column; gap: 14px; }
-  .reset-defaults-desc { margin: 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
-  .reset-defaults-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .reset-defaults-head,
-  .reset-defaults-row { display: grid; grid-template-columns: 108px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; }
-  .reset-defaults-head { color: var(--color-text-muted); font-size: 11px; }
-  .reset-defaults-row { padding: 7px 0; border-top: 1px solid var(--border-color); }
-  .reset-defaults-label { color: var(--color-text-main); font-size: 11px; white-space: nowrap; }
-  .reset-defaults-value { min-width: 0; color: var(--color-text-muted); font-size: 11px; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .reset-defaults-modal-footer { display: flex; justify-content: flex-end; gap: 12px; }
 
 </style>

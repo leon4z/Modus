@@ -658,10 +658,10 @@ fn workbuddy_ai_requires_its_own_account_evidence_and_rechecks_before_writing() 
     let ai_cache = ".workbuddy-ai/storage/skeleton/account-snapshot.json";
     put(home, ai_cache, &snapshot);
     put(home, ".workbuddy-ai/auth/workbuddy-desktop.info", "");
-    assert_eq!(workbuddy::default_soul(&root), None);
+    assert_eq!(workbuddy::default_soul(&root, &root), None);
     put(home, AI_SESSION, "");
     put(home, ai_cache, &snapshot);
-    assert_eq!(workbuddy::default_soul(&root).as_deref(), Some(soul.as_path()));
+    assert_eq!(workbuddy::default_soul(&root, &root).as_deref(), Some(soul.as_path()));
     let registry = ToolRegistry::for_config_test(workbuddy_ai::create(home), true);
     let mut config = super::app_config::AppConfig::default();
     config.managed_tools = vec!["workbuddy-ai".to_owned()];
@@ -673,10 +673,10 @@ fn workbuddy_ai_requires_its_own_account_evidence_and_rechecks_before_writing() 
         &registry, "workbuddy-ai", soul.to_str().unwrap(), Operation::Inject, "", config,
     ).unwrap();
     put(home, &format!("{AI_SESSION}.logged-out"), "");
-    assert_eq!(workbuddy::default_soul(&root), None);
+    assert_eq!(workbuddy::default_soul(&root, &root), None);
     assert!(preview::apply_injection(change, "workbuddy-ai").is_err());
     fs::remove_file(home.join(ai_cache)).unwrap();
-    assert_eq!(workbuddy::default_soul(&root), Some(root.join("SOUL.md")));
+    assert_eq!(workbuddy::default_soul(&root, &root), Some(root.join("SOUL.md")));
     assert_eq!(fs::read_to_string(soul).unwrap(), "before");
     assert_eq!(fs::read_to_string(domestic).unwrap(), "other");
 }
@@ -796,7 +796,7 @@ fn workbuddy_session_refresh_keeps_the_snapshot_account_for_both_editions() {
         };
 
         update_account(None);
-        assert_eq!(workbuddy::default_soul(&root).as_ref(), Some(&personal), "{id}");
+        assert_eq!(workbuddy::default_soul(&root, &root).as_ref(), Some(&personal), "{id}");
         assert!(!personal.exists());
         let adapter = if id == "workbuddy-ai" {
             workbuddy_ai::create(home)
@@ -829,13 +829,13 @@ fn workbuddy_session_refresh_keeps_the_snapshot_account_for_both_editions() {
         fs::create_dir_all(team.parent().unwrap()).unwrap();
         fs::write(&team, "team").unwrap();
         update_account(Some("org"));
-        assert_eq!(workbuddy::default_soul(&root).as_ref(), Some(&team), "{id}");
+        assert_eq!(workbuddy::default_soul(&root, &root).as_ref(), Some(&team), "{id}");
         assert!(preview::apply_injection(old, id).is_err());
         assert!(!personal.exists());
         preview::apply_injection(review(&team), id).unwrap();
         assert!(fs::read_to_string(&team).unwrap().contains("hello"));
         fs::remove_file(home.join(session)).unwrap();
-        assert_eq!(workbuddy::default_soul(&root), None, "{id}");
+        assert_eq!(workbuddy::default_soul(&root, &root), None, "{id}");
     }
 }
 
@@ -856,20 +856,20 @@ fn workbuddy_rejects_unsafe_sessions_and_conflicting_logout_for_both_editions() 
         );
         let login = home.join(session);
         fs::create_dir_all(&login).unwrap();
-        assert_eq!(workbuddy::default_soul(&root), None, "{id}");
+        assert_eq!(workbuddy::default_soul(&root, &root), None, "{id}");
         fs::remove_dir(&login).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
             symlink(&cache, &login).unwrap();
-            assert_eq!(workbuddy::default_soul(&root), None, "{id}");
+            assert_eq!(workbuddy::default_soul(&root, &root), None, "{id}");
             fs::remove_file(&login).unwrap();
             let auth = login.parent().unwrap();
             let moved = auth.with_extension("moved");
             fs::rename(auth, &moved).unwrap();
             symlink(&moved, auth).unwrap();
             put(home, session, "");
-            assert_eq!(workbuddy::default_soul(&root), None, "{id}");
+            assert_eq!(workbuddy::default_soul(&root, &root), None, "{id}");
             fs::remove_file(auth).unwrap();
             fs::rename(moved, auth).unwrap();
         }
@@ -880,7 +880,7 @@ fn workbuddy_rejects_unsafe_sessions_and_conflicting_logout_for_both_editions() 
             .unwrap()
             .set_modified(time + std::time::Duration::from_secs(1))
             .unwrap();
-        assert_eq!(workbuddy::default_soul(&root), None, "{id}");
+        assert_eq!(workbuddy::default_soul(&root, &root), None, "{id}");
     }
 }
 
@@ -892,32 +892,32 @@ fn workbuddy_does_not_guess_from_stale_partial_or_unsafe_state() {
     put(h, ".workbuddy/SOUL.md", "device");
     let account = root.join("user-a-b-personal");
     let cache = workbuddy_snapshot(h, None);
-    assert_eq!(workbuddy::default_soul(&root), None);
+    assert_eq!(workbuddy::default_soul(&root, &root), None);
     fs::create_dir(&account).unwrap();
     let soul = account.join("SOUL.md");
-    assert_eq!(workbuddy::default_soul(&root), Some(soul.clone()));
+    assert_eq!(workbuddy::default_soul(&root, &root), Some(soul.clone()));
     let mut stale: serde_json::Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
     stale["primary"]["savedAt"] = 0.into();
     for invalid in ["{".to_owned(), " ".repeat(4097), stale.to_string()] {
         fs::write(&cache, invalid).unwrap();
-        assert_eq!(workbuddy::default_soul(&root), None);
+        assert_eq!(workbuddy::default_soul(&root, &root), None);
     }
     for tenant in ["../../personal", "org-personal", "-org"] {
         if !tenant.contains('/') {
             fs::create_dir(root.join(format!("user-a-b-{tenant}"))).unwrap();
         }
         workbuddy_snapshot(h, Some(tenant));
-        assert_eq!(workbuddy::default_soul(&root), None);
+        assert_eq!(workbuddy::default_soul(&root, &root), None);
     }
     fs::create_dir(root.join("user-a-b-org")).unwrap();
     workbuddy_snapshot(h, Some("org"));
     let mut mixed: serde_json::Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
     mixed["primary"]["type"] = "personal".into();
     fs::write(&cache, mixed.to_string()).unwrap();
-    assert_eq!(workbuddy::default_soul(&root), None);
+    assert_eq!(workbuddy::default_soul(&root, &root), None);
     workbuddy_snapshot(h, None);
     let marker = put(h, ".workbuddy/auth/workbuddy-desktop.info.logged-out", "");
-    assert_eq!(workbuddy::default_soul(&root), None);
+    assert_eq!(workbuddy::default_soul(&root, &root), None);
     fs::remove_file(&cache).unwrap();
     fs::remove_file(marker).unwrap();
     workbuddy_snapshot(h, None);
@@ -925,11 +925,11 @@ fn workbuddy_does_not_guess_from_stale_partial_or_unsafe_state() {
     {
         use std::os::unix::fs::symlink;
         symlink(root.join("SOUL.md"), &soul).unwrap();
-        assert_eq!(workbuddy::default_soul(&root), None);
+        assert_eq!(workbuddy::default_soul(&root, &root), None);
         fs::remove_file(soul).unwrap();
         fs::rename(&cache, h.join("linked")).unwrap();
         symlink(h.join("linked"), cache).unwrap();
-        assert_eq!(workbuddy::default_soul(&root), None);
+        assert_eq!(workbuddy::default_soul(&root, &root), None);
     }
 }
 
@@ -948,7 +948,7 @@ fn activating_an_account_with_only_soul_expires_the_device_save_preview() {
             put(h, AI_SESSION, "");
             put(h, ".workbuddy-ai/storage/skeleton/account-snapshot.json", &fs::read_to_string(cache).unwrap());
         }
-        assert_eq!(workbuddy::default_soul(device.parent().unwrap()), Some(account));
+        assert_eq!({ let root = device.parent().unwrap(); workbuddy::default_soul(root, root) }, Some(account));
         assert!(preview::verify(&registry, id, path, Operation::Save, "draft", &change.revision).is_err(), "{id}");
         assert_eq!(fs::read_to_string(device).unwrap(), "device");
     }

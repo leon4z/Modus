@@ -3,7 +3,6 @@
 use super::*;
 use crate::adapters::skills::ConfigEntry;
 use crate::adapters::{DetectedTool, ToolRegistry};
-use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use tauri::State;
 
@@ -78,48 +77,20 @@ pub fn get_dashboard(registry: State<'_, Mutex<ToolRegistry>>) -> DashboardData 
     get_dashboard_domain(&registry)
 }
 
-#[tauri::command]
-pub fn get_tool_paths() -> HashMap<String, app_config::ToolPaths> {
-    get_tool_paths_domain()
-}
-
-#[tauri::command]
-pub fn get_tool_capability_overrides() -> HashMap<String, app_config::ToolCapabilityOverrides> {
-    get_tool_capability_overrides_domain()
-}
-
-#[tauri::command]
-pub fn set_tool_capability_overrides(
+#[tauri::command(async)]
+pub fn set_tool_folder(
+    registry: State<'_, Mutex<ToolRegistry>>,
     tool_id: String,
-    custom_rule_source_type: Option<String>,
-    custom_rule_source_path: Option<String>,
-    custom_global_rule_target: Option<String>,
-    custom_files: Option<BTreeMap<String, String>>,
-    shared_skill_direct_read: Option<bool>,
-) -> Result<(), String> {
-    set_tool_capability_overrides_domain(
-        tool_id,
-        custom_rule_source_type,
-        custom_rule_source_path,
-        custom_global_rule_target,
-        custom_files.unwrap_or_default(),
-        shared_skill_direct_read,
-    )
+    default_folder: String,
+    folder: String,
+) -> Result<FolderContents, String> {
+    let home = crate::platform::env::home_dir();
+    set_tool_folder_domain(&mut registry.lock().unwrap(), &home, &tool_id, &default_folder, &folder)
 }
 
 #[tauri::command(async)]
-pub fn set_tool_path(
-    registry: State<'_, Mutex<ToolRegistry>>,
-    tool_id: String,
-    config_dir: String,
-    skills_dir: String,
-) -> Result<(), String> {
-    set_tool_path_domain(tool_id, config_dir, skills_dir)?;
-    registry
-        .lock()
-        .unwrap()
-        .follow_settings(&crate::platform::env::home_dir(), &app_config::load_config());
-    Ok(())
+pub fn find_folder_sources(folder: String) -> Result<FolderSources, String> {
+    find_folder_sources_domain(&crate::platform::env::home_dir(), &folder)
 }
 
 #[tauri::command]

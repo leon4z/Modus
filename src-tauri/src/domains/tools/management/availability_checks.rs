@@ -72,7 +72,7 @@ fn builtin_tool_policy_pauses_and_restores_windsurf_without_touching_user_data()
         .tool_capability_overrides
         .entry("windsurf".into())
         .or_default()
-        .custom_files.insert("/default/mcp.json".into(), mcp_file.to_string_lossy().into_owned());
+        .custom_global_rule_target = Some(mcp_file.to_string_lossy().into_owned());
     config.default_rules = vec![DefaultRule {
         id: "common_rule".into(),
         name: "test".into(),

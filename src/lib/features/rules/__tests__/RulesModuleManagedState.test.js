@@ -42,7 +42,7 @@ const toolStoreMocks = vi.hoisted(() => ({
 }));
 const toolApiMocks = vi.hoisted(() => ({
   getInjectionTargets: vi.fn(),
-  setToolCapabilityOverrides: vi.fn(),
+  setInjectionTarget: vi.fn(),
 }));
 vi.mock("$lib/features/rules/api/rules.js", () => rulesApiMocks);
 vi.mock("$lib/shared/logging/appLogger.js", () => loggerMocks);
@@ -92,7 +92,7 @@ vi.mock("$lib/features/tools/index.js", async (importOriginal) => {
     detectedTools,
     loadTools: toolStoreMocks.loadTools,
     getInjectionTargets: toolApiMocks.getInjectionTargets,
-    setToolCapabilityOverrides: toolApiMocks.setToolCapabilityOverrides,
+    setInjectionTarget: toolApiMocks.setInjectionTarget,
     getToolName(toolId, toolsList = []) {
       return toolsList.find((tool) => tool.id === toolId)?.name || toolId;
     },
@@ -260,7 +260,7 @@ describe("RulesModule managed state", () => {
     rulesApiMocks.deleteRuleEntry.mockResolvedValue({ deletes: [], changes: [] });
     rulesApiMocks.renameRuleEntry.mockResolvedValue("/codex/rules/renamed.md");
     toolStoreMocks.loadTools.mockResolvedValue(undefined);
-    toolApiMocks.setToolCapabilityOverrides.mockResolvedValue(true);
+    toolApiMocks.setInjectionTarget.mockResolvedValue(true);
     loggerMocks.logAppEvent.mockResolvedValue(undefined);
   });
 
@@ -2264,10 +2264,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Set as Global Rule file" }));
 
     await waitFor(() => {
-      expect(toolApiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("codex", {
-        customGlobalRuleTarget: "/codex/rules/team.md",
-        sharedSkillDirectRead: null,
-      });
+      expect(toolApiMocks.setInjectionTarget).toHaveBeenCalledWith("codex", "/codex/rules/team.md");
       expect(toolStoreMocks.loadTools).toHaveBeenCalled();
       expect(screen.getByText("Set as Global Rule file.")).toBeInTheDocument();
     });
@@ -2279,10 +2276,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Set as Global Rule file" }));
 
     await waitFor(() => {
-      expect(toolApiMocks.setToolCapabilityOverrides).toHaveBeenLastCalledWith("codex", {
-        customGlobalRuleTarget: null,
-        sharedSkillDirectRead: null,
-      });
+      expect(toolApiMocks.setInjectionTarget).toHaveBeenLastCalledWith("codex", "");
     });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /AGENTS\.md.*Injection target/ })).toBeInTheDocument();
@@ -2413,10 +2407,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Set as Global Rule file" }));
 
     await waitFor(() => {
-      expect(toolApiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("openclaw", {
-        customGlobalRuleTarget: null,
-        sharedSkillDirectRead: null,
-      });
+      expect(toolApiMocks.setInjectionTarget).toHaveBeenCalledWith("openclaw", "");
     });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /AGENTS\.md.*Injection target/ })).toBeInTheDocument();
@@ -3700,10 +3691,31 @@ describe("RulesModule managed state", () => {
     const file = await screen.findByRole("button", { name: "SOUL.md" });
     await fireEvent.contextMenu(file, { clientX: 120, clientY: 150 });
     await user.click(screen.getByRole("button", { name: "Set as Global Rule file" }));
-    expect(toolApiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("workbuddy", {
-      customGlobalRuleTarget: personal, sharedSkillDirectRead: null,
-    });
+    expect(toolApiMocks.setInjectionTarget).toHaveBeenCalledWith("workbuddy", personal);
     expect(rulesApiMocks.writeRule).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the default Global Rule file of a built-in agent only", async () => {
+    const user = userEvent.setup();
+    managedRulesStateResponse = cleanState;
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("workbuddy");
+    const chosen = "/Users/visual/.workbuddy/SOUL.md";
+    const tool = {
+      id: "workbuddy", name: "WorkBuddy", detected: true, certified_global_rule_target: "/Users/visual/.workbuddy/user-123-personal/SOUL.md",
+      rule_sources: [{ path: chosen, label: "SOUL.md", content: "Text" }],
+      capabilities: [{ id: "user-configured-global-rule-target", kind: "rule", scope: "global", access: "writable",
+        format: "markdown", source_path: chosen, source_confidence: "user_configured" }],
+    };
+    toolStores.tools.set([tool]);
+    render(RulesModule);
+    const open = async () => fireEvent.contextMenu(await screen.findByRole("button", { name: /^SOUL\.md/ }), { clientX: 120, clientY: 150 });
+    await open();
+    expect(screen.queryByRole("button", { name: "Use the default Global Rule file" })).toBeNull();
+    toolStores.tools.set([{ ...tool, folders: [{ default_path: "/Users/visual/.workbuddy" }] }]);
+    await open();
+    await user.click(await screen.findByRole("button", { name: "Use the default Global Rule file" }));
+    expect(toolApiMocks.setInjectionTarget).toHaveBeenCalledWith("workbuddy", "");
   });
 
   it("keeps another file and an unsaved draft open during WorkBuddy account changes", async () => {

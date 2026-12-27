@@ -2,7 +2,9 @@
 //! command add or remove them. Modus never writes the plugin files itself.
 use super::link::{self, Link};
 use super::{archive, cache::Cache, fetch};
-use crate::platform::{env::home_dir, programs};
+use crate::platform::{
+    config::load_config, env::home_dir, programs, tool_adapters::Folders,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +43,27 @@ impl Agent {
         }
     }
 
+    /// The variable that names the agent's folder, and its built-in location.
+    fn folder(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Claude => ("claude-code", "CLAUDE_CONFIG_DIR", ".claude"),
+            Self::Codex => ("codex", "CODEX_HOME", ".codex"),
+        }
+    }
+
+    /// The agent's folder, and the variable to set when Settings moved it. While the chosen
+    /// folder is gone there is nothing to change, and the agent would create it again.
+    fn dir(self) -> Result<Dir, String> {
+        let (id, variable, default) = self.folder();
+        let home = home_dir();
+        let default = home.join(default);
+        let path = Folders::saved(&home, &load_config(), id)
+            .usable(&default)
+            .ok_or("unknown_state")?;
+        let variable = (path != default).then_some(variable);
+        Ok(Dir { path, variable })
+    }
+
     fn program(self) -> Option<PathBuf> {
         match self {
             Self::Claude => programs::find("claude"),
@@ -51,6 +74,11 @@ impl Agent {
             }),
         }
     }
+}
+
+struct Dir {
+    path: PathBuf,
+    variable: Option<&'static str>,
 }
 
 struct Market {
@@ -102,9 +130,7 @@ fn offered(row: &Value) -> bool {
 
 async fn claude_market() -> Result<Market, String> {
     static DOWNLOADED: Mutex<Option<Vec<Value>>> = Mutex::new(None);
-    let root = home_dir()
-        .join(".claude/plugins/marketplaces")
-        .join(CLAUDE_MARKET);
+    let root = Agent::Claude.dir()?.path.join("plugins/marketplaces").join(CLAUDE_MARKET);
     let own = json(&root.join(".claude-plugin/marketplace.json")).and_then(|list| rows(&list));
     let (root, rows) = match own {
         Some(rows) => (Some(root), rows),
@@ -132,7 +158,7 @@ async fn claude_market() -> Result<Market, String> {
 
 fn codex_market(program: &Path) -> Result<Market, String> {
     let args = ["plugin", "marketplace", "list", "--json"].map(String::from);
-    let answer = run(program, &args, LONGEST_QUESTION)?;
+    let answer = run(program, &args, Some(&Agent::Codex.dir()?), LONGEST_QUESTION)?;
     let answer: Value = serde_json::from_str(&answer.stdout).map_err(|_| "no_list")?;
     let markets = answer.get("marketplaces").and_then(Value::as_array);
     let found = markets.into_iter().flatten().find_map(|market| {
@@ -186,7 +212,7 @@ struct Installed {
 }
 
 impl Installed {
-    fn read(agent: Agent, home: &Path, market: &str) -> Result<Self, String> {
+    fn read(agent: Agent, dir: &Path, market: &str) -> Result<Self, String> {
         let mut found = Self {
             own: BTreeSet::new(),
             account: BTreeSet::new(),
@@ -194,7 +220,7 @@ impl Installed {
         let ending = format!("@{market}");
         match agent {
             Agent::Claude => {
-                let file = record(&home.join(".claude/plugins/installed_plugins.json"))?
+                let file = record(&dir.join("plugins/installed_plugins.json"))?
                     .map(|text| serde_json::from_str::<Value>(&text))
                     .transpose()
                     .map_err(|_| "unknown_state")?;
@@ -212,7 +238,7 @@ impl Installed {
                     .collect();
             }
             Agent::Codex => {
-                let config = record(&home.join(".codex/config.toml"))?
+                let config = record(&dir.join("config.toml"))?
                     .map(|text| text.parse::<toml::Table>())
                     .transpose()
                     .map_err(|_| "unknown_state")?;
@@ -225,8 +251,8 @@ impl Installed {
                     .filter_map(|(id, _)| Some(id.strip_suffix(&ending)?.to_string()))
                     .collect();
                 // Only its presence matters. The file holds credentials and is never read.
-                if home.join(".codex/auth.json").is_file() {
-                    let folder = home.join(".codex/plugins/cache").join(CODEX_ACCOUNT);
+                if dir.join("auth.json").is_file() {
+                    let folder = dir.join("plugins/cache").join(CODEX_ACCOUNT);
                     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
                     found.account = entries
                         .filter_map(|entry| entry.file_name().into_string().ok())
@@ -341,7 +367,7 @@ pub async fn discover_plugins(agent: String) -> Result<Plugins, String> {
     let agent = Agent::parse(&agent)?;
     let market = market(agent).await?;
     blocking(move || {
-        let installed = Installed::read(agent, &home_dir(), &market.name)?;
+        let installed = Installed::read(agent, &agent.dir()?.path, &market.name)?;
         let plugins = market
             .rows
             .iter()
@@ -578,13 +604,22 @@ struct Answer {
     all: String,
 }
 
-fn run(program: &Path, args: &[String], limit: Duration) -> Result<Answer, String> {
+fn run(
+    program: &Path,
+    args: &[String],
+    dir: Option<&Dir>,
+    limit: Duration,
+) -> Result<Answer, String> {
     let mut child = Command::new(program)
         .args(args)
         .env("PATH", programs::search_path())
         // Nobody could answer a question about a password.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("NO_COLOR", "1")
+        // Modus reads the folder chosen in Settings, whatever it was started with.
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .envs(dir.and_then(|dir| Some((dir.variable?, &dir.path))))
         .current_dir(home_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -649,11 +684,11 @@ fn readable(text: &str) -> String {
     plain.chars().skip(start).collect()
 }
 
-fn arguments(agent: Agent, home: &Path, market: &str, name: &str, add: bool) -> Vec<String> {
+fn arguments(agent: Agent, dir: &Path, market: &str, name: &str, add: bool) -> Vec<String> {
     let id = format!("{name}@{market}");
     let words: Vec<&str> = match (agent, add) {
         (Agent::Claude, true) => {
-            let known = json(&home.join(".claude/plugins/known_marketplaces.json"));
+            let known = json(&dir.join("plugins/known_marketplaces.json"));
             if known.is_some_and(|known| known.get(CLAUDE_MARKET).is_some()) {
                 vec!["plugin", "install", &id]
             } else {
@@ -683,8 +718,12 @@ pub async fn discover_plugin_command(
     } else {
         "codex"
     };
-    let args = arguments(kind, &home_dir(), &market.name, &name, add);
-    Ok(format!("{program} {}", args.join(" ")))
+    let dir = kind.dir()?;
+    let args = arguments(kind, &dir.path, &market.name, &name, add);
+    let folder = dir.variable.map(|variable| {
+        format!("{variable}='{}' ", dir.path.to_string_lossy().replace('\'', "'\\''"))
+    });
+    Ok(format!("{}{program} {}", folder.unwrap_or_default(), args.join(" ")))
 }
 
 #[derive(Serialize)]
@@ -705,10 +744,10 @@ pub async fn discover_plugin_change(
     row(&market, &name)?;
     blocking(move || {
         let program = agent.program().ok_or("no_program")?;
-        let home = home_dir();
-        let args = arguments(agent, &home, &market.name, &name, add);
-        let answer = run(&program, &args, LONGEST_RUN)?;
-        let installed = Installed::read(agent, &home, &market.name)?;
+        let dir = agent.dir()?;
+        let args = arguments(agent, &dir.path, &market.name, &name, add);
+        let answer = run(&program, &args, Some(&dir), LONGEST_RUN)?;
+        let installed = Installed::read(agent, &dir.path, &market.name)?;
         // The agent's own records decide, not only what the command says.
         let done = installed.own.contains(&name) == add;
         Ok(Outcome {
@@ -825,7 +864,7 @@ mod tests {
             ".claude/plugins/installed_plugins.json",
             r#"{"plugins":{"a@m":[{"scope":"user"}],"b@m":[{"scope":"project"}],"c@n":[{"scope":"user"}]}}"#,
         );
-        let claude = Installed::read(Agent::Claude, home.path(), "m").unwrap();
+        let claude = Installed::read(Agent::Claude, &home.path().join(".claude"), "m").unwrap();
         assert_eq!(
             ["a", "b", "c"].map(|name| claude.state(name)),
             [State::Yes, State::No, State::No]
@@ -833,19 +872,19 @@ mod tests {
         write(".codex/config.toml", "[plugins.\"a@m\"]\nenabled = true\n");
         write(".codex/plugins/cache/openai-curated-remote/b/1/x", "");
         let state = || {
-            let found = Installed::read(Agent::Codex, home.path(), "m");
+            let found = Installed::read(Agent::Codex, &home.path().join(".codex"), "m");
             found.unwrap().state("b")
         };
         assert_eq!(state(), State::No);
         write(".codex/auth.json", "");
         assert_eq!(state(), State::Account);
-        let codex = Installed::read(Agent::Codex, home.path(), "m").unwrap();
+        let codex = Installed::read(Agent::Codex, &home.path().join(".codex"), "m").unwrap();
         assert_eq!(codex.state("a"), State::Yes);
         // Neither installed nor removed can be claimed from a file that makes no sense.
         write(".codex/config.toml", "[plugins");
         write(".claude/plugins/installed_plugins.json", "{");
-        for agent in [Agent::Claude, Agent::Codex] {
-            let found = Installed::read(agent, home.path(), "m");
+        for (agent, dir) in [(Agent::Claude, ".claude"), (Agent::Codex, ".codex")] {
+            let found = Installed::read(agent, &home.path().join(dir), "m");
             assert_eq!(found.err().unwrap(), "unknown_state");
         }
     }
@@ -898,11 +937,12 @@ mod tests {
         let answer = run(
             sh,
             &args("printf '\\033[31mno\\033[0m'; exit 3"),
+            None,
             LONGEST_QUESTION,
         )
         .unwrap();
         assert_eq!((answer.ok, answer.all.as_str()), (false, "no"));
         let limit = Duration::from_millis(200);
-        assert_eq!(run(sh, &args("sleep 5"), limit).err().unwrap(), "too_slow");
+        assert_eq!(run(sh, &args("sleep 5"), None, limit).err().unwrap(), "too_slow");
     }
 }

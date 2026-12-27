@@ -20,7 +20,7 @@ use tauri::State;
 /// a macOS permission prompt.
 #[tauri::command(async)]
 pub fn list_agent_projects() -> Vec<String> {
-    projects::recorded(&env::home_dir())
+    projects::recorded(&env::home_dir(), &crate::platform::config::load_config())
 }
 
 #[tauri::command(async)]
@@ -128,7 +128,7 @@ fn inspect(
             .detect_all()
             .into_iter()
             .find(|tool| tool.id == id && tool.detected);
-        tool.map(|tool| (personal(&registry, &tool), Places::of(&tool)))
+        tool.map(|tool| (personal(&registry, &tool), Places::of(&env::home_dir(), &tool)))
             .unwrap_or_default()
     };
     context(id, project, personal, &places).ok_or_else(|| "unsupported_agent".into())
@@ -216,7 +216,7 @@ pub(crate) struct Overview {
 
 /// `None` for agents whose loading rules Modus does not know.
 pub(crate) fn overview(registry: &ToolRegistry, tool: &DetectedTool) -> Option<Overview> {
-    context(&tool.id, None, personal(registry, tool), &Places::of(tool)).map(summary)
+    context(&tool.id, None, personal(registry, tool), &Places::of(&env::home_dir(), tool)).map(summary)
 }
 
 pub(super) fn summary(context: AgentContext) -> Overview {

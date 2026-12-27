@@ -13,12 +13,6 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
-    create_at(home, None)
-}
-
-/// Rules, Skills and both patches live in one folder. `chosen` is the folder from Settings, for
-/// when the default is wrong. An unusable one lists nothing instead of falling back.
-pub fn create_at(home: &Path, chosen: Option<&str>) -> Box<dyn ToolAdapter> {
     let definition =
         registry::definition("deepseek-harness").expect("DeepSeek Harness catalog definition");
     let enabled = availability::is_available(definition.id);
@@ -27,11 +21,6 @@ pub fn create_at(home: &Path, chosen: Option<&str>) -> Box<dyn ToolAdapter> {
         resolve_home(home, dsh_home_value.as_deref(), ".dsh")
     } else {
         declared_home(home, dsh_home_value.as_deref(), ".dsh")
-    };
-    let default_home = dsh_home.clone();
-    let dsh_home = match chosen {
-        Some(folder) if enabled => resolve_home(home, Some(OsStr::new(folder)), ".dsh"),
-        _ => dsh_home,
     };
     let agents_override = std::env::var_os("DSH_AGENTS_HOME");
     let agents_home = if enabled {
@@ -54,7 +43,6 @@ pub fn create_at(home: &Path, chosen: Option<&str>) -> Box<dyn ToolAdapter> {
         dsh_home.clone().unwrap_or_default(),
         capabilities(dsh_home.as_deref(), agents_home.as_deref()),
     )
-    .with_default_config_dir(default_home.unwrap_or_default())
     .with_mac_app(home, "com.deepseek.dsh", None);
     if let Some(root) = dsh_home {
         adapter = adapter.with_skills_dir(root.join("skills"));

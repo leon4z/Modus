@@ -8,7 +8,7 @@ use super::{
     UnknownReason,
 };
 use crate::adapters::{claude_code::ClaudeCodeAdapter, codex::CodexAdapter, ToolRegistry};
-use crate::platform::config::{default_config, ToolCapabilityOverrides, ToolPaths};
+use crate::platform::config::{default_config, ToolCapabilityOverrides};
 use crate::platform::tool_adapters::ToolAdapter;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -493,7 +493,7 @@ fn recorded_projects_are_listed_once_and_skip_deleted_folders() {
         &format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", at("both")),
     );
     assert_eq!(
-        recorded(&home.root),
+        recorded(&home.root, &Default::default()),
         // Documents is guarded by macOS, so a missing folder there is not checked.
         [at("Documents/unknown"), at("both"), at("claude")]
     );
@@ -1389,88 +1389,58 @@ fn one_project_server_changes_and_the_rest_of_the_file_stays() {
     assert!(text("a.b/app/.zcode/config.json").contains(r#""z": { "command": "y" }"#));
 }
 
-/// What the user filled in under Settings, as the tool registry passes it on.
-fn moved(
-    home: &Home,
-    adapter: Box<dyn ToolAdapter>,
-    set: impl Fn(&dyn Fn(&str) -> Option<String>, &mut ToolCapabilityOverrides, &mut ToolPaths),
-) -> Places {
+/// The folder the user chose under Settings, as the tool registry passes it on.
+fn moved(home: &Home, adapter: Box<dyn ToolAdapter>, moves: &[(&str, &str)], rule: Option<&str>) -> Places {
     let mut config = default_config();
-    let (mut overrides, mut paths) = (ToolCapabilityOverrides::default(), ToolPaths::default());
-    let at = |path: &str| Some(home.root.join(path).to_string_lossy().to_string());
-    set(&at, &mut overrides, &mut paths);
-    let id = adapter.id().to_string();
-    config
-        .tool_capability_overrides
-        .insert(id.clone(), overrides);
-    config.tool_paths.insert(id, paths);
-    let registry = ToolRegistry::for_config_test(adapter, true);
-    Places::of(&registry.detect_all_for_config(&config)[0])
+    config.tool_capability_overrides.insert(adapter.id().to_string(), ToolCapabilityOverrides {
+        custom_global_rule_target: rule.map(|file| home.root.join(file).to_string_lossy().to_string()),
+        ..Default::default()
+    });
+    let registry = ToolRegistry::for_moved_test(adapter, &home.root, moves);
+    Places::of(&home.root, &registry.detect_all_for_config(&config)[0])
 }
 
 #[test]
-fn claude_reads_from_where_the_user_moved_its_files() {
+fn claude_reads_everything_from_the_folder_the_user_chose() {
     let home = Home::new();
-    home.write(".claude/CLAUDE.md", "me")
-        .write(".claude/rules/old.md", "old")
-        .skill(".claude/skills/old")
-        .write(".claude/settings.json", &hook("old"))
-        .write(".claude.json", r#"{"mcpServers":{"old":{"command":"x"}}}"#)
-        .write("new/rules/new.md", "new")
-        .write("new/MINE.md", "mine")
-        .skill("new/skills/new")
-        .write("new/settings.json", &hook("new"))
-        .write("new/mcp.json", r#"{"mcpServers":{"new":{"command":"x"}}}"#)
-        .skill(".agents/skills/common");
-    let seen = |places: &Places| {
-        let shared = home.root.join(".agents/skills");
-        let context = claude_code::inspect(&home.root, &shared, None, places);
-        let names = |items: &[ContextItem]| {
-            let on = items.iter().filter(|item| item.state == LoadState::Active);
-            on.map(|item| item.name.clone()).collect::<Vec<_>>()
-        };
-        let hooks = hooks(&context).into_iter().map(|hook| hook.1.to_string());
-        [
-            names(&context.rules),
-            names(&context.skills),
-            names(&context.mcp),
-            hooks.collect(),
-        ]
+    let plugins = |root: &str| {
+        let folder = home.root.join(format!("{root}/plugins/demo"));
+        format!(r#"{{"plugins":{{"{root}@m":[{{"scope":"user","installPath":"{}"}}]}}}}"#, folder.display())
+    };
+    for root in [".claude", "new"] {
+        let name = root.trim_start_matches('.');
+        home.write(&format!("{root}/CLAUDE.md"), root)
+            .write(&format!("{root}/rules/{name}.md"), name)
+            .skill(&format!("{root}/skills/{name}"))
+            .write(&format!("{root}/commands/{name}-command.md"), name)
+            .write(&format!("{root}/settings.json"), &hook(name))
+            .write(&format!("{root}/plugins/installed_plugins.json"), &plugins(root));
+    }
+    home.write(".claude.json", r#"{"mcpServers":{"old":{"command":"x"}}}"#)
+        .write("new/.claude.json", r#"{"mcpServers":{"new":{"command":"x"}}}"#)
+        .write("MINE.md", "mine");
+    let inspect = |places: &Places| {
+        claude_code::inspect(&home.root, &home.root.join(".agents/skills"), None, places)
     };
     let adapter = || Box::new(ClaudeCodeAdapter::new(home.root.clone()));
-    let untouched = moved(&home, adapter(), |_, _, _| {});
-    let old = seen(&untouched);
-    assert_eq!(old, seen(&Places::default()));
-    assert_eq!(
-        old[..3],
-        [vec!["CLAUDE.md", "old.md"], vec!["old"], vec!["old"]]
-    );
+    let on = |items: &[ContextItem]| {
+        let on = items.iter().filter(|item| item.state == LoadState::Active);
+        on.map(|item| item.name.clone()).collect::<Vec<_>>()
+    };
+    let old = inspect(&moved(&home, adapter(), &[], None));
+    assert_eq!(on(&old.rules), ["CLAUDE.md", "claude.md"]);
+    assert_eq!(on(&old.mcp), ["old"]);
 
-    // One moved item leaves the others where they are.
-    let one = seen(&moved(&home, adapter(), |at, set, _| {
-        set.custom_files.extend(at(".claude.json").zip(at("new/mcp.json")));
-    }));
-    assert_eq!(one[2], ["new"]);
-    assert_eq!([&one[0], &one[1], &one[3]], [&old[0], &old[1], &old[3]]);
-
-    let all = seen(&moved(&home, adapter(), |at, set, paths| {
-        set.custom_global_rule_target = at("new/MINE.md");
-        set.custom_rule_source_path = at("new/rules");
-        set.custom_files.extend(at(".claude.json").zip(at("new/mcp.json")));
-        set.custom_files.extend(at(".claude/settings.json").zip(at("new/settings.json")));
-        set.shared_skill_direct_read = Some(true);
-        paths.skills_dir = at("new/skills").unwrap();
-    }));
-    assert_eq!(
-        all[..3],
-        [
-            vec!["CLAUDE.md", "MINE.md", "new.md"],
-            vec!["new", "common"],
-            vec!["new"]
-        ]
-    );
-    assert_ne!(all[3], old[3]);
-    assert_eq!(all[3].len(), 1);
+    let new = inspect(&moved(&home, adapter(), &[(".claude", "new")], Some("MINE.md")));
+    assert_eq!(on(&new.rules), ["CLAUDE.md", "MINE.md", "new.md"]);
+    assert_eq!(on(&new.mcp), ["new"]);
+    assert!(on(&new.skills).iter().all(|name| name.starts_with("new")), "{:?}", on(&new.skills));
+    assert_eq!(on(&new.skills).len(), 2);
+    assert_eq!(hooks(&new), [runs("Stop", "new", ON)]);
+    let old_folder = home.root.join(".claude").to_string_lossy().to_string();
+    for item in new.rules.iter().chain(&new.skills).chain(&new.mcp) {
+        assert!(!item.path.starts_with(&old_folder), "{}", item.path);
+    }
 }
 
 #[test]
@@ -1479,9 +1449,8 @@ fn opencode_plugins_follow_its_folder() {
     home.write(".config/opencode/plugins/old.ts", "")
         .write("new/plugins/new.ts", "")
         .write("new/opencode.json", r#"{"plugins":["@me/demo"]}"#);
-    let folder = home.root.join("new").to_string_lossy().to_string();
-    let adapter = crate::adapters::opencode::create_at(&home.root, Some(&folder));
-    let places = moved(&home, adapter, |_, _, paths| paths.config_dir = folder.clone());
+    let adapter = crate::adapters::opencode::create(&home.root);
+    let places = moved(&home, adapter, &[(".config/opencode", "new")], None);
     let profile = profiles::profile("opencode").unwrap();
     let scene = Scene::new(&home.root, profile, None, &places);
     let context = general::inspect(&scene, &home.root.join(".agents/skills"), Personal::default());
@@ -1489,56 +1458,44 @@ fn opencode_plugins_follow_its_folder() {
 }
 
 #[test]
-fn codex_reads_from_where_the_user_moved_its_files() {
+fn codex_reads_everything_from_the_folder_the_user_chose() {
     let home = Home::new();
     home.write(".codex/AGENTS.md", "me")
         .skill(".codex/skills/old")
         .write(".codex/config.toml", "[mcp_servers.old]\ncommand = 'x'\n")
-        .write("new/rules/new.md", "new")
+        .write("new/AGENTS.md", "new")
+        .write("new/MINE.md", "mine")
         .skill("new/skills/new")
         .write("new/config.toml", "[mcp_servers.new]\ncommand = 'x'\n")
+        .write("new/hooks.json", &hook("new"))
         .skill(".agents/skills/common");
     let inspect = |places: &Places| {
         codex::inspect(&home.root, &home.root.join(".agents/skills"), None, places)
     };
     let adapter = || Box::new(CodexAdapter::new(home.root.clone()));
-    let context = inspect(&moved(&home, adapter(), |at, set, paths| {
-        set.custom_rule_source_path = at("new/rules");
-        set.custom_files.extend(at(".codex/config.toml").zip(at("new/config.toml")));
-        set.shared_skill_direct_read = Some(false);
-        paths.skills_dir = at("new/skills").unwrap();
-    }));
-    assert_eq!(
-        names(&context.rules),
-        [is("AGENTS.md", ON), is("new.md", ON)]
-    );
-    for (target, count) in [("new/rules/new.md", 2), (".codex/AGENTS.md", 1)] {
-        let context = inspect(&moved(&home, adapter(), |at, set, _| {
-            set.custom_global_rule_target = at(target);
-        }));
+    let context = inspect(&moved(&home, adapter(), &[(".codex", "new")], None));
+    assert_eq!(names(&context.rules), [is("AGENTS.md", ON)]);
+    assert!(context.rules[0].path.ends_with("/new/AGENTS.md"));
+    assert_eq!(names(&context.skills), [is("common", ON), is("new", ON)]);
+    assert_eq!(names(&context.mcp), [is("new", ON)]);
+    assert_eq!(context.hooks.as_ref().map(Vec::len), Some(1));
+    for (target, count) in [("new/MINE.md", 2), ("new/AGENTS.md", 1)] {
+        let context = inspect(&moved(&home, adapter(), &[(".codex", "new")], Some(target)));
         assert_eq!(context.rules.len(), count, "{target}");
     }
-    assert_eq!(
-        names(&context.skills),
-        [is("new", ON), is("common", off(Reason::SharedNotRead))]
-    );
-    assert_eq!(names(&context.mcp), [is("new", ON)]);
 
-    let context = inspect(&moved(&home, adapter(), |_, _, _| {}));
+    let context = inspect(&moved(&home, adapter(), &[], None));
     assert_eq!(names(&context.mcp), [is("old", ON)]);
-    // Shared skills are on by default.
     assert_eq!(names(&context.skills), [is("common", ON), is("old", ON)]);
 }
 
 #[test]
-fn hooks_follow_a_settings_file_the_user_moved() {
+fn hooks_follow_the_folder_the_user_chose() {
     let home = Home::new();
     home.write(".copilot/settings.json", &hook("old"))
         .write("new/settings.json", &hook("new"));
     let adapter = crate::adapters::github_copilot::create(&home.root);
-    let places = moved(&home, adapter, |at, set, _| {
-        set.custom_files.extend(at(".copilot/settings.json").zip(at("new/settings.json")));
-    });
+    let places = moved(&home, adapter, &[(".copilot", "new")], None);
     let profile = profiles::profile("github-copilot").unwrap();
     let scene = Scene::new(&home.root, profile, None, &places);
     let shared = home.root.join(".agents/skills");

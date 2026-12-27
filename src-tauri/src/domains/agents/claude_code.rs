@@ -33,7 +33,7 @@ pub(super) fn inspect(
         used: plugins,
         unused,
         summaries,
-    } = plugins(home, project, &settings);
+    } = plugins(home, project, &settings, places);
     context.plugins = Some(summaries);
     context.hooks = Some(hooks(home, project, &settings, &plugins));
     skills(
@@ -45,11 +45,11 @@ pub(super) fn inspect(
         places,
         &mut context,
     );
-    mcp(home, project, &settings, &plugins, &mut context);
+    mcp(project, &settings, &plugins, &mut context);
     if !unused.is_empty() {
         let mut found = AgentContext::default();
         skills(home, shared, None, &settings, &unused, places, &mut found);
-        mcp(home, None, &settings, &unused, &mut found);
+        mcp(None, &settings, &unused, &mut found);
         context.add_unused(found);
     }
     if Path::new(MANAGED_DIR).exists() {
@@ -72,7 +72,7 @@ struct Settings {
     local: Value,
     /// The user's own servers, from `~/.claude.json` unless they moved them.
     servers: Value,
-    servers_path: PathBuf,
+    state_path: PathBuf,
     record: Value,
     /// The name `record` has among the projects.
     record_key: String,
@@ -106,7 +106,7 @@ impl Settings {
             Section::Mcp,
             Section::Hooks,
         ];
-        let user_path = places.file(home.join(".claude/settings.json"));
+        let user_path = places.at(home.join(".claude/settings.json"));
         let user = read(user_path.clone(), &all);
         let mut inside = |name: &str| match project {
             Some(project) if project.cwd != home => read(project.cwd.join(name), &all),
@@ -114,14 +114,8 @@ impl Settings {
         };
         let shared = inside(".claude/settings.json");
         let local = inside(".claude/settings.local.json");
-        let state_path = home.join(".claude.json");
+        let state_path = places.at(home.join(".claude.json"));
         let state = read(state_path.clone(), &[Section::Mcp]);
-        let servers_path = places.file(state_path.clone());
-        let servers = if servers_path == state_path {
-            state.clone()
-        } else {
-            read(servers_path.clone(), &[Section::Mcp])
-        };
         let (record_key, record) = project
             .into_iter()
             .flat_map(Project::keys)
@@ -135,8 +129,8 @@ impl Settings {
             user_path,
             project: shared,
             local,
-            servers,
-            servers_path,
+            servers: state,
+            state_path,
             record,
             record_key,
         }
@@ -358,14 +352,12 @@ fn rules(
         seen: HashSet::new(),
         items: vec![],
     };
-    let personal = home.join(".claude");
+    let personal = places.at(home.join(".claude"));
     reader.add(&personal.join("CLAUDE.md"), Origin::Personal, IMPORT_DEPTH);
     if let Some(file) = &places.rule_file {
         reader.add(file, Origin::Personal, IMPORT_DEPTH);
     }
-    let folder = places.rule_folder.clone();
-    let folder = folder.unwrap_or_else(|| personal.join("rules"));
-    reader.add_directory(&folder, Origin::Personal);
+    reader.add_directory(&personal.join("rules"), Origin::Personal);
 
     if let Some(project) = project {
         let mut folders = project.upward();
@@ -429,8 +421,13 @@ struct Plugins {
     summaries: Vec<PluginSummary>,
 }
 
-fn plugins(home: &Path, project: Option<&Project>, settings: &Settings) -> Plugins {
-    let installed = json(&home.join(".claude/plugins/installed_plugins.json"))
+fn plugins(
+    home: &Path,
+    project: Option<&Project>,
+    settings: &Settings,
+    places: &Places,
+) -> Plugins {
+    let installed = json(&places.at(home.join(".claude/plugins/installed_plugins.json")))
         .ok()
         .flatten()
         .unwrap_or(Value::Null);
@@ -685,13 +682,13 @@ fn skills(
     let folders: Vec<&Path> = folders.into_iter().filter(|dir| *dir != home).collect();
     let origin = |dir: &Path| project.map_or(Origin::Project, |project| project.origin(dir));
 
-    let own = places.skills(&home.join(".claude/skills"));
+    let own = places.at(home.join(".claude/skills"));
     skills.add_directory(&own, Origin::Personal);
     for dir in &folders {
         skills.add_directory(&dir.join(".claude/skills"), origin(dir));
     }
     // A skill wins over a command file with the same name.
-    skills.add_commands(&home.join(".claude/commands"), Origin::Personal);
+    skills.add_commands(&places.at(home.join(".claude/commands")), Origin::Personal);
     for dir in &folders {
         skills.add_commands(&dir.join(".claude/commands"), origin(dir));
     }
@@ -806,13 +803,12 @@ fn endpoint(server: &Value) -> Option<String> {
 }
 
 fn mcp(
-    home: &Path,
     project: Option<&Project>,
     settings: &Settings,
     plugins: &[Plugin],
     context: &mut AgentContext,
 ) {
-    let state_path = home.join(".claude.json");
+    let state_path = &settings.state_path;
     let turned_off = strings(settings.record.get("disabledMcpServers"));
     let mut names = HashSet::new();
     let mut endpoints = HashSet::new();
@@ -820,7 +816,7 @@ fn mcp(
     let mut add =
         |name: &str, server: &Value, path: &Path, origin: Origin, gate: Option<Reason>| {
             let entry = item(name, path, origin).defined(server);
-            let entry = if origin == Origin::Project && path == state_path {
+            let entry = if origin == Origin::Project && path == state_path.as_path() {
                 entry.listed_at(["projects", &settings.record_key, "mcpServers"])
             } else {
                 entry.listed_at(["mcpServers"])
@@ -838,7 +834,7 @@ fn mcp(
         };
 
     for (name, server) in servers(settings.record.get("mcpServers")) {
-        add(&name, &server, &state_path, Origin::Project, None);
+        add(&name, &server, state_path, Origin::Project, None);
     }
     if let Some(project) = project {
         let approvals = Approvals::new(settings);
@@ -872,7 +868,7 @@ fn mcp(
         add(
             &name,
             &server,
-            &settings.servers_path,
+            &settings.state_path,
             Origin::Personal,
             None,
         );

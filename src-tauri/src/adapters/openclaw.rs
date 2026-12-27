@@ -6,7 +6,7 @@ use super::{
 use crate::platform::tool_adapters::declared::{
     directory_diagnostics, existing_rule, file_diagnostics, write_registered_rule,
 };
-use crate::platform::tool_adapters::{command_exists, MacAppInventory, ToolPresence};
+use crate::platform::tool_adapters::{command_exists, Folders, MacAppInventory, ToolPresence};
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityActionEvidence,
     ToolCapabilityFormat, ToolCapabilityScope, ToolCapabilitySourceConfidence,
@@ -19,6 +19,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub struct OpenClawAdapter {
     home: PathBuf,
+    folders: Folders,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +31,7 @@ struct OpenClawWorkspaceBinding {
 
 impl OpenClawAdapter {
     pub fn new(home: PathBuf) -> Self {
-        Self { home }
+        Self { home, folders: Folders::default() }
     }
 
     fn definition(&self) -> &'static ToolDefinition {
@@ -735,7 +736,15 @@ impl ToolAdapter for OpenClawAdapter {
     }
 
     fn config_dir(&self) -> PathBuf {
+        self.folders.path(&self.default_config_dir())
+    }
+
+    fn default_config_dir(&self) -> PathBuf {
         self.definition().config_dir.resolve_path(&self.home)
+    }
+
+    fn follow_folders(&mut self, folders: Folders) {
+        self.folders = folders;
     }
 
     fn detect(&self) -> bool {
@@ -761,7 +770,7 @@ impl ToolAdapter for OpenClawAdapter {
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
-        Some(self.home.join(".openclaw/skills"))
+        Some(self.folders.usable(&self.default_config_dir())?.join("skills"))
     }
 
     fn supports_generic_skills(&self) -> bool {
@@ -773,6 +782,9 @@ impl ToolAdapter for OpenClawAdapter {
     }
 
     fn capabilities(&self) -> Vec<ToolCapability> {
+        let Some(root) = self.folders.usable(&self.default_config_dir()) else {
+            return vec![];
+        };
         let workspace_dirs = self.workspace_rule_dirs();
         let mut capabilities = vec![];
         for (name, path) in workspace_dirs {
@@ -804,7 +816,7 @@ impl ToolAdapter for OpenClawAdapter {
             ));
         }
         let workspace_dir = self.configured_workspaces(&mut capabilities).filter(|dir| {
-            *dir == self.config_dir().join("workspace")
+            *dir == root.join("workspace")
                 && dir.is_dir()
                 && !dir.is_symlink()
                 && !dir.join("AGENTS.md").is_dir()
@@ -840,7 +852,7 @@ impl ToolAdapter for OpenClawAdapter {
             ));
         }
 
-        let skills_dir = self.home.join(".openclaw/skills");
+        let skills_dir = root.join("skills");
         capabilities.push(capability(
             "dedicated-skills",
             ToolCapabilityKind::Skill,
@@ -890,7 +902,7 @@ impl ToolAdapter for OpenClawAdapter {
                 ],
             ),
         ));
-        let config = self.home.join(".openclaw/openclaw.json");
+        let config = root.join("openclaw.json");
         capabilities.push(capability(
             "ordinary-config",
             ToolCapabilityKind::OrdinaryConfig,

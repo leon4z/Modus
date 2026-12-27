@@ -19,12 +19,12 @@
   import { ruleFileTree, ruleTreeEntry } from "../domain/ruleFileTree.js";
   import CopyModal from "$lib/features/rules/components/CopyModal.svelte";
   import { revealInFinder } from "$lib/shared/api/openFile.js";
-  import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderOpen, FolderPlus, Trash2, FileCheck2 } from "lucide-svelte";
+  import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderOpen, FolderPlus, Trash2, FileCheck2, RotateCcw } from "lucide-svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { classifyRuleIssues, isRuleIssueException } from "$lib/features/rules/domain/ruleIssues.js";
   import { get } from "svelte/store";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
-  import { activeView, activeRulesTab, activeTool, activeToolId, clientLabelsForPaths, uniqueSourceFiles, managedTools, pendingSubTab, getToolName, isWorkBuddy, workBuddyToolIds, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setToolCapabilityOverrides, summarizeEffectiveToolCapabilities } from "$lib/features/tools/index.js";
+  import { activeView, activeRulesTab, activeTool, activeToolId, clientLabelsForPaths, uniqueSourceFiles, managedTools, pendingSubTab, getToolName, isWorkBuddy, workBuddyToolIds, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setInjectionTarget, getEffectiveGlobalRuleTarget, getUserConfiguredGlobalRuleTarget } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
@@ -569,24 +569,13 @@
   }
 
   /** @param {any} tool */
-  function effectiveGlobalRuleSummary(tool) {
-    return summarizeEffectiveToolCapabilities(tool || {}, {});
-  }
-
-  /** @param {any} tool */
   function effectiveGlobalRuleTargetPath(tool) {
-    return stripCapabilityPath(effectiveGlobalRuleSummary(tool).rules?.effectiveTarget || "");
+    return stripCapabilityPath(getEffectiveGlobalRuleTarget(tool));
   }
 
   /** @param {any} tool */
   function userConfiguredGlobalRuleTargetPath(tool) {
-    return stripCapabilityPath(effectiveGlobalRuleSummary(tool).rules?.overrideTarget || "");
-  }
-
-  /** @param {any} tool */
-  function sharedSkillDirectReadOverrideValue(tool) {
-    const summary = effectiveGlobalRuleSummary(tool);
-    return summary.skills?.source === "user_override" ? summary.skills?.overrideValue ?? null : null;
+    return stripCapabilityPath(getUserConfiguredGlobalRuleTarget(tool));
   }
 
   /** @param {string} path */
@@ -690,6 +679,13 @@
     if (currentTool.id === "openclaw" && baseName(path) === "MEMORY.md") return false;
     if (isDeclaredFixedToolRuleFile(path) && !isCertifiedGlobalRuleTargetPath(path)) return false;
     return toolRulePathAllowsAction(currentTool, path, "save", false);
+  }
+
+  /** Only for built-in agents, which have a file of their own to go back to. @param {any} item */
+  function canResetGlobalRuleFile(item) {
+    const chosen = userConfiguredGlobalRuleTargetPath(currentTool);
+    return Boolean(currentTool?.folders?.length && chosen && item?.kind === "file"
+      && uiPathMatchesSource(item.rule?.path || "", chosen, false));
   }
 
   /** @param {any} item */
@@ -1155,6 +1151,7 @@
       if (!flat && toolRulePathAllowsAction(currentTool, joinRulePath(item.raw.path, "child"), "create", true)) actions.push("new_directory");
     }
     if (canSetToolRuleItemAsGlobalRuleFile(item)) actions.push("set_global_rule_file");
+    if (canResetGlobalRuleFile(item)) actions.push("reset_global_rule_file");
     if (!item.raw?.sourceRoot) {
       if (canRenameToolRuleItem(item)) actions.push("rename");
       if (canDeleteToolRuleItem(item)) actions.push("delete");
@@ -1211,23 +1208,21 @@
   }
 
   /** @param {any} item */
-  async function setToolRuleItemAsGlobalRuleFile(item) {
+  async function changeGlobalRuleFile(item) {
     closeToolRuleContextMenu();
-    if (!currentTool?.id || !item?.rule?.path || !canSetToolRuleItemAsGlobalRuleFile(item) || ruleTreeActionBusy) return;
+    const reset = canResetGlobalRuleFile(item);
+    if (!currentTool?.id || !item?.rule?.path || !(reset || canSetToolRuleItemAsGlobalRuleFile(item)) || ruleTreeActionBusy) return;
     const toolId = currentTool.id;
     const targetPath = item.rule.path;
-    const customGlobalRuleTarget = !isWorkBuddy(toolId) && isCertifiedGlobalRuleTargetPath(targetPath) ? null : targetPath;
+    const chosen = reset || (!isWorkBuddy(toolId) && isCertifiedGlobalRuleTargetPath(targetPath)) ? "" : targetPath;
     ruleTreeActionBusy = true;
     showToolRuleCreateMsg("");
     try {
-      await setToolCapabilityOverrides(toolId, {
-        customGlobalRuleTarget,
-        sharedSkillDirectRead: sharedSkillDirectReadOverrideValue(currentTool),
-      });
+      await setInjectionTarget(toolId, chosen);
       await loadTools();
       await refreshManagedRulesState();
       selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [toolId]: targetPath };
-      showToolRuleCreateMsg($t("rules.tool.context_set_global_rule_file_ok"), { autoDismiss: true });
+      showToolRuleCreateMsg($t(reset ? "rules.tool.context_reset_global_rule_file_ok" : "rules.tool.context_set_global_rule_file_ok"), { autoDismiss: true });
       await logAppEvent({
         level: "info",
         category: "rules",
@@ -3357,9 +3352,15 @@
       </button>
     {/if}
     {#if ruleTreeContextMenu.actions.includes("set_global_rule_file")}
-      <button type="button" class="rule-tree-context-menu__item app-context-menu__item" onclick={() => setToolRuleItemAsGlobalRuleFile(ruleTreeContextMenu.item)}>
+      <button type="button" class="rule-tree-context-menu__item app-context-menu__item" onclick={() => changeGlobalRuleFile(ruleTreeContextMenu.item)}>
         <FileCheck2 size={14} strokeWidth={1.8} />
         <span>{$t("rules.tool.context_set_global_rule_file")}</span>
+      </button>
+    {/if}
+    {#if ruleTreeContextMenu.actions.includes("reset_global_rule_file")}
+      <button type="button" class="rule-tree-context-menu__item app-context-menu__item" onclick={() => changeGlobalRuleFile(ruleTreeContextMenu.item)}>
+        <RotateCcw size={14} strokeWidth={1.8} />
+        <span>{$t("rules.tool.context_reset_global_rule_file")}</span>
       </button>
     {/if}
     {#if ruleTreeContextMenu.actions.includes("rename")}

@@ -3,10 +3,7 @@
 use super::*;
 use crate::adapters::{DetectedTool, ToolRegistry};
 use crate::platform::tool_catalog::availability;
-use std::collections::{BTreeMap, BTreeSet};
-use std::collections::HashMap;
-
-type ToolCapabilityOverridesMap = HashMap<String, app_config::ToolCapabilityOverrides>;
+use std::collections::BTreeSet;
 
 pub(crate) fn canonical_managed_tool_ids(tool_ids: &[String]) -> Vec<String> {
     let mut ids = BTreeSet::new();
@@ -61,99 +58,6 @@ pub(crate) fn canonical_active_tool_id(
     }
 }
 
-pub(crate) fn get_tool_paths_domain() -> HashMap<String, app_config::ToolPaths> {
-    let config = app_config::load_config();
-    config.tool_paths.into_iter().filter(|(id, _)| availability::is_available(id)).collect()
-}
-
-pub(crate) fn get_tool_capability_overrides_domain() -> ToolCapabilityOverridesMap {
-    let config = app_config::load_config();
-    config.tool_capability_overrides.into_iter().filter(|(id, _)| availability::is_available(id)).collect()
-}
-
-pub(crate) fn set_tool_capability_overrides_domain(
-    tool_id: String,
-    custom_rule_source_type: Option<String>,
-    custom_rule_source_path: Option<String>,
-    custom_global_rule_target: Option<String>,
-    custom_files: BTreeMap<String, String>,
-    shared_skill_direct_read: Option<bool>,
-) -> Result<(), String> {
-    availability::require_tool(&tool_id)?;
-    app_config::update_config(|config| {
-        let canonical = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
-        let custom_files =
-            crate::platform::tool_catalog::normalization::normalized_files(custom_files);
-        if !custom_files.is_empty()
-            && crate::platform::tool_catalog::registry::moves_as_one_folder(&canonical)
-        {
-            return Err("The files of this tool only move together with its folder".to_string());
-        }
-        let trimmed_source_path = trimmed_non_empty(custom_rule_source_path.as_deref());
-        let trimmed_source_type = normalized_rule_source_type(custom_rule_source_type.as_deref())
-            .filter(|_| trimmed_source_path.is_some());
-        let trimmed_target = trimmed_non_empty(custom_global_rule_target.as_deref());
-
-        let overrides = app_config::ToolCapabilityOverrides {
-            custom_rule_source_type: trimmed_source_type,
-            custom_rule_source_path: trimmed_source_path,
-            custom_global_rule_target: trimmed_target,
-            custom_files,
-            shared_skill_direct_read,
-            ..Default::default()
-        };
-        if overrides.is_empty() {
-            config.tool_capability_overrides.remove(&canonical);
-        } else {
-            config
-                .tool_capability_overrides
-                .insert(canonical, overrides);
-        }
-        Ok(())
-    })
-    .map(|_| ())
-}
-
-fn trimmed_non_empty(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && !value.contains('*'))
-        .map(str::to_string)
-}
-
-fn normalized_rule_source_type(value: Option<&str>) -> Option<String> {
-    match value?
-        .trim()
-        .to_ascii_lowercase()
-        .replace('-', "_")
-        .as_str()
-    {
-        "single_file" | "file" => Some("single_file".to_string()),
-        "directory" | "dir" => Some("directory".to_string()),
-        _ => None,
-    }
-}
-
-pub(crate) fn set_tool_path_domain(
-    tool_id: String,
-    config_dir: String,
-    skills_dir: String,
-) -> Result<(), String> {
-    availability::require_tool(&tool_id)?;
-    app_config::update_config(|config| {
-        let tool_id = crate::platform::tool_catalog::normalization::canonical_tool_id(&tool_id);
-        config.tool_paths.insert(
-            tool_id,
-            app_config::ToolPaths {
-                config_dir,
-                skills_dir,
-            },
-        );
-        Ok(())
-    })
-    .map(|_| ())
-}
-
 pub(crate) fn get_custom_tools_domain() -> Vec<app_config::CustomTool> {
     let config = app_config::load_config();
     config.custom_tools
@@ -172,6 +76,9 @@ pub(crate) fn add_custom_tool_domain(tool: app_config::CustomTool) -> Result<(),
             crate::platform::tool_catalog::normalization::canonical_tool_id(&existing.id)
                 != canonical
         });
+        // Older versions kept a second copy of its locations here, which would win.
+        config.tool_paths.remove(&canonical);
+        config.tool_capability_overrides.remove(&canonical);
         let mut tool = tool;
         tool.id = canonical;
         config.custom_tools.push(tool);

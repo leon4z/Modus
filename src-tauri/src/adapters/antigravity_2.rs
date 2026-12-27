@@ -22,6 +22,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
             config.clone(),
             capabilities(home, &config, &shared),
         )
+        .with_agent_folder(home.join(".gemini"), &[])
         .with_skills_dir(config.join("skills"))
         .with_generic_skills(false)
         .with_mac_app(home, "com.google.antigravity", Some(2))

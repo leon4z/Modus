@@ -11,8 +11,8 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 - Checks whether English and Simplified Chinese are ready for offline Markdown translation.
 - Enables or disables tools for Modus management.
 - Shows detected tools and their local management state.
-- Edits supported tool paths and local source overrides.
-- Resets custom tool path or source settings back to defaults when supported.
+- Changes the config folder of an agent, or resets it to the default.
+- Adds agents Modus does not include.
 - Opens local application log views.
 - Opens module performance diagnostic views when diagnostics are enabled.
 - Exports local logs for troubleshooting.
@@ -24,7 +24,7 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 
 1. Open Settings after first launch to choose which tools Modus should manage.
 2. Adjust language and theme preferences.
-3. Review tool rows when a tool is missing, disabled, or using a custom path.
+3. Review tool rows when a tool is missing, disabled, or using another config folder.
 4. Open logs only when troubleshooting is needed.
 5. Use the update section to check for, install, or complete an available app update.
 
@@ -46,9 +46,15 @@ In Rules, Skills, MCP and the config files on the Agents page, client labels ide
 
 TRAE and TRAE CN share one standalone CLI. With both desktop apps installed, both rows show the CLI badge and TRAE lists the CLI files. With only the Chinese desktop installed, TRAE CN lists those files. With only the CLI installed, a single TRAE CLI row appears.
 
-**Rule Directory** shows the default rule folder for Grok Build (`~/.cursor/rules`) and OpenClaw (`~/.openclaw/workspace`). **Rules → Agents** also scans Grok Build’s `~/.grok/rules` and other OpenClaw workspaces. **Fixed files** means Modus looks for specific files. WorkBuddy and WorkBuddy AI group those files by account and device. **Global Rule File** shows the separate [injection target](./rules.md#choose-a-file-for-global-rules).
+### Config Folder
 
-A custom directory replaces the displayed folders or fixed-file label. **Reset Defaults** previews the sources that will return. Saving these preferences only changes how Modus finds files on this Mac. The tool’s files stay unchanged.
+Open an agent to see its **Config Folder**. If yours is somewhere else, select the pencil and choose the folder. Rules, Skills, MCP servers, config files, hooks and plugins are then all read from there, and Modus tells you what it found. If it finds nothing, or the folder belongs to another agent, the old folder stays in use.
+
+Grok Build has two folders, `~/.cursor` and `~/.grok`, marked with the clients that use them. Changing a folder only changes where Modus looks. The files stay where they are, and the agent itself is not told about it.
+
+If the folder disappears later, Modus says so on that row and does not go back to the default folder by itself. Use **Reset** to do that.
+
+To add an agent Modus does not include, select **+**, then enter a name and its config folder. Modus fills in the locations it recognizes. Set the others yourself, or leave them empty.
 
 ## Logs And Diagnostics
 

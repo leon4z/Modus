@@ -23,6 +23,8 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
             definition.config_dir.resolve_path(home),
             capabilities(home),
         )
+        .with_agent_folder(home.join(".cursor"), &["APP", "CLI"])
+        .with_agent_folder(home.join(".grok"), &["CLI"])
         .with_skills_dir(home.join(".cursor/skills"))
         .with_generic_skills(true)
         .with_mac_app(home, "com.todesktop.230313mzl4w4u92", None)

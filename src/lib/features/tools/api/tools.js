@@ -24,41 +24,22 @@ export async function setInjectionTarget(toolId, path) {
   return invoke("set_injection_target", { toolId, path });
 }
 
-export async function getToolPaths() {
-  return invoke("get_tool_paths");
-}
-
-export async function getToolCapabilityOverrides() {
-  try {
-    return await invoke("get_tool_capability_overrides");
-  } catch (error) {
-    if (String(error || "").includes("get_tool_capability_overrides")) return {};
-    throw error;
-  }
+/**
+ * @param {string} toolId
+ * @param {string} defaultFolder
+ * @param {string} folder Empty for the built-in location.
+ * @returns {Promise<{ rules: number, skills: number, servers: number, configs: number }>}
+ */
+export async function setToolFolder(toolId, defaultFolder, folder) {
+  return invoke("set_tool_folder", { toolId, defaultFolder, folder });
 }
 
 /**
- * @param {string} toolId
- * @param {{ customRuleSourceType?: string | null, customRuleSourcePath?: string | null, customGlobalRuleTarget?: string | null, customFiles?: Record<string, string>, sharedSkillDirectRead?: boolean | null }} overrides
+ * @param {string} folder
+ * @returns {Promise<Record<string, string>>}
  */
-export async function setToolCapabilityOverrides(toolId, overrides) {
-  return invoke("set_tool_capability_overrides", {
-    toolId,
-    customRuleSourceType: overrides.customRuleSourceType ?? null,
-    customRuleSourcePath: overrides.customRuleSourcePath ?? null,
-    customGlobalRuleTarget: overrides.customGlobalRuleTarget ?? null,
-    customFiles: overrides.customFiles ?? {},
-    sharedSkillDirectRead: overrides.sharedSkillDirectRead ?? null,
-  });
-}
-
-/**
- * @param {string} toolId
- * @param {string} configDir
- * @param {string} skillsDir
- */
-export async function setToolPath(toolId, configDir, skillsDir) {
-  return invoke("set_tool_path", { toolId, configDir, skillsDir });
+export async function findFolderSources(folder) {
+  return invoke("find_folder_sources", { folder });
 }
 
 export async function getCustomTools() {
