@@ -40,14 +40,16 @@ export function pluginRow(agent, plugin) {
   return { agent, plugin, id: plugin.name, name: plugin.title, by: plugin.author || plugin.name, text: plugin.description, category: pluginGroup(plugin) };
 }
 
-/** Kinds of content with their names, leaving out empty ones. @param {any} parts @returns {{ kind: string, names: string[] }[]} */
+/** `config` is how a server is set up. Everything else has `files` below `folder`. @typedef {{ name: string, folder: string, files: string[], config: string }} PluginPart */
+
+/** Kinds of content that the plugin has. @param {any} parts @returns {{ kind: string, parts: PluginPart[] }[]} */
 export function pluginParts(parts) {
   return ["skills", "commands", "agents", "mcp", "lsp"]
-    .map((kind) => ({ kind, names: parts[kind] }))
-    .filter((part) => part.names.length);
+    .map((kind) => ({ kind, parts: parts[kind] }))
+    .filter((row) => row.parts.length);
 }
 
-const KNOWN_ERRORS = new Set(["offline", "busy", "no_program", "unknown_state", "no_list", "too_slow", "unknown_source", "too_large", "unreadable", "not_found"]);
+const KNOWN_ERRORS = new Set(["offline", "busy", "no_program", "unknown_state", "no_list", "too_slow", "unknown_source", "too_large", "unreadable", "not_text", "not_found"]);
 
 /** @param {unknown} cause */
 export function pluginErrorKey(cause) {

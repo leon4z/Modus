@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const discover = vi.hoisted(() => ({ searchServers: vi.fn(), cancelOpening: vi.fn(), listPlugins: vi.fn(), inspectPlugin: vi.fn(), getPluginCommand: vi.fn(), changePlugin: vi.fn() }));
+const discover = vi.hoisted(() => ({ searchServers: vi.fn(), cancelOpening: vi.fn(), listPlugins: vi.fn(), inspectPlugin: vi.fn(), getPluginCommand: vi.fn(), readPluginFile: vi.fn(), changePlugin: vi.fn() }));
 const translate = vi.hoisted(() => vi.fn());
 const mcp = vi.hoisted(() => ({ listMcpAddPlaces: vi.fn(), previewMcpServer: vi.fn(), addMcpServer: vi.fn(), isMcpProgramFound: vi.fn() }));
 
@@ -166,7 +166,9 @@ describe("server rules", () => {
 
 describe("plugins", () => {
   const plugin = { name: "guard", title: "guard", description: "Checks code", category: "security", author: "Anthropic", homepage: "", state: "no" };
-  const parts = { skills: ["guard"], commands: [], agents: [], mcp: [], lsp: [], hooks: true, apps: false };
+  const parts = {
+    skills: [{ name: "check", folder: "skills/check", files: ["SKILL.md", "notes.md"], config: "" }], commands: [], agents: [],
+    mcp: [{ name: "scanner", folder: "", files: [], config: '{ "url": "https://example.com/mcp" }' }], lsp: [], hooks: true, apps: false };
 
   beforeEach(() => {
     discover.listPlugins.mockImplementation(async (/** @type {string} */ agent) => ({
@@ -184,7 +186,7 @@ describe("plugins", () => {
     await screen.findByText(/Contains hooks/);
     await screen.findByText("claude plugin install guard");
     expect(discover.changePlugin).not.toHaveBeenCalled();
-    await click("Add");
+    await click("Add to Claude Code");
     await screen.findByText("no space left");
     await click("Try again");
     await screen.findByText("Added “guard”");
@@ -192,20 +194,44 @@ describe("plugins", () => {
     expect(screen.getByRole("button", { name: "Remove guard" })).toBeInTheDocument();
   });
 
-  it("adds and removes from the window with the details", async () => {
+  it("reads and adds in one window, and asks before removing", async () => {
     render(DiscoverModule);
     await click("Plugins");
     await fireEvent.click(await screen.findByRole("button", { name: "guard" }));
-    await click("Add");
-    expect(await screen.findByText("claude plugin install guard")).toBeInTheDocument();
-    cleanup();
-    discover.listPlugins.mockResolvedValue({ program: true, plugins: [{ ...plugin, state: "yes" }] });
-    render(DiscoverModule);
-    await click("Plugins");
-    await fireEvent.click(await screen.findByRole("button", { name: "guard" }));
+    const dialog = screen.getByRole("dialog", { name: "guard" });
+    expect(within(dialog).getByText("Checks code")).toBeInTheDocument();
+    expect(await within(dialog).findByText("claude plugin install guard")).toBeInTheDocument();
+    discover.changePlugin.mockResolvedValue({ ok: true, output: "", state: "yes" });
+    await click("Add to Claude Code");
+    expect(await within(dialog).findByText("Added “guard”")).toBeInTheDocument();
+    await click("Done");
+    await click("guard");
     await click("Remove");
     expect(await screen.findByText("claude plugin uninstall guard")).toBeInTheDocument();
+    expect(discover.changePlugin).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
+
+  it("opens what a plugin brings and comes back to the same window", async () => {
+    discover.readPluginFile.mockResolvedValue("How to check");
+    render(DiscoverModule);
+    await click("Plugins");
+    await fireEvent.click(await screen.findByRole("button", { name: "guard" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "check" }));
+    const skill = screen.getByRole("dialog", { name: "check" });
+    expect(await within(skill).findByText("How to check")).toBeInTheDocument();
+    expect(discover.readPluginFile).toHaveBeenLastCalledWith("claude-code", "guard", "skills/check/SKILL.md");
+    await fireEvent.click(within(skill).getByRole("button", { name: /notes\.md/ }));
+    await waitFor(() => expect(discover.readPluginFile).toHaveBeenLastCalledWith("claude-code", "guard", "skills/check/notes.md"));
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "check" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "guard" })).toBeInTheDocument();
+    await click("scanner");
+    const server = screen.getByRole("dialog", { name: "scanner" });
+    await waitFor(() => expect(server.textContent + [...server.querySelectorAll("textarea")].map((field) => field.value).join()).toContain("https://example.com/mcp"));
+    expect(discover.readPluginFile).toHaveBeenCalledTimes(2);
+  });
+
 
   it("translates an introduction into the language of the interface only", async () => {
     render(DiscoverModule);
@@ -232,10 +258,10 @@ describe("plugins", () => {
     await click("Plugins");
     await fireEvent.click(await screen.findByRole("button", { name: "Add guard" }));
     await screen.findByText("claude plugin install guard");
-    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add to Claude Code" })).toBeDisabled();
     fail("offline");
     await screen.findByText(/may include commands that run by themselves/);
-    expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add to Claude Code" })).toBeEnabled();
   });
 
   it("offers another try when the list cannot be loaded", async () => {
@@ -253,8 +279,12 @@ describe("plugins", () => {
     await click("Plugins");
     await screen.findByText("guard");
     await click(/^Codex/);
-    await screen.findByText("From your account");
+    await screen.findByText("Installed by your ChatGPT account");
     expect(screen.queryByRole("button", { name: /^(Add|Remove) Figma/ })).toBeNull();
+    await click("Figma");
+    expect(await screen.findByText(/To remove it, use ChatGPT or Codex/)).toBeInTheDocument();
+    expect(discover.getPluginCommand).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: /^(Add|Remove)/ })).toBeNull();
     cleanup();
     discover.listPlugins.mockResolvedValue({ program: false, plugins: [plugin] });
     render(DiscoverModule);

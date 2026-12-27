@@ -1335,10 +1335,17 @@ const commandFixtures = {
       { name: "security-guidance", title: "security-guidance", description: "Warns about possible security problems while files are edited.", category: "security", author: "Anthropic", homepage: "", state: "no" },
     ],
   }),
-  discover_plugin_parts: ({ name } = {}) => ({
-    skills: name === "feature-dev" ? [] : [name], commands: name === "feature-dev" ? ["feature-dev"] : [],
-    agents: name === "feature-dev" ? ["code-architect", "code-explorer", "code-reviewer"] : [], mcp: [], lsp: [], hooks: name === "security-guidance", apps: false,
-  }),
+  discover_plugin_parts: ({ name } = {}) => {
+    const part = (/** @type {string} */ own, folder = "agents", files = [`${own}.md`]) => ({ name: own, folder, files, config: "" });
+    const dev = name === "feature-dev";
+    return {
+      skills: dev ? [] : [part(name, `skills/${name}`, ["SKILL.md", "references/api.md"])], commands: dev ? [part("feature-dev", "commands")] : [],
+      agents: dev ? ["code-architect", "code-explorer", "code-reviewer"].map((own) => part(own)) : [],
+      mcp: name === "stripe" ? [{ name: "stripe", folder: "", files: [], config: JSON.stringify({ type: "http", url: "https://mcp.stripe.com" }, null, 2) }] : [],
+      lsp: [], hooks: name === "security-guidance", apps: false,
+    };
+  },
+  discover_plugin_read: ({ file } = {}) => `# ${file}\n\nRead the request, then plan the change.\n`,
   discover_plugin_command: ({ agent, name, add } = {}) => agent === "codex"
     ? `codex plugin ${add ? "add" : "remove"} ${name}@openai-curated`
     : `claude plugin ${add ? "install" : "uninstall"} ${name}@claude-plugins-official${add ? "" : " --keep-data"}`,

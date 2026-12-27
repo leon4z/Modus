@@ -126,6 +126,7 @@ pub fn run() {
             commands::discover::discover_servers,
             commands::discover::discover_plugins,
             commands::discover::discover_plugin_parts,
+            commands::discover::discover_plugin_read,
             commands::discover::discover_plugin_command,
             commands::discover::discover_plugin_change,
             commands::discover::discover_refresh,

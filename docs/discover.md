@@ -62,9 +62,9 @@ Modus writes keys as plain text into the agent's own configuration file, because
 
 Plugins are available for Claude Code and Codex. The lists come from their makers.
 
-Select a plugin to read about it, translate its description, or add it. Before you add a plugin, Modus shows the Skills, commands, agents, MCP servers and hooks it brings, and the exact command it will run. Hooks run commands by themselves, so look at them first. Adding and removing is done by the agent's own command line, which has to be installed. If the command fails, Modus shows its answer.
+Select a plugin to read about it and add it, all in one window. It shows the Skills, commands, agents and MCP servers the plugin brings, says whether it has hooks, and shows the exact command Modus will run. Select a Skill, command, agent or server to read it in full. Hooks run commands by themselves, so check the source of a plugin that has them. Adding and removing is done by the agent's own command line, which has to be installed. If the command fails, Modus shows its answer.
 
-Codex plugins from your ChatGPT account are listed but managed in ChatGPT. Removing a Claude Code plugin keeps the data it saved.
+Codex plugins marked **Installed by your ChatGPT account** are already in Codex. To remove one, use ChatGPT or Codex. Removing a Claude Code plugin keeps the data it saved.
 
 ## Privacy
 

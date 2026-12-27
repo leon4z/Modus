@@ -8,7 +8,6 @@
   import CatalogCards from "./CatalogCards.svelte";
   import CategoryChips from "./CategoryChips.svelte";
   import Notice from "./Notice.svelte";
-  import PluginDetail from "./PluginDetail.svelte";
   import PluginDialog from "./PluginDialog.svelte";
   import SearchField from "./SearchField.svelte";
   import { listPlugins } from "../api/discover.js";
@@ -25,10 +24,8 @@
   // Kept per agent, so that switching back shows the list at once.
   let lists = $state.raw(/** @type {Record<string, { program: boolean, plugins: any[] }>} */ ({}));
   let errors = $state.raw(/** @type {Record<string, string>} */ ({}));
-  /** @type {{ name: string, agent: string, plugin: any } | null} */
-  let viewing = $state.raw(null);
-  /** @type {{ agent: string, plugin: any, add: boolean } | null} */
-  let changing = $state.raw(null);
+  /** @type {{ agent: string, plugin: any, remove: boolean } | null} */
+  let opened = $state.raw(null);
   /** @type {HTMLInputElement | undefined} */
   let input = $state();
 
@@ -60,9 +57,14 @@
     return plugin.state === "yes" ? $t("discover.copy.same") : $t(`discover.plugin.group.${pluginGroup(plugin)}`);
   }
 
+  /** @param {string} id @param {any} plugin */
+  function canChange(id, plugin) {
+    return Boolean(lists[id]?.program) && plugin.state !== "account";
+  }
+
   /** @param {any} row */
   export function actionOf({ name, plugin, agent: id }) {
-    if (!lists[id]?.program || plugin.state === "account") return null;
+    if (!canChange(id, plugin)) return null;
     return plugin.state === "yes"
       ? { label: $t("discover.plugin.remove"), title: $t("discover.plugin.remove_named", { name }) }
       : { label: $t("discover.add"), title: $t("discover.add_named", { name }) };
@@ -70,26 +72,20 @@
 
   /** @param {string} state */
   function onChanged(state) {
-    if (!changing) return;
-    const { agent: id, plugin: { name } } = changing;
+    if (!opened) return;
+    const { agent: id, plugin: { name } } = opened;
     lists = { ...lists, [id]: { ...lists[id], plugins: lists[id].plugins.map((plugin) => (plugin.name === name ? { ...plugin, state } : plugin)) } };
   }
 
   /** @param {any} row */
-  export function view(row) {
-    viewing = row;
+  export function view({ agent: id, plugin }) {
+    opened = { agent: id, plugin, remove: false };
   }
 
-  /** @param {any} row */
+  /** Adding starts from the same window as reading. @param {any} row */
   export function startChanging({ agent: id, plugin }) {
     // The keyboard can still reach the list behind the window.
-    if (!changing) changing = { agent: id, plugin, add: plugin.state === "no" };
-  }
-
-  function changeViewed() {
-    const row = viewing;
-    viewing = null;
-    if (row) startChanging(row);
+    if (!opened) opened = { agent: id, plugin, remove: plugin.state === "yes" };
   }
 
   /** The named plugins of one agent, as far as its list has them. @param {string} id @param {string[]} names */
@@ -103,8 +99,8 @@
   }
 
   function openAgent() {
-    activeToolId.set(changing?.agent || agent);
-    changing = null;
+    activeToolId.set(opened?.agent || agent);
+    opened = null;
     activeView.set("agents");
   }
 
@@ -146,10 +142,9 @@
   <p class="footnote">{$t("discover.plugin.footnote")}</p>
 </div>
 
-{#if viewing}
-  <PluginDetail agent={viewing.agent} agentName={NAMES[viewing.agent]} plugin={viewing.plugin} action={actionOf(viewing)} onClose={() => (viewing = null)} onAction={changeViewed} />
-{:else if changing}
-  <PluginDialog agent={changing.agent} agentName={NAMES[changing.agent]} plugin={changing.plugin} add={changing.add} onClose={() => (changing = null)} {onChanged} onOpenAgent={openAgent} />
+{#if opened}
+  {@const { agent: id, plugin, remove } = opened}
+  <PluginDialog agent={id} agentName={NAMES[id]} {plugin} {remove} canChange={canChange(id, plugin)} onClose={() => (opened = null)} {onChanged} onOpenAgent={openAgent} />
 {/if}
 
 <style>

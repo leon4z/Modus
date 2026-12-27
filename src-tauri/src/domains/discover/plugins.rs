@@ -1,5 +1,6 @@
 //! Lists the plugins the makers of Claude Code and Codex offer, and has the agent's own
 //! command add or remove them. Modus never writes the plugin files itself.
+use super::commands::{readable as readable_text, LONGEST_TEXT};
 use super::link::{self, Link};
 use super::{archive, cache::Cache, fetch};
 use crate::platform::{
@@ -12,7 +13,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CLAUDE_MARKET: &str = "claude-plugins-official";
@@ -385,14 +386,25 @@ pub async fn discover_plugins(agent: String) -> Result<Plugins, String> {
     .await
 }
 
+/// One thing in a plugin, with what there is to read about it.
+#[derive(Debug, Default, Serialize)]
+pub struct Part {
+    name: String,
+    /// Where `files` are, inside the plugin.
+    folder: String,
+    files: Vec<String>,
+    /// How a server is set up. It has no file of its own.
+    config: String,
+}
+
 /// What a plugin adds to the agent.
-#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Parts {
-    skills: Vec<String>,
-    commands: Vec<String>,
-    agents: Vec<String>,
-    mcp: Vec<String>,
-    lsp: Vec<String>,
+    skills: Vec<Part>,
+    commands: Vec<Part>,
+    agents: Vec<Part>,
+    mcp: Vec<Part>,
+    lsp: Vec<Part>,
     hooks: bool,
     apps: bool,
 }
@@ -458,10 +470,13 @@ fn parts(files: &Files, row: &Value) -> Parts {
             .flat_map(|value| strings(value.get(key)))
             .collect()
     };
-    let sorted = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
+    let sorted = |found: BTreeMap<String, Part>| -> Vec<Part> {
+        let named = |(name, part)| Part { name, ..part };
+        found.into_iter().map(named).collect()
+    };
     let last = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
 
-    let mut skills = BTreeSet::new();
+    let mut skills = BTreeMap::new();
     let mut folders = named("skills");
     folders.push("skills".into());
     for file in files.keys() {
@@ -479,7 +494,16 @@ fn parts(files: &Files, row: &Value) -> Parts {
             } else {
                 folder
             };
-            skills.insert(last(own));
+            let below = |file: &String| {
+                let rest = file.strip_prefix(folder)?;
+                let rest = if folder.is_empty() { rest } else { rest.strip_prefix('/')? };
+                Some(rest.to_string())
+            };
+            skills.entry(last(own)).or_insert_with(|| Part {
+                folder: folder.into(),
+                files: files.keys().filter_map(below).collect(),
+                ..Part::default()
+            });
         }
     }
     let documents = |key: &str| {
@@ -495,20 +519,26 @@ fn parts(files: &Files, row: &Value) -> Parts {
                         .strip_prefix(path.as_str())
                         .is_some_and(|rest| rest.starts_with('/'))
             });
-            (inside && last(name) != "README").then(|| last(name))
+            let part = || Part {
+                folder: file.rsplit_once('/').map_or("", |(folder, _)| folder).into(),
+                files: vec![last(file)],
+                ..Part::default()
+            };
+            (inside && last(name) != "README").then(|| (last(name), part()))
         });
         sorted(names.collect())
     };
     let servers = |default: &str, key: &str| {
-        let mut names = BTreeSet::new();
+        let mut found = BTreeMap::new();
         let mut take = |value: &Value| {
             let value = value.get(key).unwrap_or(value);
-            names.extend(
-                value
-                    .as_object()
-                    .into_iter()
-                    .flat_map(|all| all.keys().cloned()),
-            );
+            for (name, setup) in value.as_object().into_iter().flatten() {
+                let part = Part {
+                    config: serde_json::to_string_pretty(setup).unwrap_or_default(),
+                    ..Part::default()
+                };
+                found.insert(name.clone(), part);
+            }
         };
         if let Some(file) = read(default) {
             take(&file);
@@ -523,7 +553,7 @@ fn parts(files: &Files, row: &Value) -> Parts {
                 }
             }
         }
-        sorted(names)
+        sorted(found)
     };
     Parts {
         skills: sorted(skills),
@@ -561,28 +591,70 @@ fn on_github(row: &Value) -> Option<(Link, String)> {
     Some((link, text(detail, "path").trim_matches(['.', '/']).into()))
 }
 
-async fn files(market: &Market, row: &Value) -> Result<Files, String> {
-    if let Some(folder) = beside(market, row) {
-        return blocking(move || on_disk(&folder)).await;
-    }
-    let (link, folder) = on_github(row).ok_or("unknown_source")?;
-    let version = link.rest[0].clone();
-    let cache = || Cache::new(crate::platform::env::data_dir().join("discover-cache"));
-    // A commit never changes. A branch does, so its copy is not used here.
-    let fixed = version.len() == 40;
-    let kept = fixed.then(|| cache().read(&link, &version)).flatten();
-    let bytes = match kept {
-        Some(kept) => kept.bytes,
-        None => {
-            let download = fetch::repository(&link).await?;
-            if fixed {
-                cache().write(&link, &version, &download.bytes, &download.etag);
-            }
-            download.bytes
-        }
-    };
-    blocking(move || archive::files(&bytes, &folder, LARGEST_JSON)).await
+/// A plugin that is ready to be read.
+enum Content {
+    Folder(PathBuf),
+    Archive { bytes: Vec<u8>, folder: String },
 }
+
+impl Content {
+    async fn open(market: &Market, row: &Value) -> Result<Self, String> {
+        if let Some(folder) = beside(market, row) {
+            return Ok(Self::Folder(folder));
+        }
+        let (link, folder) = on_github(row).ok_or("unknown_source")?;
+        let version = link.rest[0].clone();
+        let cache = || Cache::new(crate::platform::env::data_dir().join("discover-cache"));
+        // A commit never changes. A branch does, so its copy is not used here.
+        let fixed = version.len() == 40;
+        let kept = fixed.then(|| cache().read(&link, &version)).flatten();
+        let bytes = match kept {
+            Some(kept) => kept.bytes,
+            None => {
+                let download = fetch::repository(&link).await?;
+                if fixed {
+                    cache().write(&link, &version, &download.bytes, &download.etag);
+                }
+                download.bytes
+            }
+        };
+        Ok(Self::Archive { bytes, folder })
+    }
+
+    fn files(&self) -> Result<Files, String> {
+        match self {
+            Self::Folder(root) => on_disk(root),
+            Self::Archive { bytes, folder } => archive::files(bytes, folder, LARGEST_JSON),
+        }
+    }
+
+    fn read(&self, file: &str) -> Result<String, String> {
+        const LARGEST: u64 = LONGEST_TEXT as u64;
+        let data = match self {
+            Self::Folder(root) => {
+                // A link in the plugin could lead anywhere.
+                let root = root.canonicalize().map_err(|_| "not_found")?;
+                let path = root.join(file).canonicalize().map_err(|_| "not_found")?;
+                if !path.starts_with(&root) || !path.is_file() {
+                    return Err("not_found".into());
+                }
+                if fs::metadata(&path).map_err(|_| "unreadable")?.len() > LARGEST {
+                    return Err("too_large".into());
+                }
+                fs::read(&path).map_err(|_| "unreadable")?
+            }
+            Self::Archive { bytes, folder } => {
+                let path = if folder.is_empty() { file.into() } else { format!("{folder}/{file}") };
+                archive::file(bytes, &path, LARGEST)?
+            }
+        };
+        readable_text(&data)
+    }
+}
+
+type Shown = (Agent, String, Arc<Content>);
+/// The plugin on screen, so that its files are the ones that were listed.
+static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 
 fn row<'a>(market: &'a Market, name: &str) -> Result<&'a Value, String> {
     let mut rows = market.rows.iter();
@@ -592,9 +664,27 @@ fn row<'a>(market: &'a Market, name: &str) -> Result<&'a Value, String> {
 
 #[tauri::command]
 pub async fn discover_plugin_parts(agent: String, name: String) -> Result<Parts, String> {
-    let market = market(Agent::parse(&agent)?).await?;
-    let row = row(&market, &name)?;
-    Ok(parts(&files(&market, row).await?, row))
+    let agent = Agent::parse(&agent)?;
+    let market = market(agent).await?;
+    let row = row(&market, &name)?.clone();
+    let content = Arc::new(Content::open(&market, &row).await?);
+    *SHOWN.lock().unwrap() = Some((agent, name, content.clone()));
+    blocking(move || Ok(parts(&content.files()?, &row))).await
+}
+
+/// The text of a file in the plugin that was looked into last.
+#[tauri::command]
+pub async fn discover_plugin_read(
+    agent: String,
+    name: String,
+    file: String,
+) -> Result<String, String> {
+    let agent = Agent::parse(&agent)?;
+    let content = match &*SHOWN.lock().unwrap() {
+        Some((of, plugin, content)) if *of == agent && *plugin == name => content.clone(),
+        _ => return Err("not_found".into()),
+    };
+    blocking(move || content.read(&file)).await
 }
 
 struct Answer {
@@ -784,18 +874,25 @@ mod tests {
             ("cmd/go.md", ""),
             ("agents/reviewer.md", ""),
             ("agents/README.md", ""),
-            (".mcp.json", r#"{"mcpServers":{"local":{}}}"#),
+            (".mcp.json", r#"{"mcpServers":{"local":{"command":"run"}}}"#),
             ("hooks/hooks.json", "{}"),
         ]);
         let found = parts(
             &files,
             &json!({ "name": "x", "lspServers": { "clangd": {} } }),
         );
-        assert_eq!(found.skills, ["one", "two"]);
-        assert_eq!(found.commands, ["go"]);
-        assert_eq!(found.agents, ["reviewer"]);
-        assert_eq!(found.mcp, ["api", "local"]);
-        assert_eq!(found.lsp, ["clangd"]);
+        let names = |parts: &[Part]| -> Vec<String> {
+            parts.iter().map(|part| part.name.clone()).collect()
+        };
+        assert_eq!(names(&found.skills), ["one", "two"]);
+        assert_eq!(names(&found.commands), ["go"]);
+        assert_eq!(names(&found.agents), ["reviewer"]);
+        assert_eq!(names(&found.mcp), ["api", "local"]);
+        assert_eq!(names(&found.lsp), ["clangd"]);
+        assert_eq!(found.skills[0].folder, "skills/one");
+        assert_eq!(found.skills[0].files, ["SKILL.md", "more/SKILL.md"]);
+        assert_eq!((found.commands[0].folder.as_str(), &found.commands[0].files[..]), ("cmd", &["go.md".to_string()][..]));
+        assert_eq!(found.mcp[1].config, "{\n  \"command\": \"run\"\n}");
         assert!(found.hooks && !found.apps);
         let bare = parts(
             &listed(&[("skills/a/SKILL.md", "")]),
@@ -837,6 +934,28 @@ mod tests {
             &row("x", json!({ "source": "local", "path": "/etc" }))
         )
         .is_none());
+    }
+
+    #[test]
+    fn only_files_of_the_plugin_can_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("plugin");
+        fs::create_dir_all(root.join("skills/a")).unwrap();
+        fs::write(root.join("skills/a/SKILL.md"), "# a").unwrap();
+        fs::write(dir.path().join("secret"), "x").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret"), root.join("link.md")).unwrap();
+        let bytes = archive::tests::pack(&[
+            ("r/p/skills/a/SKILL.md", "# a"),
+            ("r/p/link.md -> ../../secret", ""),
+            ("r/secret", "x"),
+        ]);
+        let packed = Content::Archive { bytes, folder: "p".into() };
+        for content in [Content::Folder(root), packed] {
+            assert_eq!(content.read("skills/a/SKILL.md").unwrap(), "# a");
+            for file in ["link.md", "../secret", "/etc/hosts", "skills", ""] {
+                assert_eq!(content.read(file).unwrap_err(), "not_found", "{file}");
+            }
+        }
     }
 
     #[test]

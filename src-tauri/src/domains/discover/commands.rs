@@ -21,7 +21,7 @@ use tokio::sync::watch;
 /// Repositories stay in memory for going back and forth. Older ones are downloaded again.
 const MOST_OPENED: usize = 3;
 /// Text above this size is not shown. It is still added with the skill.
-const LONGEST_TEXT: usize = 1024 * 1024;
+pub(super) const LONGEST_TEXT: usize = 1024 * 1024;
 
 struct Repository {
     id: u64,
@@ -517,14 +517,18 @@ pub fn discover_read(
 ) -> Result<String, String> {
     let repository = opened.get(id)?;
     let file = repository.skill(&folder)?.files.get(&file);
-    let data = &file.ok_or("not_found")?.data;
+    readable(&file.ok_or("not_found")?.data)
+}
+
+/// Text to show. Anything else is only named.
+pub(super) fn readable(data: &[u8]) -> Result<String, String> {
     if data.len() > LONGEST_TEXT {
         return Err("too_large".into());
     }
     if data.contains(&0) {
         return Err("not_text".into());
     }
-    String::from_utf8(data.clone()).map_err(|_| "not_text".into())
+    String::from_utf8(data.to_vec()).map_err(|_| "not_text".into())
 }
 
 #[derive(Deserialize)]

@@ -142,6 +142,23 @@ pub fn files(
     Ok(found)
 }
 
+/// One file by its path inside the repository.
+pub fn file(bytes: &[u8], wanted: &str, largest: u64) -> Result<Vec<u8>, String> {
+    let mut found = None;
+    walk(bytes, MOST_UNPACKED, &|| false, |path, entry| {
+        if path == wanted && entry.header().entry_type().is_file() {
+            if entry.size() > largest {
+                return Err("too_large".into());
+            }
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).map_err(|_| "unreadable")?;
+            found = Some(data);
+        }
+        Ok(())
+    })?;
+    found.ok_or_else(|| "not_found".into())
+}
+
 pub fn skills(bytes: &[u8], repo: &str, stop: Stop) -> Result<Vec<Skill>, String> {
     unpack(bytes, repo, MOST_UNPACKED, MOST_KEPT, stop)
 }

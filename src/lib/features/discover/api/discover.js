@@ -55,6 +55,11 @@ export async function inspectPlugin(agent, name) {
   return invoke("discover_plugin_parts", { agent, name });
 }
 
+/** A file of the plugin that was inspected last. @param {string} agent @param {string} name @param {string} file */
+export async function readPluginFile(agent, name, file) {
+  return invoke("discover_plugin_read", { agent, name, file });
+}
+
 /** The command Modus runs for this. @param {string} agent @param {string} name @param {boolean} add */
 export async function getPluginCommand(agent, name, add) {
   return invoke("discover_plugin_command", { agent, name, add });

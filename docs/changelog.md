@@ -5,6 +5,7 @@
 - Discover opens with **Publishers**, 45 people and organizations chosen by Modus. Each has a page with a short introduction, links, and their Skills, MCP servers and plugins, which you can view and add there. On the Skills and MCP tabs, select a publisher's name to open the page.
 - The Skills in Discover grew from 51 to 199, with new groups for writing, images and video, and product and marketing.
 - In Discover, the window with the details now has **Add**, so you no longer have to go back to the list. Descriptions of MCP servers and plugins can be translated there.
+- A plugin is read and added in one window. Select a Skill, command, agent or MCP server it brings to read it in full. Codex plugins that your ChatGPT account already installed now say so.
 - A document with a wide table no longer moves sideways and hides the start of its lines, for example after resizing the window. The table scrolls on its own instead.
 - Injecting rules is faster when many agents are enabled. The review opens sooner, and so does writing after you confirm.
 - An MCP server is shown as turned off on the Agents page only when its configuration says so. Servers of Antigravity, DeepSeek Harness and Pi Agent were listed as not available and left out of the numbers on Home.

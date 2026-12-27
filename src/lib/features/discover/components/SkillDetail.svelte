@@ -3,11 +3,9 @@
   import { AlertTriangle, Blocks, ExternalLink } from "lucide-svelte";
   import { onMount } from "svelte";
   import DetailDialog from "$lib/shared/components/DetailDialog.svelte";
-  import FileWorkspaceNavigation from "$lib/shared/components/FileWorkspaceNavigation.svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
-  import { DocumentView } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
-  import { fileRows } from "$lib/shared/utils/fileRows.js";
+  import FilesView from "./FilesView.svelte";
   import { inspectSkill, readRemoteFile } from "../api/discover.js";
   import { errorKey, githubUrl } from "../domain/discover.js";
 
@@ -22,7 +20,6 @@
   let file = $state("SKILL.md");
   /** Answers for the version on its way to the screen. @type {(visible: boolean) => void} */
   let settle = () => {};
-  let folded = $state(/** @type {Record<string, boolean>} */ ({}));
 
   let files = $derived(opened?.detail.files || []);
   let scripts = $derived(files.filter((/** @type {any} */ item) => item.script).length);
@@ -82,21 +79,10 @@
     {#if warnings.length}
       <div class="warnings"><AlertTriangle size={14} strokeWidth={1.8} /><span>{warnings.join(" · ")}</span></div>
     {/if}
-    <div class="content">
-      {#if files.length > 1}
-        <div class="files">
-          <FileWorkspaceNavigation
-            title={$t("discover.files", { count: files.length })}
-            items={fileRows(files, file, folded)}
-            onToggle={(/** @type {any} */ item) => (folded[item.path] = item.expanded)}
-            onSelect={(/** @type {any} */ item) => (file = item.path)}
-          />
-        </div>
-      {/if}
-      {#key repository.id}
-        <DocumentView {file} read={(path) => readRemoteFile(repository.id, skill.folder, path)} {explain} images={false} onRead={() => settle(true)} />
-      {/key}
-    </div>
+    <FilesView
+      {files} bind:file version={repository.id} {explain} onRead={() => settle(true)}
+      read={(path) => readRemoteFile(repository.id, skill.folder, path)}
+    />
   {/if}
 </DetailDialog>
 
@@ -104,8 +90,6 @@
   .add { min-height: 28px; padding: 0 14px; font-size: 12px; }
   .warnings { display: flex; align-items: center; gap: 8px; flex: none; padding: 9px 20px; border-bottom: 1px solid var(--border-color); color: var(--color-warning); font-size: 12px; }
   .warnings :global(svg) { flex: none; }
-  .content { display: flex; flex: 1; min-height: 0; --file-viewer-header-height: 48px; }
-  .files { display: flex; flex: none; width: 230px; min-height: 0; border-right: 1px solid var(--border-color); }
   /* The copy on this Mac opens before this appears. */
   .waiting { animation: appear 0.2s 0.25s both; }
   @keyframes appear { from { opacity: 0; } }
