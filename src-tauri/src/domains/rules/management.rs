@@ -5,6 +5,7 @@ use crate::adapters::{
     capability_matches_eligible_global_rule_target, ToolCapabilityAccess, ToolRegistry,
 };
 use crate::domains::tools::canonical_active_tool_id;
+use crate::platform::tool_catalog::availability::ProtectedSources;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -469,8 +470,11 @@ pub(crate) fn get_managed_rules_state_for_config(
 
     let mut target_path_groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut effective_targets: BTreeMap<String, EffectiveGlobalRuleTarget> = BTreeMap::new();
+    let sources = ProtectedSources::new(config);
     for tool_id in &target_ids {
-        if let Some(target) = resolve_effective_global_rule_target(registry, config, tool_id) {
+        if let Some(target) =
+            effective_targets::resolve_global_rule_target_with(registry, config, tool_id, &sources)
+        {
             target_path_groups
                 .entry(target.expanded_key())
                 .or_default()

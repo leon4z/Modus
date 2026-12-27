@@ -226,14 +226,15 @@ fn detected_rule_sources(
         || !protected.is_empty()
         || has_user_configured_rule_source(adapter.id(), effective_capabilities)
     {
-        return rule_sources::discover_rule_sources_for_adapter(
+        return rule_sources::discover_rule_sources_with_policy(
             adapter.id(),
             effective_capabilities,
+            protected,
         )
         .unwrap_or_default();
     }
     adapter.read_rules().unwrap_or_else(|_| {
-        rule_sources::discover_rule_sources_for_adapter(adapter.id(), base_capabilities)
+        rule_sources::discover_rule_sources_with_policy(adapter.id(), base_capabilities, protected)
             .unwrap_or_default()
     })
 }
@@ -727,7 +728,7 @@ impl ToolRegistry {
                 let detected = presence.detected;
                 let declared = adapter.capabilities_with_apps(&apps);
                 let (base_capabilities, capabilities) =
-                    effective_capabilities::resolve_capability_layers(adapter.id(), &declared, config);
+                    effective_capabilities::resolve_capability_layers(adapter.id(), &declared, config, &protected);
                 let base_skill_projections =
                     skill_capability_projections(adapter.id(), &base_capabilities);
                 let certified_global_rule_target =

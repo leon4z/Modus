@@ -16,7 +16,8 @@ pub fn resolve_effective_capabilities(
     base_capabilities: &[ToolCapability],
     config: &AppConfig,
 ) -> Vec<ToolCapability> {
-    resolve_capability_layers(tool_id, base_capabilities, config).1
+    let protected = ProtectedSources::new(config);
+    resolve_capability_layers(tool_id, base_capabilities, config, &protected).1
 }
 
 // Settings compares overrides with the same native defaults used for discovery.
@@ -24,6 +25,7 @@ pub(crate) fn resolve_capability_layers<'a>(
     tool_id: &str,
     base_capabilities: &'a [ToolCapability],
     config: &AppConfig,
+    protected: &ProtectedSources,
 ) -> (Cow<'a, [ToolCapability]>, Vec<ToolCapability>) {
     if !availability::is_available(tool_id) {
         return (Cow::Borrowed(&[]), Vec::new());
@@ -31,10 +33,9 @@ pub(crate) fn resolve_capability_layers<'a>(
     let canonical_tool_id =
         crate::platform::tool_catalog::normalization::canonical_tool_id(tool_id);
     let overrides = config.tool_capability_overrides.get(&canonical_tool_id);
-    let protected = ProtectedSources::new(config);
     let mut defaults = Cow::Borrowed(base_capabilities);
     if is_trae_desktop(&canonical_tool_id)
-        && trae_shared_skills_disabled(base_capabilities, &protected)
+        && trae_shared_skills_disabled(base_capabilities, protected)
     {
         defaults.to_mut().retain(|cap| cap.id != "shared-skills");
     }
@@ -44,7 +45,7 @@ pub(crate) fn resolve_capability_layers<'a>(
             .any(|cap| cap.id == "shared-skills")
         && !kiro_uses_local_v3(
             base_capabilities,
-            &protected,
+            protected,
             crate::platform::tool_adapters::command_exists("kiro-cli"),
         )
     {
@@ -91,7 +92,7 @@ pub(crate) fn resolve_capability_layers<'a>(
         apply_tool_skill_directory_override(&mut capabilities, skill_dir);
     }
 
-    retain_available_sources(&mut capabilities, &protected);
+    retain_available_sources(&mut capabilities, protected);
     (defaults, capabilities)
 }
 

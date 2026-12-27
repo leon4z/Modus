@@ -108,11 +108,20 @@ pub(crate) fn resolve_effective_global_rule_target(
     config: &app_config::AppConfig,
     tool_id: &str,
 ) -> Option<EffectiveGlobalRuleTarget> {
+    resolve_global_rule_target_with(registry, config, tool_id, &ProtectedSources::new(config))
+}
+
+/// Same as above for a loop over many tools, which should scan the protected folders only once.
+pub(super) fn resolve_global_rule_target_with(
+    registry: &ToolRegistry,
+    config: &app_config::AppConfig,
+    tool_id: &str,
+    sources: &ProtectedSources,
+) -> Option<EffectiveGlobalRuleTarget> {
     let canonical = canonical_tool_id(tool_id, &[]);
     if !availability::is_available(&canonical) {
         return None;
     }
-    let sources = ProtectedSources::new(config);
     let allowed = |path: &String| !sources.blocks(&PathBuf::from(expanded_target_key(path)), false);
     let default = certified_default_global_rule_target(registry, &canonical).filter(allowed);
     if crate::platform::tool_catalog::registry::uses_bounded_user_sources(&canonical)
@@ -173,8 +182,9 @@ pub(crate) fn resolved_effective_global_rule_targets(
     ids.sort();
     ids.dedup();
 
+    let sources = ProtectedSources::new(config);
     ids.into_iter()
-        .filter_map(|tool_id| resolve_effective_global_rule_target(registry, config, &tool_id))
+        .filter_map(|tool_id| resolve_global_rule_target_with(registry, config, &tool_id, &sources))
         .map(|target| (target.tool_id, target.raw_path))
         .collect()
 }

@@ -148,10 +148,12 @@ fn relationships(
     active: &[String],
 ) -> BTreeSet<(PathBuf, String, String)> {
     let mut result = BTreeSet::new();
+    let sources = availability::ProtectedSources::new(config);
     for rule in &config.default_rules {
         for id in management::persisted_rule_relationship_tool_ids(rule, active) {
             let raw = effective_targets::normalized_override_target(config, &id).or_else(|| {
-                resolve_effective_global_rule_target(registry, config, &id).map(|t| t.raw_path)
+                effective_targets::resolve_global_rule_target_with(registry, config, &id, &sources)
+                    .map(|t| t.raw_path)
             });
             if let Some(raw) = raw {
                 let p = PathBuf::from(shellexpand::tilde(&raw).to_string());

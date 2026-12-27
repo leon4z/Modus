@@ -1,5 +1,9 @@
 # Modus Changelog
 
+## 1.0.19 - Unreleased
+
+- Injecting rules is faster when many agents are enabled. The review opens sooner, and so does writing after you confirm.
+
 ## 1.0.18 - 2026-12-26
 
 - New Agents page. See which rules, Skills, MCP servers, hooks and plugins each built-in agent can use, where they come from, roughly how many tokens they take, and why others are not available. Choose a project to include what it adds, with search and projects grouped by folder.

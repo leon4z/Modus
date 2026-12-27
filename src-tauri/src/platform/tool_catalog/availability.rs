@@ -58,6 +58,7 @@ static NATIVE_SOURCES: OnceLock<BTreeMap<String, Vec<PathBuf>>> = OnceLock::new(
 #[cfg(test)]
 thread_local! {
     static TEST_POLICY: std::cell::RefCell<Option<Policy>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static SOURCE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn with_policy<T>(f: impl FnOnce(&Policy) -> T) -> T {
@@ -291,6 +292,8 @@ impl ProtectedSources {
             if !policy.suspended && policy.disabled.is_empty() {
                 return Vec::new();
             }
+            #[cfg(test)]
+            SOURCE_SCANS.with(|scans| scans.set(scans.get() + 1));
             let resolve = |path: PathBuf| [normalized_path(&path), resolved_source(&path)];
             let enabled: BTreeSet<_> = registry::definitions()
                 .iter()

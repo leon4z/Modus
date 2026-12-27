@@ -1065,3 +1065,24 @@ fn updating_the_global_rule_only_flags_blocks_edited_outside_modus() {
     save(&mut config, "fourth version");
     assert_eq!(config.replaced_rule_hashes.len(), known + 1);
 }
+
+#[test]
+fn a_preview_does_not_rescan_protected_folders_for_every_tool() {
+    use crate::platform::tool_catalog::availability::{with_test_policy, SOURCE_SCANS};
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let registry = adapters(home);
+    let file = put(home, ".claude/CLAUDE.md", "personal\n");
+    let mut config = injection_config("claude-code");
+    config.managed_tools = registry.tool_ids();
+    config.default_rules[0].managed_targets = Some(registry.tool_ids());
+    with_test_policy(r#"{"disabled_builtin_tools":["windsurf"]}"#, || {
+        SOURCE_SCANS.with(|scans| scans.set(0));
+        let path = file.to_str().unwrap();
+        preview::inspect_with_config(&registry, "claude-code", path, Operation::Inject, "", config)
+            .unwrap();
+        let scans = SOURCE_SCANS.with(|scans| scans.get());
+        // Opening the injection dialog previews every tool, so one scan per tool adds up fast.
+        assert!(scans > 0 && scans < registry.tool_ids().len(), "{scans} scans");
+    });
+}

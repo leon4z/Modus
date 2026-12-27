@@ -9,6 +9,7 @@ use super::{
     ToolCapabilityFormat, ToolCapabilityKind, ToolCapabilitySourceConfidence,
     ToolSourceDiagnosticState,
 };
+use crate::platform::tool_catalog::availability::ProtectedSources;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -58,23 +59,32 @@ pub fn discover_rule_sources_for_adapter(
     adapter_id: &str,
     capabilities: &[ToolCapability],
 ) -> Result<Vec<RuleSource>, String> {
-    Ok(discover_rule_sources_with_diagnostics_for_adapter(adapter_id, capabilities)?.sources)
+    discover_rule_sources_with_policy(adapter_id, capabilities, &ProtectedSources::current())
+}
+
+/// Reuse one scan of the protected folders when several tools are read together.
+pub(crate) fn discover_rule_sources_with_policy(
+    adapter_id: &str,
+    capabilities: &[ToolCapability],
+    protected: &ProtectedSources,
+) -> Result<Vec<RuleSource>, String> {
+    Ok(discover_with_diagnostics(adapter_id, capabilities, protected)?.sources)
 }
 
 #[cfg(test)]
 pub fn discover_rule_sources_with_diagnostics(
     capabilities: &[ToolCapability],
 ) -> Result<RuleSourceDiscovery, String> {
-    discover_rule_sources_with_diagnostics_for_adapter("", capabilities)
+    discover_with_diagnostics("", capabilities, &ProtectedSources::current())
 }
 
-pub fn discover_rule_sources_with_diagnostics_for_adapter(
+fn discover_with_diagnostics(
     adapter_id: &str,
     capabilities: &[ToolCapability],
+    protected: &ProtectedSources,
 ) -> Result<RuleSourceDiscovery, String> {
     let mut discovery = RuleSourceDiscovery::default();
     let mut seen = HashSet::new();
-    let protected = crate::platform::tool_catalog::availability::ProtectedSources::current();
 
     for policy in rule_discovery_policies_for_adapter(adapter_id, capabilities) {
         match policy.source_kind {
@@ -85,7 +95,7 @@ pub fn discover_rule_sources_with_diagnostics_for_adapter(
                     &policy.source,
                     &mut seen,
                     &mut discovery,
-                    &protected,
+                    protected,
                 )?;
             }
             RuleDiscoverySourceKind::FixedFile => {
@@ -96,7 +106,7 @@ pub fn discover_rule_sources_with_diagnostics_for_adapter(
                     false,
                     &mut seen,
                     &mut discovery,
-                    &protected,
+                    protected,
                 );
             }
         }
