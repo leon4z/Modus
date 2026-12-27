@@ -94,7 +94,7 @@ describe("button visual system", () => {
     expect(cssBlock(compactEditor, ".btn-secondary")).toContain("background: var(--bg-subtle);");
 
     for (const path of [
-      "src/lib/features/config/components/ConfigPanel.svelte",
+      "src/lib/features/agents/components/ContextFileDialog.svelte",
       "src/lib/features/mcp/components/McpPanel.svelte",
       "src/lib/features/rules/components/RulesModule.svelte",
     ]) {

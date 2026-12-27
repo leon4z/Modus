@@ -14,15 +14,16 @@ export const MAIN_COUNTS = [
 export const MORE_COUNTS = [
   { view: "agents", section: "hooks", label: "dashboard.metrics.hooks", field: "hook_count" },
   { view: "agents", section: "plugins", label: "dashboard.metrics.plugins", field: "plugin_count" },
-  { view: "config", label: "dashboard.metrics.configs", field: "config_count" },
+  { view: "agents", section: "config", label: "dashboard.metrics.configs", field: "config_count" },
 ];
 
 /**
  * The page that lists exactly what the number counts. Plugins and what cannot be used make the
- * other pages show different numbers. Agents without a page of their own keep those.
+ * other pages show different numbers. For an agent the user added, only those pages list anything but its
+ * configuration files.
  * @param {Count} count @param {string} toolId
  * @returns {[view: string, section?: string]}
  */
 export function placeOf(count, toolId) {
-  return count.section && hasAgentPage(toolId) ? ["agents", count.section] : [count.view];
+  return count.section && (count.section === "config" || hasAgentPage(toolId)) ? ["agents", count.section] : [count.view];
 }

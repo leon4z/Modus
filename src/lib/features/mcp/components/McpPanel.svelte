@@ -722,7 +722,7 @@
     <ModulePerformanceBar moduleId="mcp" />
 
     {#if view === "tool" && currentToolId === "opencode" && sources.filter((/** @type {any} */ item) => item.exists).length > 1}
-      <div class="backup-note">{$t("config.panel.opencode_order", { files: sources.map((/** @type {any} */ item) => item.label).join(" → ") })}</div>
+      <div class="backup-note">{$t("agents.config.opencode_order", { files: sources.map((/** @type {any} */ item) => item.label).join(" → ") })}</div>
     {/if}
     {#if traeSections && entries.length}
       <div class="backup-note">{$t("mcp.panel.trae_sections")}</div>

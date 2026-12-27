@@ -11,7 +11,6 @@
   import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
   import SkillDialog from "$lib/features/skills/components/SkillDialog.svelte";
   import SkillsModule from "$lib/features/skills/components/SkillsModule.svelte";
-  import ConfigPanel from "$lib/features/config/components/ConfigPanel.svelte";
   import { DiscoverModule } from "$lib/features/discover/index.js";
   import McpPanel from "$lib/features/mcp/components/McpPanel.svelte";
   import SettingsModule from "$lib/features/settings/components/SettingsModule.svelte";
@@ -21,7 +20,7 @@
   import { shortcutAction } from "$lib/app/shortcuts.js";
   import { takeOpenedElsewhere } from "$lib/shared/api/openFile.js";
   import { normalizePrimaryView } from "$lib/app/views.js";
-  import { loadTools, activeView, activeToolId, detectedTools, managedTools, managedToolIds, appInitialized, pendingSubTab, theme } from "$lib/features/tools/index.js";
+  import { loadTools, activeView, activeToolId, detectedTools, managedToolIds, appInitialized, theme } from "$lib/features/tools/index.js";
   import {
     invalidateSkillInventory,
     prewarmSkillInventory,
@@ -47,8 +46,6 @@
   let skillsModuleRef = $state(null);
   /** @type {any} */
   let mcpModuleRef = $state(null);
-  /** @type {any} */
-  let configModuleRef = $state(null);
   /** @type {any} */
   let discoverModuleRef = $state(null);
   /** @type {any} */
@@ -485,8 +482,6 @@
         return skillsModuleRef;
       case "mcp":
         return mcpModuleRef;
-      case "config":
-        return configModuleRef;
       case "discover":
         return discoverModuleRef;
       default:
@@ -537,11 +532,6 @@
     if (normalizedView !== currentView) {
       activeView.set(normalizedView);
       return;
-    }
-    if (currentView === "config" && $pendingSubTab === "default") {
-      const first = $managedTools[0];
-      if (first) activeToolId.set(first.id);
-      pendingSubTab.set(null);
     }
   });
 
@@ -723,14 +713,6 @@
       {:else if currentView === "mcp"}
         <McpPanel
           bind:this={mcpModuleRef}
-          bind:searchOpen
-          bind:globalSearchQuery
-        />
-
-      <!-- Config View -->
-      {:else if currentView === "config"}
-        <ConfigPanel
-          bind:this={configModuleRef}
           bind:searchOpen
           bind:globalSearchQuery
         />

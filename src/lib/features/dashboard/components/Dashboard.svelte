@@ -8,7 +8,6 @@
     AttentionList,
     collectProblems,
     getDashboard,
-    hasAgentPage,
     ignoreProblem,
     ignoredProblems,
     keepOverview,
@@ -183,7 +182,7 @@
         <h3 class="agents-title">{$t("sidebar.agents")} <span>{visibleTools.length}</span></h3>
         {#if visibleTools.length}
           {@const AgentList = $homeView === "table" ? AgentTable : AgentCards}
-          <AgentList tools={visibleTools} problems={agentProblems} hasPage={hasAgentPage} onOpen={goToView} />
+          <AgentList tools={visibleTools} problems={agentProblems} onOpen={goToView} />
         {:else}
           <div class="no-tools-tip">{$t("dashboard.no_tools")}</div>
         {/if}

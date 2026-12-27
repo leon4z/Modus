@@ -130,7 +130,6 @@
 - [智能体](docs/agents.md)
 - [规则](docs/rules.md)
 - [技能](docs/skills.md)
-- [配置](docs/config.md)
 - [发现](docs/discover.md)
 - [MCP](docs/mcp.md)
 - [设置](docs/settings.md)

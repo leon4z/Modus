@@ -285,10 +285,10 @@ describe("Dashboard", () => {
     expect([get(activeView), get(pendingSubTab)]).toEqual(["agents", "skills"]);
     expect(get(activeToolId)).toBe("codex");
     await fireEvent.click(screen.getByRole("button", { name: "Codex: Config 1" }));
-    expect([get(activeView), get(pendingSubTab)]).toEqual(["config", "tool"]);
+    expect([get(activeView), get(pendingSubTab)]).toEqual(["agents", "config"]);
   });
 
-  it("opens the pages themselves for an agent without a page of its own", async () => {
+  it("opens the pages themselves for an agent the user added, except for its config files", async () => {
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue(dashboardData(["my-tool"]));
     tools.set([{ id: "my-tool", name: "My Tool", detected: true }]);
@@ -296,6 +296,8 @@ describe("Dashboard", () => {
     render(Dashboard);
     await fireEvent.click(await screen.findByRole("button", { name: "My Tool: Skills 2" }));
     expect([get(activeView), get(pendingSubTab)]).toEqual(["skills", "tool"]);
+    await fireEvent.click(screen.getByRole("button", { name: "My Tool: Config 1" }));
+    expect([get(activeView), get(pendingSubTab)]).toEqual(["agents", "config"]);
   });
 
   it("shows nothing to handle when everything is in order", async () => {
@@ -324,7 +326,7 @@ describe("Dashboard", () => {
     await waitFor(() => expect(toolApiMocks.listTools).toHaveBeenCalled());
   });
 
-  it("opens the agent page from a row only where that page exists", async () => {
+  it("opens the agent page from a row", async () => {
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue(dashboardData(["codex", "my-tool"]));
 
@@ -333,7 +335,8 @@ describe("Dashboard", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
     expect(get(activeView)).toBe("agents");
     expect(get(activeToolId)).toBe("codex");
-    expect(screen.queryByRole("button", { name: "My Tool" })).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "My Tool" }));
+    expect(get(activeToolId)).toBe("my-tool");
   });
 
   it("opens a different copy for comparison and remembers an ignored one", async () => {

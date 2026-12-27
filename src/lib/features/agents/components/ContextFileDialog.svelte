@@ -1,6 +1,6 @@
 <script>
-  // Purpose: Read a rule, a skill, an MCP server or a hook over the Agents page, and edit a rule or a server there.
-  import { Blocks, Pencil, PlugZap, ScrollText, Webhook } from "lucide-svelte";
+  // Purpose: Read anything listed on the Agents page over it, and edit a rule, a server or a configuration file there.
+  import { Blocks, Pencil, PlugZap, ScrollText, Settings2, Webhook } from "lucide-svelte";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import DetailDialog from "$lib/shared/components/DetailDialog.svelte";
@@ -15,15 +15,16 @@
   import { readAgentHook } from "../api/agents.js";
   import { skillFolder } from "../domain/agentContext.js";
   import { openItem } from "../domain/editableItem.js";
+  import ContentSearch from "./ContentSearch.svelte";
 
-  /** @type {{ kind: "rules" | "skills" | "mcp" | "hooks", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void }} */
+  /** @type {{ kind: "rules" | "skills" | "mcp" | "hooks" | "config", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void }} */
   let { kind, item, agent, project, onClose, onManage, onSaved } = $props();
 
-  const ICONS = { rules: ScrollText, skills: Blocks, mcp: PlugZap, hooks: Webhook };
+  const ICONS = { rules: ScrollText, skills: Blocks, mcp: PlugZap, hooks: Webhook, config: Settings2 };
   let Icon = $derived(ICONS[kind]);
   let own = $derived(item.origin === "personal");
   let managed = $derived(own && (kind === "rules" || kind === "mcp"));
-  let source = $derived(item.plugin ? $t("agents.mcp.from_plugin", { name: item.plugin }) : own ? "" : $t(`agents.origin.${item.origin}`));
+  let source = $derived(item.plugin ? $t("agents.mcp.from_plugin", { name: item.plugin }) : own ? item.client || "" : $t(`agents.origin.${item.origin}`));
 
   // A command of Claude Code is a single file without a folder of its own.
   let folder = $derived(kind === "skills" && item.path.endsWith("/SKILL.md") ? skillFolder(item) : "");
@@ -53,9 +54,16 @@
   let saving = $state(false);
   let saved = $state(false);
   let problem = $state("");
+  /** @type {any} */
+  let search = $state(null);
+  let found = $state({ query: "", index: 0, version: 0 });
   let dirty = $derived(editing && draft !== opened?.content);
 
   $effect(() => (dirty ? holdUnsavedChanges() : undefined));
+
+  export function focusSearch() {
+    search?.focus();
+  }
 
   /** @param {string} path */
   async function read(path) {
@@ -96,7 +104,7 @@
       saved = true;
       version += 1;
     } catch (cause) {
-      problem = String(cause) === "configuration_changed" ? $t("global.msg.configuration_changed") : explain(cause);
+      problem = String(cause) === "configuration_changed" ? $t("global.msg.configuration_changed") : known(cause) || String(cause);
     } finally {
       saving = false;
     }
@@ -107,16 +115,22 @@
   }
 
   /** @param {unknown} cause */
-  function explain(cause) {
+  function known(cause) {
     if (cause === "hook_gone") return $t("agents.detail.hook_gone");
     if (cause === "read_only") return $t("agents.detail.read_only");
-    return cause === "item_gone" ? $t("agents.detail.gone") : $t("agents.failed", { err: String(cause) });
+    return cause === "item_gone" ? $t("agents.detail.gone") : "";
+  }
+
+  /** @param {unknown} cause */
+  function explain(cause) {
+    return known(cause) || $t("agents.failed", { err: String(cause) });
   }
 </script>
 
 <DetailDialog title={item.name} subtitle={[agent.name, source].filter(Boolean).join(" · ")} onClose={close}>
   {#snippet icon()}<Icon size={18} strokeWidth={1.8} />{/snippet}
   {#snippet actions()}
+    {#if kind === "config" && opened}<ContentSearch bind:this={search} bind:target={found} content={editing ? draft : opened.content} />{/if}
     {#if editing}
       {#if dirty}<span class="status dirty">{$t("rules.editor.unsaved")}</span>{/if}
       <button type="button" class="file-viewer-btn" onclick={cancel} disabled={saving}>{$t("rules.editor.cancel")}</button>
@@ -147,11 +161,12 @@
         <ContentEditor
           bind:value={draft} originalValue={opened?.content || ""} editing filename={shown} {saving} ariaLabel={item.name}
           fill={true} minHeight="0" framed={false} showModeToggle={false} showActions={false} showFooter={false} onSave={save}
+          externalSearchQuery={found.query} externalSearchMatchIndex={found.index} externalSearchVersion={found.version}
         />
       </div>
     {:else}
       {#key version}
-        <DocumentView file={shown} label={formatPath(folder ? `${folder}/${file}` : item.path)} {read} {explain} images={own} />
+        <DocumentView file={shown} label={formatPath(folder ? `${folder}/${file}` : item.path)} {read} {explain} images={own} search={found} />
       {/key}
     {/if}
   </div>

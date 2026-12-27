@@ -38,11 +38,11 @@ If you close the system window before the download finishes, Modus checks again 
 
 ## Tool Management
 
-Settings controls Modus' management scope. Disabling a tool removes it from normal Home, Agents, Rules, Skills, Config, and MCP surfaces, but it does not delete the external tool's files.
+Settings controls Modus' management scope. Disabling a tool removes it from normal Home, Agents, Rules, Skills and MCP surfaces, but it does not delete the external tool's files.
 
 For Antigravity, Qoder and Qoder CN, the **APP**, **IDE** and **CLI** badges identify the clients Modus detected. Qoder CN and WorkBuddy AI have their own settings and files.
 
-In Rules, Skills, MCP and Config, client labels identify which clients share a file. They appear only when the selected tool has sources for different clients in that view. For example, **APP / CLI** indicates a shared file even if you have only one of those clients installed.
+In Rules, Skills, MCP and the config files on the Agents page, client labels identify which clients share a file. They appear only when the selected tool has sources for different clients in that view. For example, **APP / CLI** indicates a shared file even if you have only one of those clients installed.
 
 TRAE and TRAE CN share one standalone CLI. With both desktop apps installed, both rows show the CLI badge and TRAE lists the CLI files. With only the Chinese desktop installed, TRAE CN lists those files. With only the CLI installed, a single TRAE CLI row appears.
 
@@ -64,4 +64,4 @@ Settings includes the app update surface. When an update is detected, Modus can 
 
 ## Scope
 
-Settings changes Modus-owned preferences and management scope. It does not delete external tool files, rewrite tool-owned sources, or perform module actions that belong to Rules, Skills, Config, or MCP.
+Settings changes Modus-owned preferences and management scope. It does not delete external tool files, rewrite tool-owned sources, or perform module actions that belong to Agents, Rules, Skills, or MCP.

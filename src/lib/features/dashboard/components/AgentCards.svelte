@@ -4,22 +4,17 @@
   import { t } from "$lib/shared/i18n/index.js";
   import { MAIN_COUNTS, MORE_COUNTS, placeOf } from "../domain/agentCounts.js";
 
-  /** @type {{ tools: any[], problems: Record<string, number>, hasPage: (toolId: string) => boolean, onOpen: (toolId: string, view: string, section?: string) => void }} */
-  let { tools, problems, hasPage, onOpen } = $props();
+  /** @type {{ tools: any[], problems: Record<string, number>, onOpen: (toolId: string, view: string, section?: string) => void }} */
+  let { tools, problems, onOpen } = $props();
 </script>
 
 <ul class="cards">
   {#each tools as tool (tool.tool_id)}
-    {@const opens = hasPage(tool.tool_id)}
     {@const more = MORE_COUNTS.filter((count) => tool[count.field])}
-    <li class="card" class:opens>
+    <li class="card">
       <div class="head">
         <ToolIcon toolId={tool.tool_id} size={28} />
-        {#if opens}
-          <button type="button" class="name" onclick={() => onOpen(tool.tool_id, "agents")}>{tool.tool_name}</button>
-        {:else}
-          <span class="name">{tool.tool_name}</span>
-        {/if}
+        <button type="button" class="name" onclick={() => onOpen(tool.tool_id, "agents")}>{tool.tool_name}</button>
         {#if problems[tool.tool_id]}<span class="problems">{$t("home.agent_problems", { count: problems[tool.tool_id] })}</span>{/if}
       </div>
       <div class="main">
@@ -46,7 +41,7 @@
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
   .card { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 10px; border-radius: var(--radius-panel); background: var(--bg-group); }
   .card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--bg-hover); opacity: 0; transition: opacity 0.12s ease; pointer-events: none; }
-  .card.opens:hover::before { opacity: 1; }
+  .card:hover::before { opacity: 1; }
   .head { display: flex; align-items: center; gap: 10px; min-height: 28px; }
   .name {
     flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--color-text-main); font: inherit; font-size: 14px;

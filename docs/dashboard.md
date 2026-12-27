@@ -13,11 +13,11 @@ This list appears only when Modus finds a definite problem. Home never changes a
 | An agent's hook points to a missing script, a script without permission to run, or repeats another. | Opens that agent, where the hook is explained. Choose **Ignore** to hide it until its hooks change. |
 | Global rules are out of sync or were changed elsewhere | Opens Rules, where you can review the differences first. |
 | An agent's configuration folder is missing or cannot be read | Opens that agent in Settings. |
-| A configuration or MCP file cannot be read | Opens the file in Config or MCP. |
+| A configuration or MCP file cannot be read | Opens the Agents page at its config files, or the MCP page. |
 
 ## Agents
 
-Home counts the rules, Skills, MCP servers and hooks each agent can use, including those from plugins, along with its plugins and configuration files. For a built-in agent, the numbers match the [Agents page](./agents.md) without a project, and selecting one opens that section. **Config** opens the Config page. For an agent you added yourself, Home counts the files Modus found, and each number opens its own page.
+Home counts the rules, Skills, MCP servers and hooks each agent can use, including those from plugins, along with its plugins and configuration files. For a built-in agent, the numbers match the [Agents page](./agents.md) without a project, and selecting one opens that section. For an agent you added yourself, Home counts the files Modus found. **Config** opens the Agents page, and each other number opens its own page.
 
 Choose **Cards** or **Table** under **Home view** in Settings. Both mark agents with a problem of their own, and the number matches the list at the top of that agent's page. Different versions of a Skill are not counted there, because each agent still works with the copy it has.
 

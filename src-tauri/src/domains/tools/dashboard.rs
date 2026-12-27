@@ -116,7 +116,7 @@ fn unreadable_files(
             view: "config",
         })
         .collect();
-    // One file often holds both, and the Config page can open the whole file.
+    // One file often holds both, and the Agents page can open the whole file.
     for path in unreadable_mcp_files(registry, &tool.id, config) {
         if !files.iter().any(|file| file.path == path) {
             files.push(UnreadableFile { path, view: "mcp" });

@@ -11,8 +11,8 @@
   import { translateMarkdown } from "../api/skills.js";
   import { translationTargetFor } from "../domain/translationTarget.js";
 
-  /** @type {{ file: string, label?: string, read: (file: string) => Promise<string>, explain: (cause: unknown) => string, images?: boolean, onRead?: () => void }} */
-  let { file, label = "", read, explain, images = true, onRead } = $props();
+  /** @type {{ file: string, label?: string, read: (file: string) => Promise<string>, explain: (cause: unknown) => string, images?: boolean, search?: { query: string, index: number, version: number }, onRead?: () => void }} */
+  let { file, label = "", read, explain, images = true, search = undefined, onRead } = $props();
 
   let content = $state("");
   let error = $state("");
@@ -101,6 +101,7 @@
     <ContentEditor
       value={translation || content} originalValue={translation || content} bind:preview markdown={isMarkdown} {images} filename={file}
       fill={true} minHeight="0" framed={false} showModeToggle={false} showActions={false} showFooter={false}
+      externalSearchQuery={search?.query} externalSearchMatchIndex={search?.index} externalSearchVersion={search?.version}
       formatPreviewContent={formatFrontmatterForMarkdown}
     />
   {/if}

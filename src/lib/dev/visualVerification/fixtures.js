@@ -6,7 +6,7 @@ export const VISUAL_VERIFICATION_VIEWS = [
   "rules",
   "skills",
   "mcp",
-  "config", "discover",
+  "discover",
   "settings",
 ];
 
@@ -1435,12 +1435,14 @@ const commandFixtures = {
     const file = configFiles.find((item) => item.id === fileId) || configFiles[0];
     return {
       ...clone(file),
+      revision: "visual",
       content: file.format === "toml"
         ? "model = \"gpt-5\"\n[plugins.\"build-web-apps@openai-curated-with-an-extra-long-name-for-visual-wrap-check\"]\nenabled = true\n[profiles.community]\ntrust_level = \"trusted\"\n"
         : "{\n  \"model\": \"gpt-5\"\n}\n",
     };
   },
   save_config_file: () => ({
+    revision: "visual",
     backup_path: "/Users/visual/.backup/config",
     size_bytes: 160,
     modified_unix: 1_777_000_200,

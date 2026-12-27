@@ -11,6 +11,7 @@
 - A Skill now names the clients of an agent, such as APP or CLI, only when the agent has separate copies for them. The Manage page also marks folders that only some clients read, for example "CLI only".
 - On the Agents page, select any rule, Skill, MCP server or hook to read it, including those from plugins and projects and those that are not available. Skills show all their files.
 - Edit your own rules and MCP servers, and those of a project, without leaving the Agents page. The file is backed up first, and a file that changed in the meantime is not overwritten.
+- Config is now part of the Agents page instead of a page of its own. Open an agent and select a file under **Config files** to read, search or edit it. Agents you added yourself are listed there too, with their config files.
 - Numbers on Home now count what an agent can use, including what plugins bring, and match the Agents page. Selecting one opens that section. They also fill the whole card.
 - The MCP page can remove a server. Only that entry is deleted, and the file is backed up first.
 - CodeBuddy's separate MCP file for the command line is now listed when it exists.
@@ -18,7 +19,7 @@
 - Skills, rules and MCP servers opened from Home, Agents or Discover now appear over that page. Closing them brings you back to where you were.
 - When agent names do not fit in one row, the selector now keeps the name of the selected agent and shows the others as icons. Point to an icon to see its name.
 - Modus now calls the apps it manages agents instead of tools.
-- Keyboard shortcuts follow the new sidebar order. `⌘2` opens Agents, and Rules, Skills, MCP and Config move to `⌘3` through `⌘6`. `⌘7` opens Discover.
+- Keyboard shortcuts follow the new sidebar order. `⌘2` opens Agents, and Rules, Skills and MCP move to `⌘3` through `⌘5`. `⌘6` opens Discover.
 
 ## 1.0.17 - 2026-12-24
 

@@ -5,8 +5,8 @@
   import { t } from "$lib/shared/i18n/index.js";
   import { MAIN_COUNTS, MORE_COUNTS, placeOf } from "../domain/agentCounts.js";
 
-  /** @type {{ tools: any[], problems: Record<string, number>, hasPage: (toolId: string) => boolean, onOpen: (toolId: string, view: string, section?: string) => void }} */
-  let { tools, problems, hasPage, onOpen } = $props();
+  /** @type {{ tools: any[], problems: Record<string, number>, onOpen: (toolId: string, view: string, section?: string) => void }} */
+  let { tools, problems, onOpen } = $props();
 
   const COLUMNS = [...MAIN_COUNTS.map((count) => ({ ...count, main: true })), ...MORE_COUNTS.map((count) => ({ ...count, main: false }))];
 </script>
@@ -22,16 +22,11 @@
     </thead>
     <tbody>
       {#each tools as tool (tool.tool_id)}
-        {@const opens = hasPage(tool.tool_id)}
-        <tr class:opens>
+        <tr>
           <th scope="row">
             <div class="agent">
               <ToolIcon toolId={tool.tool_id} size={24} />
-              {#if opens}
-                <button type="button" class="name" onclick={() => onOpen(tool.tool_id, "agents")}>{tool.tool_name}</button>
-              {:else}
-                <span class="name">{tool.tool_name}</span>
-              {/if}
+              <button type="button" class="name" onclick={() => onOpen(tool.tool_id, "agents")}>{tool.tool_name}</button>
               {#if problems[tool.tool_id]}<span class="problems">{$t("home.agent_problems", { count: problems[tool.tool_id] })}</span>{/if}
             </div>
           </th>
@@ -48,7 +43,7 @@
               {/if}
             </td>
           {/each}
-          <td class="end">{#if opens}<ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />{/if}</td>
+          <td class="end"><ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" /></td>
         </tr>
       {/each}
     </tbody>
@@ -69,8 +64,8 @@
   tbody tr:nth-child(odd) > * { background: var(--bg-subtle); }
   tbody tr > :first-child { border-radius: 9px 0 0 9px; }
   tbody tr > :last-child { border-radius: 0 9px 9px 0; }
-  tbody tr.opens:hover > * { background: var(--bg-active); }
-  tbody tr.opens:hover .end > :global(svg) { opacity: 0.7; }
+  tbody tr:hover > * { background: var(--bg-active); }
+  tbody tr:hover .end > :global(svg) { opacity: 0.7; }
   .agent { display: flex; align-items: center; gap: 11px; min-width: 0; }
   .name { padding: 0; border: 0; background: transparent; color: var(--color-text-main); font: inherit; font-weight: 600; text-align: left; white-space: nowrap; }
   button.name { cursor: pointer; }

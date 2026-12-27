@@ -1,6 +1,6 @@
 # Agents
 
-See which rules, Skills, MCP servers, hooks and plugins an agent can use, and why others are not available. This page covers every built-in agent.
+See which rules, Skills, MCP servers, hooks and plugins an agent can use, and why others are not available. Edit its config files here too. For an agent you added yourself, only the config files are listed, because Modus does not know its loading rules.
 
 ## Choose a project
 
@@ -15,6 +15,7 @@ Without a project, the page shows what works everywhere. Choose a project to add
 - **Plugins** lists each plugin, what it adds and whether it is on. Select one to unfold its Skills, MCP servers and hooks. They count in the totals of the other sections but are listed only here. Plugins that are off come last. You can read what they contain, but it does not count. A section is left out when an agent has no such feature.
 - **Manual only** means the agent will not choose the Skill on its own, but you can call it by name. **On demand** means the content loads when a matching file is used.
 - **Asks first** marks project content the agent may ask you to trust or approve. Modus cannot always see your answer.
+- **Config files** come last. They are the settings files of the agent itself, and always your own, even when a project is chosen.
 - **Not available** lists items with a known reason, such as a broken symlink, a server waiting for approval, or a Skill in a folder the agent does not read.
 - **Unconfirmed** covers items Modus cannot check from this Mac, such as Skills and MCP connections in your account. Plugins from your ChatGPT account need you to be signed in to Codex.
 
@@ -27,6 +28,15 @@ Select a rule, Skill, MCP server or hook to read it over this page. Closing it b
 Choose **Edit** to change your own rules and MCP servers, or those of a project and the folders above it. You stay on this page. Modus backs up the file first, and for an MCP server it changes only that entry. If the file has changed in the meantime, nothing is overwritten and your draft stays.
 
 Without an **Edit** button, the content is for reading only. This applies to plugins, built-in content, hooks, Skills of a project, and files a project links or imports from outside its folder. Use the menu at the top to show the file in Finder or open it in your text editor. For your own files, the menu also leads to the Rules or MCP page.
+
+## Edit a config file
+
+Select a file under **Config files** to read it in full, then choose **Edit**. The search button, or `⌘F`, finds text in the file. Modus checks the format and backs up the file before saving. If the file has changed in the meantime, nothing is overwritten and your draft stays.
+
+- Files marked **Missing** cannot be opened, and Modus does not create them. Files marked **Read-only** can only be read.
+- Rules files, Skill folders, separate MCP files, credentials, logs and caches are not listed. If a settings file also holds MCP servers, you see and edit the whole file, including any keys.
+- If you see two files called `settings.json` for Qoder, check the path and [client label](./settings.md#tool-management). **IDE** identifies the editor settings. **APP / CLI** marks the single file shared by the desktop app and command line.
+- To add another file or change where Modus looks, open the agent in [Settings](./settings.md#tool-management).
 
 ## Limits
 

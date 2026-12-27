@@ -2,6 +2,7 @@
 import { buildMcpEntries, listMcpConfigSources, readMcpServerConfigFragment, saveMcpServerConfigFragment } from "$lib/features/mcp/index.js";
 import { previewRuleChange, readRuleContent, writeRule } from "$lib/features/rules/index.js";
 import { readAgentItem, saveAgentItem } from "../api/agents.js";
+import { readConfigFile, saveConfigFile } from "../api/configFiles.js";
 
 /**
  * `save` resolves to the item as it now is, or to `null` when the user decides against it.
@@ -10,11 +11,15 @@ import { readAgentItem, saveAgentItem } from "../api/agents.js";
  */
 
 /**
- * The user's own files keep the checks of the Rules and MCP pages.
+ * The user's own files keep the checks of the pages they belong to.
  * @param {{ kind: string, item: any, agent: any, project: string | null, confirm: (preview: any, opened: any) => Promise<boolean> }} options
  * @returns {Promise<Opened>}
  */
 export async function openItem({ kind, item, agent, project, confirm }) {
+  if (kind === "config") {
+    const { content, editable, revision } = await readConfigFile(agent.id, item.id);
+    return ownConfig(agent.id, item.id, content || "", editable ? revision : null);
+  }
   if (item.origin !== "personal") {
     return listed(agent.id, project, kind, item, await readAgentItem(agent.id, project, kind, item));
   }
@@ -74,3 +79,12 @@ function ownServerAt(toolId, sourceId, name, content, revision) {
   };
 }
 
+
+/** @param {string} toolId @param {string} fileId @param {string} content @param {string | null | undefined} revision @returns {Opened} */
+function ownConfig(toolId, fileId, content, revision) {
+  if (!revision) return { content };
+  return {
+    content,
+    save: async (next) => ownConfig(toolId, fileId, next, (await saveConfigFile(toolId, fileId, next, revision)).revision),
+  };
+}

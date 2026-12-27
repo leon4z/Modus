@@ -10,33 +10,43 @@
   import { requestedServer } from "$lib/features/mcp/index.js";
   import { requestedRule } from "$lib/features/rules/index.js";
   import AttentionList from "./AttentionList.svelte";
+  import ConfigSection from "./ConfigSection.svelte";
   import ContextFileDialog from "./ContextFileDialog.svelte";
   import ContextSection from "./ContextSection.svelte";
   import HookSection from "./HookSection.svelte";
   import PluginSection from "./PluginSection.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
+  import { listConfigFiles } from "../api/configFiles.js";
   import { getDashboard, scanProblemSources } from "../api/overview.js";
   import { folderName, hasAgentPage, hookTitle, skillFolder } from "../domain/agentContext.js";
   import { collectProblems, ignoreProblem, ignoredProblems, problemsOf } from "../domain/attention.js";
+  import { configItems } from "../domain/configFiles.js";
   import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
   import { compareCopies, openProblem } from "../stores/openProblem.js";
   import { keepOverview, lastOverview } from "../stores/overview.js";
 
-  let agents = $derived($managedTools.filter((tool) => hasAgentPage(tool.id)));
+  let agents = $derived($managedTools);
   let agent = $derived(agents.find((tool) => tool.id === $activeToolId) || agents[0] || null);
   let agentId = $derived(agent?.id || "");
+  // What an agent the user added loads is unknown. Its configuration files can still be edited.
+  let known = $derived(hasAgentPage(agentId));
   let projectName = $derived($agentProject ? folderName($agentProject) : "");
 
   /** @type {any} */
   let context = $state(null);
   let error = $state("");
+  let configs = $state.raw(/** @type {any[] | null} */ (null));
+  let configError = $state("");
+  let configRequest = 0;
   let refreshing = $state(false);
   let projects = $state(/** @type {string[]} */ ([]));
   let request = 0;
   let pageLoad = Promise.resolve();
   /** @type {any} */
   let showing = $state.raw(null);
+  /** @type {any} */
+  let dialog = $state(null);
 
   let managedKey = $derived($managedToolIds.join("|"));
   let overview = $state.raw(lastOverview($managedToolIds.join("|")));
@@ -67,6 +77,26 @@
     }
   }
 
+  /** @param {string} toolId */
+  async function loadConfigs(toolId) {
+    const current = ++configRequest;
+    try {
+      const found = await listConfigFiles(toolId);
+      if (current !== configRequest) return;
+      configs = configItems(toolId, found);
+      configError = "";
+    } catch (cause) {
+      if (current !== configRequest) return;
+      configs = null;
+      configError = String(cause);
+    }
+  }
+
+  /** @param {string} toolId @param {string | null} project */
+  async function loadPage(toolId, project) {
+    await Promise.all([hasAgentPage(toolId) ? load(toolId, project) : null, loadConfigs(toolId)]);
+  }
+
   /** Reads every agent, so it follows what the page itself needs. @param {string} key @param {boolean} [force] */
   async function loadOverview(key, force = false) {
     const current = ++overviewRequest;
@@ -94,9 +124,14 @@
 
   $effect(() => {
     if (!agentId) return;
+    // An answer for the agent before must not appear under this one.
+    request += 1;
     context = null;
+    error = "";
+    configs = null;
+    configError = "";
     showing = null;
-    pageLoad = load(agentId, $agentProject);
+    pageLoad = loadPage(agentId, $agentProject);
   });
 
   $effect(() => {
@@ -113,7 +148,7 @@
     if (refreshing || !agentId) return;
     refreshing = true;
     try {
-      await Promise.all([load(agentId, $agentProject).then(() => loadOverview(managedKey, true)), loadProjects()]);
+      await Promise.all([loadPage(agentId, $agentProject).then(() => loadOverview(managedKey, true)), loadProjects()]);
     } finally {
       setTimeout(() => (refreshing = false), 400);
     }
@@ -121,9 +156,10 @@
 
   /** The window stays open. What is behind it follows the file. */
   function afterSave() {
-    // The Rules page takes its files from the list of tools.
-    if (showing.kind === "rules" && showing.item.origin === "personal") void loadTools().catch(() => {});
-    void load(agentId, $agentProject).then(() => loadOverview(managedKey, true));
+    // The Rules page takes its files from the list of tools, and the settings of OpenCode can name some.
+    const listed = showing.kind === "rules" ? showing.item.origin === "personal" : showing.kind === "config" && agentId === "opencode";
+    if (listed) void loadTools().catch(() => {});
+    void loadPage(agentId, $agentProject).then(() => loadOverview(managedKey, true));
   }
 
   /** Leaves this page for the one that can also create, share or remove. */
@@ -152,6 +188,15 @@
   }
 
   /** @param {any} item */
+  function openConfig(item) {
+    showing = { kind: "config", item };
+  }
+
+  export function focusModuleSearch() {
+    dialog?.focusSearch();
+  }
+
+  /** @param {any} item */
   function skillAction(item) {
     if (item.reason === "shared_not_read" && item.origin === "shared") {
       return { label: $t("agents.action.add"), run: () => openSkill(item, "install", `add:${agentId}`) };
@@ -173,6 +218,8 @@
 
   /** @param {any} problem */
   async function resolve(problem) {
+    const config = problem.view === "config" && configs?.find((item) => item.path === problem.path);
+    if (config) return openConfig(config);
     if (problem.kind !== "hooks") return openProblem(problem);
     await tick();
     content?.querySelector("[data-hook-problem]")?.scrollIntoView({ block: "center" });
@@ -225,7 +272,7 @@
             onSelect={(/** @type {string} */ id) => activeToolId.set(id)}
           />
         </div>
-        <ProjectPicker {projects} recent={$recentProjects} value={$agentProject} onSelect={(path) => agentProject.set(path)} />
+        {#if known}<ProjectPicker {projects} recent={$recentProjects} value={$agentProject} onSelect={(path) => agentProject.set(path)} />{/if}
       </div>
     </div>
   {/if}
@@ -233,9 +280,7 @@
   <div class="view-scroll-content" bind:this={content}>
     {#if !agent}
       <PrimaryState message={$t("agents.unsupported")} detail={$t("agents.unsupported_detail")} />
-    {:else if error}
-      <PrimaryState message={error} tone="error" />
-    {:else if !context}
+    {:else if known ? !context && !error : !configs && !configError}
       <PrimaryState message={$t("common.loading")} />
     {:else}
       {#if agentProblems.length}
@@ -244,32 +289,40 @@
           onIgnore={(problem) => (ignored = ignoreProblem(problem.key, allProblems))}
         />
       {/if}
-      {#key `${agentId}:${$agentProject}`}
-        <ContextSection kind="rules" items={context.rules} unknown={unknownFor("rules")} agent={agent.name} {projectName} onOpen={openerFor} />
-        <ContextSection
-          kind="skills" {...apart(context.skills)} unknown={unknownFor("skills")} agent={agent.name} {projectName}
-          hidesBuiltin={agentId === "claude-code"} listFull={context.skillListFull} onOpen={openerFor} actionFor={skillAction} {compareFor}
-        />
-        <ContextSection kind="mcp" {...apart(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName} onOpen={openerFor} />
-        {#if context.hooks}
-          {@const { items, fromPlugins } = apart(context.hooks)}
-          <HookSection hooks={items} {fromPlugins} unknown={unknownFor("hooks")} agent={agent.name} onOpen={openerFor} />
-        {/if}
-        {#if context.plugins}
-          <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={openerFor} />
-        {/if}
-      {/key}
-      <p class="footnote">{$t("agents.footnote", { agent: agent.name })}</p>
+      {#if !known}
+        <p class="note">{$t("agents.custom", { agent: agent.name })}</p>
+      {:else if error}
+        <PrimaryState message={error} tone="error" />
+      {:else}
+        {#key `${agentId}:${$agentProject}`}
+          <ContextSection kind="rules" items={context.rules} unknown={unknownFor("rules")} agent={agent.name} {projectName} onOpen={openerFor} />
+          <ContextSection
+            kind="skills" {...apart(context.skills)} unknown={unknownFor("skills")} agent={agent.name} {projectName}
+            hidesBuiltin={agentId === "claude-code"} listFull={context.skillListFull} onOpen={openerFor} actionFor={skillAction} {compareFor}
+          />
+          <ContextSection kind="mcp" {...apart(context.mcp)} unknown={unknownFor("mcp")} agent={agent.name} {projectName} onOpen={openerFor} />
+          {#if context.hooks}
+            {@const { items, fromPlugins } = apart(context.hooks)}
+            <HookSection hooks={items} {fromPlugins} unknown={unknownFor("hooks")} agent={agent.name} onOpen={openerFor} />
+          {/if}
+          {#if context.plugins}
+            <PluginSection plugins={context.plugins} unknown={unknownFor("plugins")} agent={agent.name} contentOf={pluginContent} onOpen={openerFor} />
+          {/if}
+        {/key}
+      {/if}
+      <ConfigSection items={configs} error={configError} {agent} inProject={known && Boolean($agentProject)} onOpen={openConfig} />
+      {#if context}<p class="footnote">{$t("agents.footnote", { agent: agent.name })}</p>{/if}
     {/if}
   </div>
 </div>
 
 {#if showing}
-  <ContextFileDialog kind={showing.kind} item={showing.item} {agent} project={$agentProject} onClose={() => (showing = null)} onManage={manageShown} onSaved={afterSave} />
+  <ContextFileDialog bind:this={dialog} kind={showing.kind} item={showing.item} {agent} project={$agentProject} onClose={() => (showing = null)} onManage={manageShown} onSaved={afterSave} />
 {/if}
 
 <style>
   .context-bar { display: flex; align-items: flex-start; gap: 12px; }
   .agent-choice { flex: 1; min-width: 0; }
+  .note { margin: 0 2px 20px; font-size: 12px; color: var(--color-text-muted); }
   .footnote { margin: 0 2px; font-size: 11px; color: var(--color-text-muted); }
 </style>

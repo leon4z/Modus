@@ -9,10 +9,12 @@ const skillsApi = vi.hoisted(() => ({ listSkillFiles: vi.fn(), readSkillFile: vi
 const overviewApi = vi.hoisted(() => ({ getDashboard: vi.fn(), scanProblemSources: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
+const configApi = vi.hoisted(() => ({ listConfigFiles: vi.fn(), readConfigFile: vi.fn(), saveConfigFile: vi.fn() }));
 const rulesApi = vi.hoisted(() => ({ readRuleContent: vi.fn(), previewRuleChange: vi.fn(), writeRule: vi.fn() }));
 const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn(), saveMcpServerConfigFragment: vi.fn() }));
 
 vi.mock("$lib/features/agents/api/agents.js", () => api);
+vi.mock("$lib/features/agents/api/configFiles.js", () => configApi);
 vi.mock("$lib/features/agents/api/overview.js", () => overviewApi);
 vi.mock("$lib/features/rules/api/rules.js", async (original) => ({ ...(await original()), ...rulesApi }));
 vi.mock("$lib/features/skills/api/skills.js", async (original) => ({ ...(await original()), ...skillsApi }));
@@ -70,17 +72,17 @@ describe("AgentsModule", () => {
     requestedRule.set(null);
     requestedServer.set(null);
     rulesApi.readRuleContent.mockResolvedValue({ content: "# Rules" });
+    configApi.listConfigFiles.mockResolvedValue([]);
     api.listAgentProjects.mockResolvedValue(["/work/app"]);
     api.getAgentContext.mockResolvedValue(context());
   });
   afterEach(cleanup);
 
-  it("starts without a project and offers only agents with checked rules", async () => {
+  it("starts without a project", async () => {
     render(AgentsModule);
 
     expect(await screen.findByText(/2 available · about 400 tokens · 1 from plugins · built-in not included/)).toBeInTheDocument();
     expect(api.getAgentContext).toHaveBeenCalledWith("claude-code", null);
-    expect(screen.queryByRole("button", { name: "My Tool" })).not.toBeInTheDocument();
     expect(screen.getByText("Skills in your claude.ai account")).toBeInTheDocument();
   });
 
@@ -454,6 +456,148 @@ describe("AgentsModule", () => {
     await fireEvent.input(search, { target: { value: "sec" } });
     await fireEvent.submit(/** @type {HTMLFormElement} */ (search.closest("form")));
     await waitFor(() => expect(api.getAgentContext).toHaveBeenLastCalledWith("claude-code", "/Users/me/studio/second"));
+  });
+
+  const settings = { id: "settings", label: "Settings", path: "/home/.claude/settings.json", format: "json", access: "writable", editable: true, exists: true };
+
+  describe("config files", () => {
+    /** @param {string} name */
+    const open = async (name) => {
+      await fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+      return screen.findByRole("dialog", { name });
+    };
+
+    beforeEach(() => {
+      configApi.listConfigFiles.mockResolvedValue([settings]);
+      configApi.readConfigFile.mockResolvedValue({ ...settings, content: '{ "model": "a", "other": "a" }', revision: "r1" });
+    });
+
+    it("saves in place, shows why a save is refused and keeps the draft", async () => {
+      configApi.saveConfigFile.mockRejectedValueOnce("Invalid JSON: expected value").mockRejectedValueOnce("configuration_changed").mockResolvedValue({ revision: "r2" });
+      render(AgentsModule);
+      const dialog = await open("settings.json");
+      await rewrite(dialog, "{bad");
+      const save = () => fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+      await save();
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(/^Invalid JSON: expected value$/);
+      await save();
+      await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent(/draft is still here/));
+      expect(within(dialog).getByRole("textbox")).toHaveTextContent("{bad");
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(configApi.readConfigFile).toHaveBeenCalledTimes(2));
+
+      await rewrite(dialog, "{}");
+      await save();
+      expect(await within(dialog).findByText("Saved")).toBeVisible();
+      expect(configApi.saveConfigFile).toHaveBeenLastCalledWith("claude-code", "settings", "{}", "r1");
+      await waitFor(() => expect(configApi.listConfigFiles).toHaveBeenCalledTimes(2));
+      await rewrite(dialog, "[]");
+      await save();
+      expect(configApi.saveConfigFile).toHaveBeenLastCalledWith("claude-code", "settings", "[]", "r2");
+    });
+
+    it("finds text in the open file, and Escape closes the search before the window", async () => {
+      const user = userEvent.setup();
+      const { component } = render(AgentsModule);
+      const dialog = await open("settings.json");
+      await within(dialog).findByRole("button", { name: "Search" });
+      component.focusModuleSearch();
+      await user.type(await within(dialog).findByPlaceholderText("Search current content"), '"a"');
+      expect(within(dialog).getByText("1/2")).toBeVisible();
+      await waitFor(() => expect(dialog.querySelector(".cm-searchMatch")).not.toBeNull());
+      await user.keyboard("{Enter}");
+      expect(within(dialog).getByText("2/2")).toBeVisible();
+      await user.keyboard("{Escape}");
+      expect(within(dialog).queryByPlaceholderText("Search current content")).toBeNull();
+      expect(dialog).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("says which files cannot be opened or changed", async () => {
+      configApi.listConfigFiles.mockResolvedValue([
+        { ...settings, id: "gone", path: "/x/gone.json", exists: false, editable: false },
+        { ...settings, id: "locked", path: "/x/locked.json", access: "read_only", editable: false },
+        { ...settings, id: "odd", path: "/x/odd.json", access: "unknown", editable: false },
+      ]);
+      configApi.readConfigFile.mockResolvedValue({ content: "{}", editable: false, revision: "r1" });
+      render(AgentsModule);
+      const dialog = await open("locked.json");
+      await waitFor(() => expect(dialog).toHaveTextContent("{}"));
+      expect(within(dialog).queryByRole("button", { name: "Edit" })).toBeNull();
+      expect(["Missing", "Read-only", "Unknown support"].map((text) => screen.getByText(text))).toHaveLength(3);
+      expect(screen.queryByRole("button", { name: /^gone/ })).toBeNull();
+    });
+
+    it("reports a file that cannot be read", async () => {
+      configApi.readConfigFile.mockRejectedValue("Permission denied");
+      render(AgentsModule);
+      const dialog = await open("settings.json");
+      expect(await within(dialog).findByText(/Permission denied/)).toBeVisible();
+      expect(within(dialog).queryByRole("button", { name: /Edit|Search/ })).toBeNull();
+    });
+
+    it.each(["qoder", "qoder-cn"])("lists the file shared by two clients of %s once, next to that of the editor", async (id) => {
+      tools.set([{ id, name: id, detected: true, presence_cli_detected: false }]);
+      managedToolIds.set([id]);
+      activeToolId.set(id);
+      const app = { ...settings, id: "ordinary-settings", path: `/home/.${id}/settings.json` };
+      configApi.listConfigFiles.mockResolvedValue([app, { ...app, id: "alias" }, { ...app, id: "ide-settings", path: "/home/User/settings.json" }]);
+      render(AgentsModule);
+      expect(await screen.findAllByText("settings.json")).toHaveLength(2);
+      expect(screen.getByText("IDE")).toBeVisible();
+      expect(screen.getByText("APP / CLI")).toBeVisible();
+    });
+
+    it("explains the order OpenCode combines its files in, and follows a change to them", async () => {
+      tools.set([{ id: "opencode", name: "OpenCode", detected: true }]);
+      managedToolIds.set(["opencode"]);
+      activeToolId.set("opencode");
+      const files = ["config.json", "opencode.json"].map((label, index) => ({ ...settings, id: String(index), label, path: `/test/${label}` }));
+      configApi.listConfigFiles.mockResolvedValue([...files, { ...settings, id: "opencode-cli", label: "V2 · cli.json", path: "/test/cli.json" }]);
+      render(AgentsModule);
+      expect(await screen.findByText(/config.json → opencode.json\./)).toBeVisible();
+      expect(screen.getByText("V2 · cli.json")).toBeVisible();
+    });
+
+    it("lists only config files for an agent the user added", async () => {
+      activeToolId.set("my-tool");
+      agentProject.set("/work/app");
+      render(AgentsModule);
+      expect(await screen.findByText(/You added My Tool yourself/)).toBeVisible();
+      expect(screen.getByText("settings.json")).toBeVisible();
+      expect(screen.queryByRole("heading", { name: /^Skills/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /project/i })).toBeNull();
+      expect(api.getAgentContext).not.toHaveBeenCalled();
+    });
+
+    it("stays available when the project cannot be opened", async () => {
+      agentProject.set("/work/app");
+      api.getAgentContext.mockRejectedValue("project_unavailable");
+      render(AgentsModule);
+      expect(await open("settings.json")).toBeVisible();
+      expect(screen.getByText(/without those of the project/)).toBeVisible();
+    });
+
+    it("ignores the answer for the agent before", async () => {
+      /** @type {(value: any) => void} */
+      let finish = () => {};
+      configApi.listConfigFiles.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      render(AgentsModule);
+      await fireEvent.click(await screen.findByRole("button", { name: "Codex" }));
+      await screen.findByText("settings.json");
+      finish([{ ...settings, path: "/x/late.json" }]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByText("late.json")).toBeNull();
+    });
+
+    it("opens the file a problem is about", async () => {
+      overviewApi.getDashboard.mockResolvedValue({ tools: [{ tool_id: "claude-code", detected: true, primary_config_health: "ok", unreadable_files: [{ path: settings.path, view: "config" }] }] });
+      render(AgentsModule);
+      const row = (await screen.findByText(/cannot be read/)).closest("li, .row, div");
+      await fireEvent.click(within(/** @type {HTMLElement} */ (row?.parentElement)).getAllByRole("button")[0]);
+      expect(await screen.findByRole("dialog", { name: "settings.json" })).toBeVisible();
+    });
   });
 });
 

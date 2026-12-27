@@ -8,11 +8,11 @@
 
   /**
    * @type {{
-   *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean,
+   *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean, tags?: string[], hasFile?: boolean,
    *   onOpen?: (() => void) | null, onCompare?: (() => void) | null, action?: { label: string, run: () => void } | null,
    * }}
    */
-  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, onOpen = null, onCompare = null, action = null } = $props();
+  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, tags = [], hasFile = true, onOpen = null, onCompare = null, action = null } = $props();
 </script>
 
 {#snippet text()}
@@ -40,13 +40,14 @@
       <button type="button" class="tag" aria-label={$t("home.action_for", { action: $t("home.action.different_copies"), name: item.name })} onclick={onCompare}>{$t("agents.versions.tag")}</button>
     </Tooltip>
   {/if}
+  {#each tags as tag (tag)}<span class="tag">{tag}</span>{/each}
   {#if showOrigin && item.origin !== "personal"}<span class="tag">{$t(`agents.origin.${item.origin}`)}</span>{/if}
   {#if showTokens}<span class="tokens">{item.tokens ? $t("agents.tokens_short", { count: formatTokens(item.tokens) }) : ""}</span>{/if}
   {#if action}
     <button type="button" class="file-viewer-btn" onclick={action.run}>{action.label}</button>
   {/if}
   <span class="end">
-    {#if onOpen}<ChevronRight size={14} strokeWidth={1.8} />{:else}<FileLocationMenu path={item.path} />{/if}
+    {#if onOpen}<ChevronRight size={14} strokeWidth={1.8} />{:else if hasFile}<FileLocationMenu path={item.path} />{/if}
   </span>
 </div>
 

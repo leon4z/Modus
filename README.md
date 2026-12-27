@@ -130,7 +130,6 @@ No. Modus does not proxy model requests or manage model accounts and subscriptio
 - [Agents](docs/agents.md)
 - [Rules](docs/rules.md)
 - [Skills](docs/skills.md)
-- [Config](docs/config.md)
 - [Discover](docs/discover.md)
 - [MCP](docs/mcp.md)
 - [Settings](docs/settings.md)

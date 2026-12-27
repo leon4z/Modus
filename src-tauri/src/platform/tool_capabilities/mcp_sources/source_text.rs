@@ -16,7 +16,7 @@ use std::ops::Range;
 const NOT_FOUND: &str = "MCP server configuration was not found";
 const INVALID_YAML: &str = "Invalid YAML";
 const YAML_NOT_PRESERVED: &str =
-    "This YAML entry cannot be replaced on its own. Edit the whole file in Config instead";
+    "This YAML entry cannot be replaced on its own. Edit the whole file under Config files on the Agents page instead";
 
 pub(super) fn json_range(
     format: &ToolCapabilityFormat,

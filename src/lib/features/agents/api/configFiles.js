@@ -1,4 +1,4 @@
-// Purpose: Keep tool configuration command wrappers in one frontend domain API.
+// Purpose: Command wrappers for the ordinary configuration files of an agent.
 import { invoke } from "$lib/shared/api/invoke.js";
 
 /**

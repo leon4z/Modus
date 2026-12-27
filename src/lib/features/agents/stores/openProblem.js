@@ -25,7 +25,8 @@ export function openProblem(problem) {
     void loadTools().catch(() => {});
   } else {
     activeToolId.set(toolId);
-    pendingSubTab.set("tool");
-    activeView.set(problem.kind === "hooks" ? "agents" : problem.view);
+    const config = problem.view === "config";
+    pendingSubTab.set(config ? "config" : "tool");
+    activeView.set(problem.kind === "hooks" || config ? "agents" : problem.view);
   }
 }

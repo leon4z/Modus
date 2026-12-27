@@ -4,7 +4,7 @@
   import { appUpdateAvailable } from "$lib/features/appUpdates/index.js";
   import { confirmDiscard } from "$lib/shared/unsavedChanges.js";
   import { t } from "$lib/shared/i18n/index.js";
-  import { ScrollText, Blocks, Settings2, PlugZap, Settings, House, Bot, Compass } from "lucide-svelte";
+  import { ScrollText, Blocks, PlugZap, Settings, House, Bot, Compass } from "lucide-svelte";
 
   let currentView = $derived($activeView);
 
@@ -86,9 +86,6 @@
       </button>
       <button class="nav-item mcp" class:active={currentView === 'mcp'} onclick={() => setView('mcp')} aria-label={$t('sidebar.mcp')}>
         <PlugZap size={16} strokeWidth={1.8} /> <span class="nav-label">{$t('sidebar.mcp')}</span>
-      </button>
-      <button class="nav-item config" class:active={currentView === 'config'} onclick={() => setView('config')} aria-label={$t('sidebar.config')}>
-        <Settings2 size={16} strokeWidth={1.8} /> <span class="nav-label">{$t('sidebar.config')}</span>
       </button>
       <button class="nav-item discover" class:active={currentView === 'discover'} onclick={() => setView('discover')} aria-label={$t('sidebar.discover')}>
         <Compass size={16} strokeWidth={1.8} /> <span class="nav-label">{$t('sidebar.discover')}</span>
