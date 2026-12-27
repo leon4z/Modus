@@ -94,6 +94,10 @@
 
   let brandId = $derived(toolId === "qoder-cn" ? "qoder" : toolId === "workbuddy-ai" ? "workbuddy" : String(toolId));
   let brandIcon = $derived(brandIcons[brandId]);
+
+  /** Editions that share a logo. The mark is the part of the name that differs. @type {Record<string, string>} */
+  const editionMarks = { "qoder-cn": "CN", "trae-cn": "CN", "workbuddy-ai": "AI" };
+  let editionMark = $derived(editionMarks[String(toolId)]);
 </script>
 
 <div class="tool-icon-wrapper {className}" {style} style:width="{size}px" style:height="{size}px" style:display="flex" style:align-items="center" style:justify-content="center">
@@ -104,6 +108,7 @@
     {:else}
       <img class="brand-icon brand-icon--single" class:brand-icon--dark-outline={brandIcon.darkOutline} class:brand-icon--light-shadow={brandIcon.lightShadow} src={brandIcon.src} alt={brandIcon.alt} style:width="{size}px" style:height="{size}px" style:transform={brandIcon.opticalScale ? `scale(${brandIcon.opticalScale})` : undefined} />
     {/if}
+    {#if editionMark}<span class="edition-mark" aria-hidden="true" style:font-size="{Math.max(7, Math.round(size * 0.36))}px">{editionMark}</span>{/if}
   {:else}
     <!-- Fallback default tool icon -->
     <div class="unknown-tool-icon" class:has-shadow={shadow} style:width="{size}px" style:height="{size}px">
@@ -114,7 +119,20 @@
 
 <style>
   .tool-icon-wrapper {
+    position: relative;
     flex-shrink: 0;
+  }
+  .edition-mark {
+    position: absolute;
+    right: -4px;
+    bottom: -3px;
+    padding: 1px 2px;
+    border-radius: 4px;
+    background: var(--bg-main);
+    color: var(--color-text-main);
+    box-shadow: 0 0 0 0.5px var(--border-color);
+    font-weight: 700;
+    line-height: 1;
   }
   .brand-icon {
     object-fit: contain;

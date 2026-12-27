@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub(crate) mod antigravity_json;
 pub(crate) mod cordis;
 pub(crate) mod entries;
+pub(crate) mod indent;
 mod source_text;
 
 #[derive(Default)]
@@ -463,8 +464,10 @@ fn safe_literal_summary(name: &str, value: &JsonValue) -> McpServerInfo {
     });
     summary.args.clear();
     summary.description = None;
-    summary.enabled = false;
-    summary.activation_state = McpServerActivationState::Unknown;
+    // Being listed does not prove that the client loads it. An explicit switch-off is certain.
+    if summary.enabled {
+        summary.activation_state = McpServerActivationState::Unknown;
+    }
     summary.url = summary.url.as_deref().and_then(safe_http_origin);
     summary
 }

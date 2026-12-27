@@ -1,7 +1,8 @@
 // Purpose: Preserve untouched Antigravity JSON values and reject ambiguous server keys.
 
 use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
+use super::ToolCapabilityFormat;
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,8 +10,7 @@ use std::fmt;
 const INVALID_JSON: &str =
     "malformed: Antigravity MCP configuration must be a JSON object with unique keys";
 
-#[derive(Default, Serialize)]
-#[serde(transparent)]
+#[derive(Default)]
 struct Object(BTreeMap<String, Box<RawValue>>);
 
 impl<'de> Deserialize<'de> for Object {
@@ -63,18 +63,13 @@ pub(crate) fn original(content: &str, name: &str) -> Result<Box<RawValue>, Strin
 }
 
 pub(crate) fn replace(content: &str, name: &str, next: &str) -> Result<String, String> {
-    let (mut root, mut entries) = parse(content)?;
+    let entries = servers(content)?;
     let _: Object = serde_json::from_str(next).map_err(|_| INVALID_JSON)?;
-    let Some(entry) = entries.0.get_mut(name) else {
+    if !entries.contains_key(name) {
         return Err("MCP server configuration was not found".to_string());
-    };
-    *entry = RawValue::from_string(next.trim().to_owned()).map_err(|_| INVALID_JSON)?;
-    let servers = serde_json::to_string_pretty(&entries).map_err(|_| INVALID_JSON)?;
-    root.0.insert(
-        "mcpServers".into(),
-        RawValue::from_string(servers).map_err(|_| INVALID_JSON)?,
-    );
-    serde_json::to_string_pretty(&root).map_err(|_| INVALID_JSON.to_string())
+    }
+    let section = ["mcpServers".to_string()];
+    super::replace_entry_at(&ToolCapabilityFormat::Json, &section, content, name, next)
 }
 
 #[cfg(test)]

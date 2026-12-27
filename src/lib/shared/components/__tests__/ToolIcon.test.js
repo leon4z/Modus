@@ -163,6 +163,14 @@ describe("ToolIcon", () => {
     expect(toolIconSource).toContain(':global([data-theme="dark"]) .brand-icon--light-shadow');
   });
 
+  it("marks the edition of agents that share a logo", () => {
+    const marks = ["qoder", "qoder-cn", "trae", "trae-cn", "workbuddy", "workbuddy-ai"].map((toolId) => {
+      const { container } = render(ToolIcon, { props: { toolId, size: 16 } });
+      return container.querySelector(".edition-mark")?.textContent;
+    });
+    expect(marks).toEqual([undefined, "CN", undefined, "CN", undefined, "AI"]);
+  });
+
   it("uses the neutral unknown-tool fallback for unrecognized tools", () => {
     const { container } = render(ToolIcon, {
       props: {

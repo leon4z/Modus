@@ -22,7 +22,7 @@ pub(super) fn open(project: Option<&Project>, item: &ContextItem) -> Result<Open
     if let Some((snapshot, content)) = project.and_then(|project| editable(project, item)) {
         return Ok(OpenedItem {
             revision: Some(revision(&snapshot, item, &content)),
-            content: content.replace("\r\n", "\n"),
+            content: shown(item, &snapshot.content, &content),
         });
     }
     let content = match item.definition {
@@ -65,6 +65,7 @@ pub(super) fn save(
         Some(_) => {
             let format = format(path, original).ok_or(READ_ONLY)?;
             let text = plain(original);
+            let content = mcp_sources::indent::as_deep_as(&format, &plain(&before), &content);
             mcp_sources::replace_entry_at(&format, &item.section, &text, &item.name, &content)?
         }
         None => content,
@@ -76,8 +77,21 @@ pub(super) fn save(
     let saved = part(item, &whole).ok_or("item_gone")?;
     Ok(OpenedItem {
         revision: Some(revision(&snapshot, item, &saved)),
-        content: saved.replace("\r\n", "\n"),
+        content: shown(item, &whole, &saved),
     })
+}
+
+/// The editor works with plain line breaks, and with a server that starts at the left edge.
+fn shown(item: &ContextItem, whole: &str, content: &str) -> String {
+    let content = content.replace("\r\n", "\n");
+    match item
+        .definition
+        .as_ref()
+        .and_then(|_| format(Path::new(&item.path), whole))
+    {
+        Some(format) => mcp_sources::indent::flush_left(&format, &content),
+        None => content,
+    }
 }
 
 fn editable(project: &Project, item: &ContextItem) -> Option<(Snapshot, String)> {

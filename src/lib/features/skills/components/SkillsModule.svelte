@@ -759,7 +759,7 @@
           class:active={skillsTab === "tool"}
           aria-current={skillsTab === "tool" ? "page" : undefined}
           onclick={() => { setSkillsTab("tool"); }}
-        >{$t("rules.tab.tool")}<span class="skill-count" aria-hidden="true">{skillsOverview.filter(item => skillSummary(item, currentToolId || "").modes.size > 0).length}</span></button>
+        >{$t("rules.tab.tool")}</button>
       </div>
       <div class="header-actions management-header-actions">
         {#if searchOpen}

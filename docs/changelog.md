@@ -3,6 +3,11 @@
 ## 1.0.19 - Unreleased
 
 - Injecting rules is faster when many agents are enabled. The review opens sooner, and so does writing after you confirm.
+- An MCP server is shown as turned off on the Agents page only when its configuration says so. Servers of Antigravity, DeepSeek Harness and Pi Agent were listed as not available and left out of the numbers on Home.
+- Agents that share a logo, such as Qoder and Qoder CN, now carry a small mark on the icon.
+- Logs in Settings are easier to read, with local time and the newest entry first. Exported files are unchanged.
+- An MCP server opens with even indentation, and saving keeps the indentation of the file.
+- The Global Rules page says so when there are no rules yet. The Skills page no longer shows the number of the selected agent next to the total.
 
 ## 1.0.18 - 2026-12-26
 

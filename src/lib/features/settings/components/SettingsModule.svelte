@@ -74,6 +74,7 @@
     readApplicationLog,
     readModulePerformanceLog,
   } from "$lib/shared/logging/api.js";
+  import { readableLog } from "$lib/shared/logging/readableLog.js";
   import {
     beginModulePerformanceRun,
     finishAndRecordModulePerformanceRun,
@@ -576,8 +577,8 @@
     logLoading = true;
     try {
       const result = kind === "application" ? await readApplicationLog(id) : await readModulePerformanceLog(id);
-      logContent = result?.content || "";
       logTruncated = result?.truncated === true;
+      logContent = readableLog(result?.content || "", logTruncated);
     } catch (/** @type {any} */ e) {
       logContent = "";
       logTruncated = false;
@@ -2111,7 +2112,7 @@
             originalValue={logLoading ? $t("common.loading") : logContent}
             editing={false}
             filename={selectedLogId || "log.jsonl"}
-            language="json"
+            language="text"
             ariaLabel={activeLogViewer === "application" ? $t("settings.log_viewer.application_title") : $t("settings.log_viewer.performance_title")}
             placeholder={$t("settings.log_viewer.empty")}
             showActions={false}

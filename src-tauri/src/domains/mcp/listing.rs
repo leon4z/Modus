@@ -745,7 +745,7 @@ fn read_mcp_server_config_fragment_for_capability(
         format: capability.format.clone(),
         editable,
         revision,
-        content,
+        content: mcp_sources::indent::flush_left(&capability.format, &content),
         server,
     })
 }
@@ -875,6 +875,7 @@ fn save_guarded_entry(
     {
         return Err(STALE_EDIT.to_string());
     }
+    let content = &mcp_sources::indent::as_deep_as(&capability.format, &original, content);
     let replacement = if capability.id == "antigravity-mcp" {
         mcp_sources::validate_antigravity_fragment(content)?;
         mcp_sources::antigravity_json::replace(&snapshot.content, name, content)
@@ -916,7 +917,7 @@ fn save_guarded_entry(
         modified_unix,
         servers,
         revision,
-        content: saved_fragment,
+        content: mcp_sources::indent::flush_left(&capability.format, &saved_fragment),
     })
 }
 
@@ -1250,6 +1251,46 @@ mod tests {
         assert_eq!(find("stdio").command.as_deref(), Some("node"));
         let fragment = mcp_sources::extract_capability_fragment(&capability, content, "conflict").unwrap();
         assert!(fragment.contains("https://first") && fragment.contains("https://second"));
+    }
+
+    #[test]
+    fn only_an_explicit_switch_counts_as_off() {
+        let home = tempfile::tempdir().unwrap();
+        let adapters: [Box<dyn ToolAdapter>; 2] = [
+            crate::adapters::antigravity_2::create(home.path()),
+            crate::adapters::pi_agent::create(home.path()),
+        ];
+        let content = r#"{"mcpServers":{
+            "a-plain":{"command":"x"},
+            "b-off":{"command":"x","disabled":true},
+            "c-off":{"command":"x","enabled":false}
+        }}"#;
+        for (adapter, id) in adapters.iter().zip(["antigravity-mcp", "pi-mcp-config"]) {
+            let capability = adapter.capabilities().into_iter()
+                .find(|capability| capability.id == id).unwrap();
+            let servers = mcp_sources::parse_mcp_source_content(&capability, content).unwrap().servers;
+            let on: Vec<_> = servers.iter().map(|server| server.enabled).collect();
+            assert_eq!(on, [true, false, false], "{id}");
+        }
+    }
+
+    #[test]
+    fn a_saved_entry_keeps_the_depth_it_has_in_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("mcp_config.json");
+        let capability = crate::adapters::antigravity_2::create(home.path()).capabilities().into_iter()
+            .find(|capability| capability.id == "antigravity-mcp").unwrap();
+        let original = "{\n  \"mcpServers\": {\n    \"a\": {\n      \"command\": \"old\"\n    }\n  }\n}";
+        fs::write(&path, original).unwrap();
+        let snapshot = Snapshot::open(&path, home.path()).unwrap();
+        let raw = mcp_sources::extract_capability_fragment(&capability, original, "a").unwrap();
+        let revision = entry_revision(&snapshot, &capability, "a", original, &raw);
+        let edited = "{\n  \"command\": \"new\"\n}";
+        let saved = save_guarded_entry(
+            &path, snapshot, &home.path().join("backups"), &capability, "a", edited, &revision,
+        ).unwrap();
+        assert_eq!(saved.content, edited);
+        assert_eq!(fs::read_to_string(&path).unwrap(), original.replace("old", "new"));
     }
 
     #[test]

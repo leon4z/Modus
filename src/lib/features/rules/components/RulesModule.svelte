@@ -2966,6 +2966,7 @@
                       markdown={isCommonRuleMarkdown}
                       filename="common-rule.md"
                       placeholder={$t("rules.global.placeholder")}
+                      emptyPreviewLabel={$t("rules.global.empty")}
                       fill={true}
                       minHeight="0"
                       sourceLabel={$t("rules.editor.mode_src")}

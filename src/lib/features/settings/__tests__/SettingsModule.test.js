@@ -1262,7 +1262,7 @@ describe("SettingsModule", () => {
 
     expect(await screen.findByTestId("settings-runtime-marker")).toBeInTheDocument();
     expect(screen.getByText("Pre-release Version")).toBeInTheDocument();
-    expect(screen.getByText(/read or write real agent configuration/i)).toBeInTheDocument();
+    expect(screen.getByText(/made to the real files/i)).toBeInTheDocument();
     expect(screen.getByText(/test channel/i)).toBeInTheDocument();
     expect(screen.getByText("About Modus Preview")).toBeInTheDocument();
   });
