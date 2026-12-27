@@ -86,6 +86,19 @@ describe("AgentsModule", () => {
     expect(screen.getByText("Skills in your claude.ai account")).toBeInTheDocument();
   });
 
+  it("says why each unconfirmed item cannot be settled", async () => {
+    const reasons = ["account_skills", "account_plugins", "account_mcp", "account_apps", "managed_settings", "config_unreadable"];
+    api.getAgentContext.mockResolvedValue(context({
+      plugins: [{ name: "cloud", path: "/plugins/cloud", enabled: null, apps: 0 }],
+      unknown: reasons.map((reason) => ({ section: "mcp", reason, count: 1 })),
+    }));
+    render(AgentsModule);
+    const tips = (await screen.findAllByText("Unconfirmed")).map((tag) => tag.parentElement?.querySelector("[role=tooltip]")?.textContent?.trim());
+    expect(tips).toHaveLength(reasons.length + 1);
+    expect(tips).toContain("Files on this Mac do not show whether this plugin is on. Check in Claude Code.");
+    for (const tip of tips) expect(tip).toMatch(/^[A-Z].* .*\.$/);
+  });
+
   it("keeps the chosen project when switching agents and can clear it", async () => {
     render(AgentsModule);
     await fireEvent.click(await screen.findByRole("button", { name: "Choose project" }));

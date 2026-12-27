@@ -1,6 +1,7 @@
 <script>
   // Purpose: One source the files on this Mac cannot settle.
   import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
+  import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import { t } from "$lib/shared/i18n/index.js";
 
@@ -19,7 +20,7 @@
     <span>{$t(`agents.unknown.${source.reason}`, values)}</span>
     <small>{$t(`agents.unknown.${source.reason}_hint`, values)}</small>
   </div>
-  <span class="tag">{$t("agents.unknown.tag")}</span>
+  <Tooltip label={$t(`agents.unknown.${source.reason}_tip`)} placement="left"><span class="tag">{$t("agents.unknown.tag")}</span></Tooltip>
   {#if source.path}<FileLocationMenu path={source.path} />{/if}
 </div>
 

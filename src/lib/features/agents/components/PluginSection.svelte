@@ -2,6 +2,7 @@
   // Purpose: List the agent's plugins and unfold what each one brings.
   import { ChevronRight } from "lucide-svelte";
   import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
+  import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import { t } from "$lib/shared/i18n/index.js";
   import ContextRow from "./ContextRow.svelte";
   import FoldedRows from "./FoldedRows.svelte";
@@ -65,7 +66,7 @@
       <div class="body plain">{@render text(row)}</div>
     {/if}
     {#if row.problems}<span class="tag warning">{$t("agents.hooks.problems", { count: row.problems })}</span>{/if}
-    {#if row.enabled === null}<span class="tag">{$t("agents.unknown.tag")}</span>{:else if !row.enabled}<StatusTag item={{ reason: "turned_off" }} {agent} />{/if}
+    {#if row.enabled === null}<Tooltip label={$t("agents.unknown.plugin_tip", { agent })} placement="left"><span class="tag">{$t("agents.unknown.tag")}</span></Tooltip>{:else if !row.enabled}<StatusTag item={{ reason: "turned_off" }} {agent} />{/if}
     <span class="tokens">{row.tokens ? $t("agents.tokens_short", { count: formatTokens(row.tokens) }) : ""}</span>
     <span class="end"><FileLocationMenu path={row.path} /></span>
   </div>
