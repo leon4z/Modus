@@ -252,7 +252,9 @@ fn registered_config_capability_for_config(
 }
 
 fn config_snapshot(tool_id: &str, file_id: &str, path: &Path) -> Result<Snapshot, String> {
-    if matches!(tool_id, "antigravity-2" | "deepseek-harness")
+    // A file the user chose may be a link, as with every other agent.
+    if tool_id == "deepseek-harness"
+        || (tool_id == "antigravity-2" && file_id != "user-configured-tool-config")
         || matches!(
             file_id,
             "trae-cli-config" | "opencode-cli" | "opencode-tui" | "opencode-tui-jsonc"
@@ -758,6 +760,33 @@ mod tests {
             assert!(save(&updated, result.revision).is_err());
             assert_eq!(fs::read_to_string(&outside).unwrap(), original);
         }
+    }
+
+    #[test]
+    fn antigravity_settings_the_user_chose_replace_both_defaults_and_are_backed_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::for_config_test(crate::adapters::antigravity_2::create(tmp.path()), true);
+        let tool = "antigravity-2";
+        let own = tmp.path().join(".gemini/antigravity-cli/settings.json");
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, "{}").unwrap();
+        let path = tmp.path().join("chosen.json");
+        fs::write(&path, r#"{"a":1}"#).unwrap();
+        let mut config = app_config::AppConfig::default();
+        config.tool_capability_overrides.entry(tool.into()).or_default().custom_tool_config_path =
+            Some(path.to_string_lossy().into_owned());
+        let files = list_config_files_for_config_domain(&registry, tool.into(), &config);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, path.to_string_lossy());
+        let revision = Snapshot::open_registered(&path).map(|s| s.revision(None, &s.content)).ok();
+        let save = |body: &str| save_config_file_domain(
+            &registry, tool.into(), files[0].id.clone(), body.into(), revision.clone(), &config,
+        );
+        let saved = save(r#"{"a":2}"#).unwrap();
+        assert_eq!(fs::read_to_string(saved.backup_path).unwrap(), r#"{"a":1}"#);
+        assert_eq!(save(r#"{"a":3}"#).unwrap_err(), STALE_EDIT);
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"a":2}"#);
+        assert_eq!(fs::read_to_string(&own).unwrap(), "{}");
     }
 
     #[test]

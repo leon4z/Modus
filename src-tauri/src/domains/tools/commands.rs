@@ -109,13 +109,19 @@ pub fn set_tool_capability_overrides(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_tool_path(
+    registry: State<'_, Mutex<ToolRegistry>>,
     tool_id: String,
     config_dir: String,
     skills_dir: String,
 ) -> Result<(), String> {
-    set_tool_path_domain(tool_id, config_dir, skills_dir)
+    set_tool_path_domain(tool_id, config_dir, skills_dir)?;
+    registry
+        .lock()
+        .unwrap()
+        .follow_settings(&crate::platform::env::home_dir(), &app_config::load_config());
+    Ok(())
 }
 
 #[tauri::command]

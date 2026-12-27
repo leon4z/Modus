@@ -2,6 +2,7 @@
 //! Checked against codex-cli 0.179.0 with an isolated home. Codex stops at the repository root
 //! and lists same-name skills side by side.
 
+use super::places::Places;
 use super::projects::{inside, Project};
 use super::sources::{self, document, entries, item, link_target, real, tokens, toml_file};
 use super::{
@@ -31,9 +32,15 @@ const REMOTE_MARKETS: [&str; 6] = [
 /// Bundled plugins Codex leaves out when the account has its own copy.
 const REPLACED_BY_REMOTE: [&str; 2] = ["sites", "visualize"];
 
-pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> AgentContext {
+pub(super) fn inspect(
+    home: &Path,
+    shared: &Path,
+    project: Option<&Project>,
+    places: &Places,
+) -> AgentContext {
     let mut context = AgentContext::default();
-    let config_path = home.join(".codex/config.toml");
+    let default_path = home.join(".codex/config.toml");
+    let config_path = places.settings(default_path.clone());
     let config = toml_file(&config_path).unwrap_or_else(|()| {
         for section in [
             Section::Rules,
@@ -46,21 +53,62 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
         None
     });
     let config = config.unwrap_or(Value::Table(Default::default()));
-    rules(home, project, &config, &mut context);
+    rules(home, project, &config, places, &mut context);
     let (plugins, unused) = plugins(home, &config, &mut context);
-    context.hooks = Some(hooks(home, project, &config, &plugins, &mut context));
-    skills(home, shared, project, &config, &plugins, &mut context);
-    mcp(home, project, &config, &config_path, &plugins, &mut context);
+    context.hooks = Some(hooks(
+        home,
+        project,
+        &config,
+        &config_path,
+        &plugins,
+        &mut context,
+    ));
+    skills(
+        home,
+        shared,
+        project,
+        &config,
+        &plugins,
+        places,
+        &mut context,
+    );
+    // One file holds both, until the user moves either of them.
+    let servers_path = places.servers.clone().unwrap_or(default_path);
+    let servers = if servers_path == config_path {
+        config.clone()
+    } else {
+        toml_file(&servers_path)
+            .unwrap_or_else(|()| {
+                unreadable(&mut context, Section::Mcp, &servers_path);
+                None
+            })
+            .unwrap_or(Value::Table(Default::default()))
+    };
+    mcp(
+        home,
+        project,
+        &config,
+        (&servers, &servers_path),
+        &plugins,
+        &mut context,
+    );
     if !unused.is_empty() {
         let mut found = AgentContext::default();
-        skills(home, shared, None, &config, &unused, &mut found);
+        skills(home, shared, None, &config, &unused, places, &mut found);
         context.add_unused(found);
     }
     // One at a time and without the user's servers, because one name hides another.
     let empty = Value::Table(Default::default());
     for plugin in unused.chunks(1) {
         let mut found = AgentContext::default();
-        mcp(home, None, &empty, &config_path, plugin, &mut found);
+        mcp(
+            home,
+            None,
+            &empty,
+            (&empty, &servers_path),
+            plugin,
+            &mut found,
+        );
         context.add_unused(found);
     }
     if Path::new(MANAGED_DIR).exists() {
@@ -96,7 +144,13 @@ fn is(value: &Value, keys: &[&str], expected: bool) -> bool {
 
 // ── Rules ──────────────────────────────────────────────────────────
 
-fn rules(home: &Path, project: Option<&Project>, config: &Value, context: &mut AgentContext) {
+fn rules(
+    home: &Path,
+    project: Option<&Project>,
+    config: &Value,
+    places: &Places,
+    context: &mut AgentContext,
+) {
     let filled = |path: &Path| sources::text(path).filter(|text| !text.trim().is_empty());
     let mut used = false;
     for name in ["AGENTS.override.md", "AGENTS.md"] {
@@ -111,6 +165,23 @@ fn rules(home: &Path, project: Option<&Project>, config: &Value, context: &mut A
         }
         used = true;
         context.rules.push(entry);
+    }
+    // Codex has no folder of its own for rules. The folder and the file are the user's word.
+    let folder = places
+        .rule_folder
+        .iter()
+        .flat_map(|dir| sources::files_below(dir, 6, &|name| name.ends_with(".md")));
+    for path in places.rule_file.clone().into_iter().chain(folder) {
+        if context.rules.iter().any(|known| Path::new(&known.path) == path) {
+            continue;
+        }
+        if let Some(text) = filled(&path) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let mut entry = item(name, &path, Origin::Personal);
+            entry.link_target = link_target(&path);
+            entry.tokens = Some(tokens(&text));
+            context.rules.push(entry);
+        }
     }
 
     let Some(project) = project else { return };
@@ -292,6 +363,7 @@ fn hooks(
     home: &Path,
     project: Option<&Project>,
     config: &Value,
+    config_path: &Path,
     plugins: &[Plugin],
     context: &mut AgentContext,
 ) -> Vec<Hook> {
@@ -358,7 +430,10 @@ fn hooks(
             Ok(None) => {}
             Err(()) => unreadable(context, Section::Hooks, &path),
         }
-        let path = dir.join("config.toml");
+        let path = match origin {
+            Origin::Personal => config_path.to_path_buf(),
+            _ => dir.join("config.toml"),
+        };
         let listed = match toml_file(&path) {
             Ok(Some(file)) => file.get("hooks").cloned(),
             _ => None,
@@ -504,6 +579,7 @@ fn skills(
     project: Option<&Project>,
     config: &Value,
     plugins: &[Plugin],
+    places: &Places,
     context: &mut AgentContext,
 ) {
     let switches = at(config, &["skills", "config"])
@@ -541,8 +617,10 @@ fn skills(
             }
         }
     }
-    let own = home.join(".codex/skills");
-    skills.add_directory(shared, Origin::Shared, None, SKILL_DEPTH);
+    let own = places.skills(&home.join(".codex/skills"));
+    if places.reads_shared != Some(false) {
+        skills.add_directory(shared, Origin::Shared, None, SKILL_DEPTH);
+    }
     skills.add_directory(&own, Origin::Personal, None, SKILL_DEPTH);
     for plugin in plugins {
         let dir = plugin
@@ -557,6 +635,13 @@ fn skills(
     if !is(config, &["skills", "bundled", "enabled"], false) {
         skills.add_directory(&own.join(".system"), Origin::Builtin, None, SKILL_DEPTH);
     }
+    if places.reads_shared == Some(false) {
+        let before = skills.items.len();
+        skills.add_directory(shared, Origin::Shared, None, SKILL_DEPTH);
+        for entry in skills.items.split_off(before) {
+            skills.items.push(entry.blocked(Reason::SharedNotRead));
+        }
+    }
     context.skill_list_full = skills.characters > LIST_LIMIT;
     context.skills = items;
 }
@@ -567,7 +652,7 @@ fn mcp(
     home: &Path,
     project: Option<&Project>,
     config: &Value,
-    config_path: &Path,
+    (servers, servers_path): (&Value, &Path),
     plugins: &[Plugin],
     context: &mut AgentContext,
 ) {
@@ -627,7 +712,7 @@ fn mcp(
             }
         }
     };
-    layer(config, config_path, Origin::Personal);
+    layer(servers, servers_path, Origin::Personal);
 
     let mut untrusted = Vec::new();
     if let Some(project) = project {

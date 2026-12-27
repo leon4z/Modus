@@ -2,7 +2,7 @@
 
 use crate::adapters::{ToolAdapter, ToolCapabilityAction as Action};
 use crate::platform::tool_adapters::declared::{
-    native_user_source, DeclaredCapability, DeclaredToolAdapter,
+    declared_home, native_user_source, resolve_home, DeclaredCapability, DeclaredToolAdapter,
 };
 use crate::platform::tool_capabilities::{
     normalized_path, ToolCapabilityAccess, ToolCapabilityFormat as Format,
@@ -10,9 +10,15 @@ use crate::platform::tool_capabilities::{
 };
 use crate::platform::tool_catalog::{availability, registry};
 use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
+    create_at(home, None)
+}
+
+/// Rules, Skills and both patches live in one folder. `chosen` is the folder from Settings, for
+/// when the default is wrong. An unusable one lists nothing instead of falling back.
+pub fn create_at(home: &Path, chosen: Option<&str>) -> Box<dyn ToolAdapter> {
     let definition =
         registry::definition("deepseek-harness").expect("DeepSeek Harness catalog definition");
     let enabled = availability::is_available(definition.id);
@@ -21,6 +27,11 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
         resolve_home(home, dsh_home_value.as_deref(), ".dsh")
     } else {
         declared_home(home, dsh_home_value.as_deref(), ".dsh")
+    };
+    let default_home = dsh_home.clone();
+    let dsh_home = match chosen {
+        Some(folder) if enabled => resolve_home(home, Some(OsStr::new(folder)), ".dsh"),
+        _ => dsh_home,
     };
     let agents_override = std::env::var_os("DSH_AGENTS_HOME");
     let agents_home = if enabled {
@@ -43,6 +54,7 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
         dsh_home.clone().unwrap_or_default(),
         capabilities(dsh_home.as_deref(), agents_home.as_deref()),
     )
+    .with_default_config_dir(default_home.unwrap_or_default())
     .with_mac_app(home, "com.deepseek.dsh", None);
     if let Some(root) = dsh_home {
         adapter = adapter.with_skills_dir(root.join("skills"));
@@ -51,39 +63,6 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
         adapter = adapter.with_generic_skills(false);
     }
     Box::new(adapter)
-}
-
-fn resolve_home(home: &Path, value: Option<&OsStr>, default: &str) -> Option<PathBuf> {
-    let resolved = declared_home(home, value, default)?;
-    if value.is_none() {
-        return Some(resolved);
-    }
-    let directory_or_missing = match resolved.symlink_metadata() {
-        Ok(_) => resolved.is_dir(),
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-    };
-    directory_or_missing.then_some(resolved)
-}
-
-fn declared_home(home: &Path, value: Option<&OsStr>, default: &str) -> Option<PathBuf> {
-    let Some(value) = value else {
-        return Some(home.join(default));
-    };
-    let value = value.to_str()?.trim();
-    if value.contains(['#', '*']) {
-        return None;
-    }
-    let resolved = match value.strip_prefix("~/") {
-        Some(relative) if Path::new(relative).is_relative() && !relative.is_empty() => {
-            home.join(relative)
-        }
-        _ => PathBuf::from(value),
-    };
-    (resolved.is_absolute()
-        && !resolved
-            .components()
-            .any(|component| component == Component::ParentDir))
-    .then_some(resolved)
 }
 
 fn matches_modus_shared_root(path: &Path) -> bool {
@@ -197,7 +176,7 @@ mod tests {
         assert_eq!(resolve_home(home, None, ".dsh"), Some(home.join(".dsh")));
         for (input, expected) in [
             ("~/dsh-dev", Some(home.join("dsh-dev"))),
-            ("/alternate", Some(PathBuf::from("/alternate"))),
+            ("/alternate", Some(std::path::PathBuf::from("/alternate"))),
             ("", None),
             ("dsh", None),
             ("~//outside", None),

@@ -7,6 +7,7 @@ mod editing;
 mod general;
 mod hook_source;
 mod hooks;
+mod places;
 mod plugins;
 mod profiles;
 mod projects;

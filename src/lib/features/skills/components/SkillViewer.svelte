@@ -2468,7 +2468,7 @@
               </div>
               <div class="item-list source-list">
               {#each brokenSharedLinks as link}
-                <div class="source-management">
+                <div class="source-management" data-locate="broken-link">
                   <div><strong>{$t("skills.viewer.source_shared")} · {$t("skills.ui.broken")}</strong><code>{linkText(link)}</code></div>
                   <button class="btn-action-danger" disabled={loadingInstall} onclick={() => changeSource(link,"remove")}>{$t("skills.ui.unlink")}</button>
                 </div>
@@ -2543,7 +2543,7 @@
                   {@const toolSources = displayedSources.filter(source => source.pathOrigin !== "generic")}
                   {@const hasCopyAction = canCopyToolSkill && copyCandidates.length > 0}
                   {@const installUnavailableReason = getInstallUnavailableReason(ts, sharedInstallPath, hasCopyAction)}
-                  <div class="tool-status-item" class:installed={ts.status === "installed"}>
+                  <div class="tool-status-item" data-locate={toolSources.some(source => entryMode(source) === "broken") ? "broken-link" : undefined} class:installed={ts.status === "installed"}>
                     <div class="tool-status-header">
                       <div class="tool-status-left">
                         <ToolIcon toolId={ts.tool_id} size={18} />

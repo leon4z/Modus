@@ -458,7 +458,19 @@ pub(crate) fn is_trae_desktop(tool_id: &str) -> bool {
     matches!(tool_id, "trae" | "trae-cn")
 }
 
+/// DeepSeek Harness applies two patch files together, so one path in place of both would hide
+/// entries or edit the wrong file. Its folder is moved as a whole instead.
 pub(crate) fn uses_bounded_user_sources(tool_id: &str) -> bool {
+    tool_id == "deepseek-harness"
+}
+
+/// Agents that merge several files from one folder, so Settings moves the folder as a whole.
+pub(crate) fn moves_as_one_folder(tool_id: &str) -> bool {
+    matches!(tool_id, "deepseek-harness" | "opencode")
+}
+
+/// Agents whose own Skill folders take copies, but no installs or links from Modus.
+pub(crate) fn takes_skill_copies_only(tool_id: &str) -> bool {
     matches!(tool_id, "antigravity-2" | "deepseek-harness")
 }
 

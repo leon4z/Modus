@@ -2,8 +2,8 @@
 
 use crate::adapters::ToolAdapter;
 use crate::platform::tool_adapters::declared::{
-    directory_diagnostics, existing_rule, file_diagnostics, native_user_source, DeclaredCapability,
-    DeclaredToolAdapter,
+    directory_diagnostics, existing_rule, file_diagnostics, native_user_source, resolve_home,
+    DeclaredCapability, DeclaredToolAdapter,
 };
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityFormat,
@@ -11,55 +11,47 @@ use crate::platform::tool_capabilities::{
     ToolCapabilitySourceKind, ToolSourceDiagnosticState,
 };
 use crate::platform::tool_catalog::registry;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub(crate) const INSTRUCTION_CONFIGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
 pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
-    let definition = registry::definition("opencode").expect("missing OpenCode catalog definition");
-    Box::new(
-        DeclaredToolAdapter::new(
-            definition.id,
-            definition.name,
-            definition.icon,
-            definition.config_dir.resolve_path(home),
-            capabilities(home),
-        )
-        .with_existing_rules(instruction_files)
-        .with_skills_dir(home.join(".config/opencode/skills"))
-        .with_generic_skills(true)
-        .with_mac_app(home, "ai.opencode.desktop", None)
-        .with_detection_commands(&["opencode"]),
-    )
+    create_at(home, None)
 }
 
-fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
-    let mut result = vec![
-        capability(
-            "global-rule",
-            ToolCapabilityKind::Rule,
-            ToolCapabilityScope::Global,
-            ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::Markdown,
-            home.join(".config/opencode/AGENTS.md"),
-            "AGENTS.md",
-            file_diagnostics(),
-            "OpenCode global AGENTS.md was verified locally through opencode run.",
-            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-            runtime_action_gates(
-                "OpenCode global AGENTS.md",
-                "~/.config/opencode/AGENTS.md",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Create,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                    ToolCapabilityAction::Inject,
-                ],
-            ),
-        ),
+/// OpenCode merges several files from one folder. `chosen` is the folder from Settings. An
+/// unusable one lists none of its own files instead of falling back.
+pub fn create_at(home: &Path, chosen: Option<&str>) -> Box<dyn ToolAdapter> {
+    let definition = registry::definition("opencode").expect("missing OpenCode catalog definition");
+    let default_dir = definition.config_dir.resolve_path(home);
+    let dir = match chosen {
+        Some(folder) => resolve_home(home, Some(OsStr::new(folder)), ".config/opencode"),
+        None => Some(default_dir.clone()),
+    };
+    let mut adapter = DeclaredToolAdapter::new(
+        definition.id,
+        definition.name,
+        definition.icon,
+        dir.clone().unwrap_or_default(),
+        capabilities(dir.as_deref()),
+    )
+    .with_default_config_dir(default_dir)
+    .with_generic_skills(true)
+    .with_mac_app(home, "ai.opencode.desktop", None)
+    .with_detection_commands(&["opencode"]);
+    if let Some(dir) = dir {
+        let home = home.to_owned();
+        adapter = adapter
+            .with_existing_rules(move |dir| instruction_files(&home, dir))
+            .with_skills_dir(dir.join("skills"));
+    }
+    Box::new(adapter)
+}
+
+fn capabilities(dir: Option<&Path>) -> Vec<DeclaredCapability> {
+    let mut result = dir.map(own_capabilities).unwrap_or_default();
+    result.extend([
         capability(
             "project-agents-md",
             ToolCapabilityKind::Rule,
@@ -72,33 +64,6 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
             "OpenCode supports project AGENTS.md as rule context.",
             ToolCapabilitySourceConfidence::OfficialDocs,
             vec![],
-        ),
-        capability(
-            "agent-skills",
-            ToolCapabilityKind::Skill,
-            ToolCapabilityScope::Tool,
-            ToolCapabilityAccess::Writable,
-            ToolCapabilityFormat::SkillDirectory,
-            home.join(".config/opencode/skills"),
-            "Agent Skills",
-            directory_diagnostics(),
-            "OpenCode global Skills under ~/.config/opencode/skills were verified locally through debug skill and opencode run.",
-            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
-            runtime_action_gates(
-                "OpenCode global Skills directory",
-                "~/.config/opencode/skills",
-                &[
-                    ToolCapabilityAction::View,
-                    ToolCapabilityAction::Read,
-                    ToolCapabilityAction::Diagnose,
-                    ToolCapabilityAction::Edit,
-                    ToolCapabilityAction::Save,
-                    ToolCapabilityAction::Install,
-                    ToolCapabilityAction::Copy,
-                    ToolCapabilityAction::Uninstall,
-                    ToolCapabilityAction::Delete,
-                ],
-            ),
         ),
         capability(
             "shared-skills",
@@ -121,8 +86,65 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
                 ],
             ),
         ),
+    ]);
+    result
+}
+
+fn own_capabilities(dir: &Path) -> Vec<DeclaredCapability> {
+    let mut result = vec![
+        capability(
+            "global-rule",
+            ToolCapabilityKind::Rule,
+            ToolCapabilityScope::Global,
+            ToolCapabilityAccess::Writable,
+            ToolCapabilityFormat::Markdown,
+            dir.join("AGENTS.md"),
+            "AGENTS.md",
+            file_diagnostics(),
+            "OpenCode global AGENTS.md was verified locally through opencode run.",
+            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
+            runtime_action_gates(
+                "OpenCode global AGENTS.md",
+                "~/.config/opencode/AGENTS.md",
+                &[
+                    ToolCapabilityAction::View,
+                    ToolCapabilityAction::Read,
+                    ToolCapabilityAction::Diagnose,
+                    ToolCapabilityAction::Create,
+                    ToolCapabilityAction::Edit,
+                    ToolCapabilityAction::Save,
+                    ToolCapabilityAction::Inject,
+                ],
+            ),
+        ),
+        capability(
+            "agent-skills",
+            ToolCapabilityKind::Skill,
+            ToolCapabilityScope::Tool,
+            ToolCapabilityAccess::Writable,
+            ToolCapabilityFormat::SkillDirectory,
+            dir.join("skills"),
+            "Agent Skills",
+            directory_diagnostics(),
+            "OpenCode global Skills under ~/.config/opencode/skills were verified locally through debug skill and opencode run.",
+            ToolCapabilitySourceConfidence::CertifiedLocalProductBehavior,
+            runtime_action_gates(
+                "OpenCode global Skills directory",
+                "~/.config/opencode/skills",
+                &[
+                    ToolCapabilityAction::View,
+                    ToolCapabilityAction::Read,
+                    ToolCapabilityAction::Diagnose,
+                    ToolCapabilityAction::Edit,
+                    ToolCapabilityAction::Save,
+                    ToolCapabilityAction::Install,
+                    ToolCapabilityAction::Copy,
+                    ToolCapabilityAction::Uninstall,
+                    ToolCapabilityAction::Delete,
+                ],
+            ),
+        ),
     ];
-    let dir = home.join(".config/opencode");
     for (name, instructions_id) in INSTRUCTION_CONFIGS
         .into_iter()
         .zip(["json-instructions", "instructions-config"])
@@ -210,14 +232,11 @@ fn capabilities(home: &Path) -> Vec<DeclaredCapability> {
     result
 }
 
-fn instruction_files(dir: &Path) -> Vec<crate::adapters::ToolCapability> {
+fn instruction_files(home: &Path, dir: &Path) -> Vec<crate::adapters::ToolCapability> {
     use crate::platform::config_writeback::Snapshot;
     use crate::platform::tool_capabilities::parse_json_value_for_format;
     use crate::platform::tool_catalog::availability;
 
-    let Some(home) = dir.parent().and_then(Path::parent) else {
-        return vec![];
-    };
     if !availability::is_available("opencode") || !Snapshot::is_direct(dir) {
         return vec![];
     }

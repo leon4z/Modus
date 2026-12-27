@@ -1,6 +1,7 @@
 // Purpose: Work out what an agent loads from its profile, for every agent without its own file.
 
 use super::hooks::{self, Shape, Source};
+use super::places::Places;
 use super::plugins::{self, Plugin};
 use super::profiles::{Folders, HookFolders, Place, Profile, RuleFile, SameName, Trust};
 use super::projects::{guarded, tidy, Project};
@@ -29,18 +30,30 @@ pub(super) struct Scene<'a> {
     pub home: &'a Path,
     pub profile: &'a Profile,
     pub project: Option<&'a Project>,
+    pub places: &'a Places,
     gate: Option<Reason>,
 }
 
 impl<'a> Scene<'a> {
-    pub fn new(home: &'a Path, profile: &'a Profile, project: Option<&'a Project>) -> Self {
-        let gate = project.and_then(|project| gate(home, profile.trust, project));
+    pub fn new(
+        home: &'a Path,
+        profile: &'a Profile,
+        project: Option<&'a Project>,
+        places: &'a Places,
+    ) -> Self {
+        let gate = project.and_then(|project| gate(home, profile.trust, project, places));
         Self {
             home,
             profile,
             project,
+            places,
             gate,
         }
+    }
+
+    /// A settings file of the user, wherever they moved it.
+    pub fn settings(&self, path: &str) -> PathBuf {
+        self.places.settings(self.home.join(path))
     }
 
     /// Why content of this kind from the project may not load yet.
@@ -82,7 +95,7 @@ impl<'a> Scene<'a> {
 }
 
 /// `None` once the project is trusted or never had to be.
-fn gate(home: &Path, trust: Trust, project: &Project) -> Option<Reason> {
+fn gate(home: &Path, trust: Trust, project: &Project, places: &Places) -> Option<Reason> {
     let trusted = |known: &dyn Fn(&str) -> bool| {
         let known = project
             .cwd
@@ -90,7 +103,11 @@ fn gate(home: &Path, trust: Trust, project: &Project) -> Option<Reason> {
             .any(|dir| known(&dir.to_string_lossy()));
         (!known).then_some(Reason::Untrusted)
     };
-    let json = |path: &str| sources::json(&home.join(path)).ok().flatten();
+    let json = |path: &str| {
+        sources::json(&places.settings(home.join(path)))
+            .ok()
+            .flatten()
+    };
     match trust {
         Trust::Open => None,
         Trust::Asks => Some(Reason::AsksFirst),
@@ -535,7 +552,10 @@ fn hooks(scene: &Scene, plugins: &[Plugin], context: &mut AgentContext) -> Optio
             Place::Project(folders) => scene.folders(folders),
         };
         for dir in folders {
-            let path = dir.join(file.path);
+            let path = match file.place {
+                Place::Home => scene.settings(file.path),
+                Place::Project(_) => dir.join(file.path),
+            };
             let paths = if file.path.ends_with('/') {
                 files_below(&path, 0, &|name| name.ends_with(".json"))
             } else {

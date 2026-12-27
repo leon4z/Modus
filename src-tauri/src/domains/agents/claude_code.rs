@@ -2,6 +2,7 @@
 //! Checked against Claude Code 2.1.355 with an isolated home. Folder names, not display names,
 //! identify a skill, and settings are read from the start folder only.
 
+use super::places::Places;
 use super::projects::{guarded, inside, Project};
 use super::sources::{self, document, entries, files_below, item, json, link_target, real, tokens};
 use super::{
@@ -19,10 +20,15 @@ const IMPORT_DEPTH: usize = 4;
 const AGENTS_MD_PLUGINS: [&str; 2] = ["cc-plugin-agents-md@builtin", "agents-md@builtin"];
 const MANAGED_DIR: &str = "/Library/Application Support/ClaudeCode";
 
-pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> AgentContext {
+pub(super) fn inspect(
+    home: &Path,
+    shared: &Path,
+    project: Option<&Project>,
+    places: &Places,
+) -> AgentContext {
     let mut context = AgentContext::default();
-    let settings = Settings::load(home, project, &mut context);
-    rules(home, project, &settings, &mut context);
+    let settings = Settings::load(home, project, places, &mut context);
+    rules(home, project, &settings, places, &mut context);
     let Plugins {
         used: plugins,
         unused,
@@ -30,11 +36,19 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
     } = plugins(home, project, &settings);
     context.plugins = Some(summaries);
     context.hooks = Some(hooks(home, project, &settings, &plugins));
-    skills(home, shared, project, &settings, &plugins, &mut context);
+    skills(
+        home,
+        shared,
+        project,
+        &settings,
+        &plugins,
+        places,
+        &mut context,
+    );
     mcp(home, project, &settings, &plugins, &mut context);
     if !unused.is_empty() {
         let mut found = AgentContext::default();
-        skills(home, shared, None, &settings, &unused, &mut found);
+        skills(home, shared, None, &settings, &unused, places, &mut found);
         mcp(home, None, &settings, &unused, &mut found);
         context.add_unused(found);
     }
@@ -53,17 +67,24 @@ pub(super) fn inspect(home: &Path, shared: &Path, project: Option<&Project>) -> 
 
 struct Settings {
     user: Value,
+    user_path: PathBuf,
     project: Value,
     local: Value,
-    /// `~/.claude.json`, which also holds per-project choices.
-    state: Value,
+    /// The user's own servers, from `~/.claude.json` unless they moved them.
+    servers: Value,
+    servers_path: PathBuf,
     record: Value,
     /// The name `record` has among the projects.
     record_key: String,
 }
 
 impl Settings {
-    fn load(home: &Path, project: Option<&Project>, context: &mut AgentContext) -> Self {
+    fn load(
+        home: &Path,
+        project: Option<&Project>,
+        places: &Places,
+        context: &mut AgentContext,
+    ) -> Self {
         let mut read = |path: PathBuf, sections: &[Section]| match json(&path) {
             Ok(value) => value.unwrap_or(Value::Null),
             Err(()) => {
@@ -85,14 +106,22 @@ impl Settings {
             Section::Mcp,
             Section::Hooks,
         ];
-        let user = read(home.join(".claude/settings.json"), &all);
+        let user_path = places.settings(home.join(".claude/settings.json"));
+        let user = read(user_path.clone(), &all);
         let mut inside = |name: &str| match project {
             Some(project) if project.cwd != home => read(project.cwd.join(name), &all),
             _ => Value::Null,
         };
         let shared = inside(".claude/settings.json");
         let local = inside(".claude/settings.local.json");
-        let state = read(home.join(".claude.json"), &[Section::Mcp]);
+        let state_path = home.join(".claude.json");
+        let state = read(state_path.clone(), &[Section::Mcp]);
+        let (servers, servers_path) = match &places.servers {
+            Some(path) if *path != state_path => {
+                (read(path.clone(), &[Section::Mcp]), path.clone())
+            }
+            _ => (state.clone(), state_path),
+        };
         let (record_key, record) = project
             .into_iter()
             .flat_map(Project::keys)
@@ -103,9 +132,11 @@ impl Settings {
             .unwrap_or_default();
         Self {
             user,
+            user_path,
             project: shared,
             local,
-            state,
+            servers,
+            servers_path,
             record,
             record_key,
         }
@@ -304,7 +335,13 @@ fn agents_md_mode(settings: &Settings) -> String {
         .to_string()
 }
 
-fn rules(home: &Path, project: Option<&Project>, settings: &Settings, context: &mut AgentContext) {
+fn rules(
+    home: &Path,
+    project: Option<&Project>,
+    settings: &Settings,
+    places: &Places,
+    context: &mut AgentContext,
+) {
     let mode = agents_md_mode(settings);
     if mode == "managed-only" {
         return;
@@ -323,7 +360,12 @@ fn rules(home: &Path, project: Option<&Project>, settings: &Settings, context: &
     };
     let personal = home.join(".claude");
     reader.add(&personal.join("CLAUDE.md"), Origin::Personal, IMPORT_DEPTH);
-    reader.add_directory(&personal.join("rules"), Origin::Personal);
+    if let Some(file) = &places.rule_file {
+        reader.add(file, Origin::Personal, IMPORT_DEPTH);
+    }
+    let folder = places.rule_folder.clone();
+    let folder = folder.unwrap_or_else(|| personal.join("rules"));
+    reader.add_directory(&folder, Origin::Personal);
 
     if let Some(project) = project {
         let mut folders = project.upward();
@@ -461,10 +503,9 @@ fn hooks(
         let listed = value.get("hooks").unwrap_or(&Value::Null);
         found.extend(hooks::collect(listed, hooks::Shape::Events, &source));
     };
-    let path = home.join(".claude/settings.json");
     read(
         &settings.user,
-        hooks::Source::new(home, &path, Origin::Personal, project),
+        hooks::Source::new(home, &settings.user_path, Origin::Personal, project),
     );
     if let Some(project) = project {
         let layers = [
@@ -625,6 +666,7 @@ fn skills(
     project: Option<&Project>,
     settings: &Settings,
     plugins: &[Plugin],
+    places: &Places,
     context: &mut AgentContext,
 ) {
     let mut items = Vec::new();
@@ -643,7 +685,8 @@ fn skills(
     let folders: Vec<&Path> = folders.into_iter().filter(|dir| *dir != home).collect();
     let origin = |dir: &Path| project.map_or(Origin::Project, |project| project.origin(dir));
 
-    skills.add_directory(&home.join(".claude/skills"), Origin::Personal);
+    let own = places.skills(&home.join(".claude/skills"));
+    skills.add_directory(&own, Origin::Personal);
     for dir in &folders {
         skills.add_directory(&dir.join(".claude/skills"), origin(dir));
     }
@@ -653,8 +696,13 @@ fn skills(
         skills.add_commands(&dir.join(".claude/commands"), origin(dir));
     }
 
-    // Skills kept for other agents, which Claude Code does not read.
-    let shared_folders = std::iter::once((shared.to_path_buf(), Origin::Shared)).chain(
+    // Skills kept for other agents, which Claude Code does not read unless the user says so.
+    let reads_shared = places.reads_shared == Some(true);
+    if reads_shared {
+        skills.add_directory(shared, Origin::Shared);
+    }
+    let unread = (!reads_shared).then(|| (shared.to_path_buf(), Origin::Shared));
+    let shared_folders = unread.into_iter().chain(
         folders
             .iter()
             .map(|dir| (dir.join(".agents/skills"), origin(dir))),
@@ -720,7 +768,7 @@ fn skills(
     context.skill_list_full = listed > LIST_LIMIT;
     context.skills = items;
 
-    let synced = entries(&home.join(".claude/skills/synced"))
+    let synced = entries(&own.join("synced"))
         .into_iter()
         .filter(|(name, _)| !name.starts_with('.'))
         .flat_map(|(_, account)| entries(&account))
@@ -820,8 +868,14 @@ fn mcp(
             }
         }
     }
-    for (name, server) in servers(settings.state.get("mcpServers")) {
-        add(&name, &server, &state_path, Origin::Personal, None);
+    for (name, server) in servers(settings.servers.get("mcpServers")) {
+        add(
+            &name,
+            &server,
+            &settings.servers_path,
+            Origin::Personal,
+            None,
+        );
     }
     for plugin in plugins {
         for (name, server, path) in plugin_servers(plugin) {

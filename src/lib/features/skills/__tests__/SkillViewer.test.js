@@ -2343,7 +2343,8 @@ describe("SkillViewer local-source behavior", () => {
 
     expect(await screen.findByText("可用 0/1")).toBeInTheDocument();
     expect(screen.getAllByText("存在失效链接，其他有效入口仍可使用。").length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "清理失效链接" })).toBeInTheDocument();
+    // Home points to this row.
+    expect(screen.getByRole("button", { name: "清理失效链接" }).closest("[data-locate='broken-link']")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "链接共享目录" })).not.toBeInTheDocument();
     expect(apiMocks.listSkillFiles).not.toHaveBeenCalledWith("/tmp/codebuddy-skills/demo-skill");
     expect(apiMocks.readSkillContent).not.toHaveBeenCalledWith("/tmp/codebuddy-skills/demo-skill");

@@ -193,7 +193,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             settings,
         } => {
             let list = read(&home.join(installed));
-            let mut layers = vec![read(&home.join(settings))];
+            let mut layers = vec![read(&scene.settings(settings))];
             if let Some(project) = scene.project {
                 let dir = if settings.starts_with(".qoder") {
                     settings.split('/').next().unwrap_or(settings)
@@ -222,16 +222,16 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             found
         }
         Plugins::Copilot => {
-            let settings = read(&home.join(".copilot/settings.json"));
+            let settings = read(&scene.settings(".copilot/settings.json"));
             copilot(scene, &settings)
         }
         Plugins::Grok => {
             let registry = read(&home.join(".grok/installed-plugins/registry.json"));
-            let settings = read(&home.join(".grok/config.toml"));
+            let settings = read(&scene.settings(".grok/config.toml"));
             grok(scene, &registry, &settings)
         }
         Plugins::Hermes => {
-            let settings = read(&home.join(".hermes/config.yaml"));
+            let settings = read(&scene.settings(".hermes/config.yaml"));
             let on = strings(at(&settings, "plugins.enabled"));
             let off = strings(at(&settings, "plugins.disabled"));
             folders(&home.join(".hermes/plugins"))
@@ -271,12 +271,13 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             .map(|(name, path)| Plugin::folder(scene, name, &path, None))
             .collect(),
         Plugins::OpenClaw => {
-            let settings = read(&home.join(".openclaw/openclaw.json"));
+            let settings = read(&scene.settings(".openclaw/openclaw.json"));
             openclaw(scene, &settings)
         }
         Plugins::OpenCode => {
             let mut found = Vec::new();
-            let mut dirs = vec![(home.join(".config/opencode"), true)];
+            let own = scene.places.folder.clone();
+            let mut dirs = vec![(own.unwrap_or_else(|| home.join(".config/opencode")), true)];
             for dir in scene.project.map(Project::upward).unwrap_or_default() {
                 if dir != home {
                     dirs.extend([(dir.join(".opencode"), true), (dir.to_path_buf(), false)]);
@@ -304,7 +305,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             }
             let mut found = Vec::new();
             for dir in dirs {
-                let path = dir.join("settings.json");
+                let path = scene.places.settings(dir.join("settings.json"));
                 for entry in array(&read(&path), "packages") {
                     let name = entry.as_str().or_else(|| text(&entry, "source"));
                     found.extend(name.and_then(|name| package(scene, name, &path)));
@@ -314,7 +315,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             found
         }
         Plugins::ZCode => {
-            let settings = read(&home.join(".zcode/cli/config.json"));
+            let settings = read(&scene.settings(".zcode/cli/config.json"));
             let list = read(&home.join(".zcode/cli/plugins/installed_plugins.json"));
             zcode(scene, &settings, &list)
         }
@@ -600,7 +601,7 @@ fn programs(dir: &Path, inside: &[&str]) -> Vec<Plugin> {
 // ── Hooks kept as folders ──────────────────────────────────────────
 
 pub(super) fn hermes_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut AgentContext) {
-    let path = scene.home.join(".hermes/config.yaml");
+    let path = scene.settings(".hermes/config.yaml");
     let settings = match config(&path) {
         Ok(settings) => settings.unwrap_or_default(),
         Err(()) => {
@@ -628,7 +629,7 @@ pub(super) fn hermes_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut A
 }
 
 pub(super) fn openclaw_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut AgentContext) {
-    let path = scene.home.join(".openclaw/openclaw.json");
+    let path = scene.settings(".openclaw/openclaw.json");
     let settings = match config(&path) {
         Ok(settings) => settings.unwrap_or_default(),
         Err(()) => {

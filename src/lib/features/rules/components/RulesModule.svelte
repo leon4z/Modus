@@ -597,9 +597,6 @@
 
   /** @param {any} projection */
   function isToolRuleSourceProjection(projection) {
-    if (projection?.sourceRole === "global_target" && projection?.evidence?.source_confidence === "user_configured") {
-      return false;
-    }
     return projection?.sourceRole === "global_target" || projection?.sourceRole === "native_file_source";
   }
 
@@ -607,7 +604,11 @@
   function isToolRuleSourceCapability(tool, capability) {
     const projection = projectCapability(tool?.id || "", "rules", capability);
     const path = stripCapabilityPath(projection?.evidence?.source_path || "");
+    // The global rule file chosen in Settings is one file, and it may not exist yet.
+    const chosenFile = projection?.sourceRole === "global_target"
+      && projection.evidence?.source_confidence === "user_configured";
     return isToolRuleSourceProjection(projection)
+      && !chosenFile
       && projectionAllowsAction(projection, "view")
       && Boolean(path)
       && !String(projection?.evidence?.source_path || "").includes("*");
@@ -2795,7 +2796,7 @@
               {#if ruleStatusBandVisible}
                 <div class="rules-status-band">
                   {#if ruleIssueVisible}
-                    <div class="managed-state-inline pending-inject-inline--band rule-issue-band">
+                    <div class="managed-state-inline pending-inject-inline--band rule-issue-band" data-locate="rule-issues">
                       <div class="managed-state-inline__top">
                         <div class="pending-inject-inline__left">
                           <div class="pending-inject-hint managed-state-hint">

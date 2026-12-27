@@ -3851,7 +3851,32 @@ describe("RulesModule managed state", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
-  it("does not treat user-configured global injection targets as tool rule sources", async () => {
+  it("lists a global rule file chosen outside the rule folders and lets the user edit it", async () => {
+    toolStores.activeRulesTab.set("tool");
+    toolStores.activeToolId.set("codex");
+    const rule = (id, path, confidence) => ({
+      id, kind: "rule", scope: "global", access: "writable", format: "markdown", source_path: path,
+      source_confidence: confidence,
+      action_evidence: ["view", "read", "edit", "save", "inject"].map((action) => ({ action, supported: true })),
+    });
+    toolStores.tools.set([{
+      id: "codex", name: "Codex", detected: true,
+      rule_sources: [
+        { label: "AGENTS.md", path: "/codex/AGENTS.md", content: "# Default" },
+        { label: "Custom Global Rule target", path: "/mine/TEAM.md", content: "# Team" },
+      ],
+      capabilities: [
+        rule("global-rule", "/codex/AGENTS.md", "official_docs"),
+        rule("user-configured-global-rule-target", "/mine/TEAM.md", "user_configured"),
+      ],
+    }]);
+    render(RulesModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /TEAM\.md.*Injection target/ }));
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^AGENTS\.md$/ })).toBeInTheDocument();
+  });
+
+  it("does not offer a new file for a chosen global rule file that does not exist yet", async () => {
     managedRulesStateResponse = cleanState;
     toolStores.activeRulesTab.set("tool");
     toolStores.activeToolId.set("codex");
@@ -3872,9 +3897,9 @@ describe("RulesModule managed state", () => {
             label: "Custom Global Rule target",
             source_confidence: "user_configured",
             action_evidence: [
-              { action: "view", supported: true, evidence: "legacy user override" },
-              { action: "create", supported: true, evidence: "legacy user override" },
-              { action: "inject", supported: true, evidence: "legacy user override" },
+              { action: "view", supported: true, evidence: "user override" },
+              { action: "save", supported: true, evidence: "user override" },
+              { action: "inject", supported: true, evidence: "user override" },
             ],
           },
         ],

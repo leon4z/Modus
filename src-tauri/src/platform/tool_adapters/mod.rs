@@ -77,6 +77,10 @@ pub trait ToolAdapter: Send + Sync {
     fn primary_config_dir(&self) -> PathBuf {
         self.config_dir()
     }
+    /// Where the tool keeps its files unless Settings names another folder.
+    fn default_config_dir(&self) -> PathBuf {
+        self.config_dir()
+    }
     /// Declared private paths for availability checks. Must not discover or read sources.
     fn private_source_paths(&self) -> Vec<PathBuf> {
         std::iter::once(self.config_dir()).chain(self.skills_dir())

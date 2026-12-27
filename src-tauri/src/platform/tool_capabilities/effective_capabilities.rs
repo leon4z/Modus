@@ -11,6 +11,9 @@ use crate::platform::tool_catalog::registry::is_trae_desktop;
 use std::borrow::Cow;
 use std::path::Path;
 
+/// The global rule file the user chose in Settings.
+pub(crate) const CUSTOM_GLOBAL_RULE_FILE: &str = "user-configured-global-rule-target";
+
 pub fn resolve_effective_capabilities(
     tool_id: &str,
     base_capabilities: &[ToolCapability],
@@ -81,7 +84,7 @@ pub(crate) fn resolve_capability_layers<'a>(
                 capabilities.push(user_configured_global_rule_target(target));
             }
         } else {
-            apply_rule_source_override(&mut capabilities, overrides);
+            apply_rule_source_override(&mut capabilities, overrides, &canonical_tool_id);
             apply_mcp_config_override(&mut capabilities, overrides, &canonical_tool_id);
             apply_tool_config_override(&mut capabilities, overrides, &canonical_tool_id);
         }
@@ -89,7 +92,7 @@ pub(crate) fn resolve_capability_layers<'a>(
     if let Some(skill_dir) =
         normalized_custom_tool_skill_dir(config, &canonical_tool_id).filter(|_| !bounded)
     {
-        apply_tool_skill_directory_override(&mut capabilities, skill_dir);
+        apply_tool_skill_directory_override(&mut capabilities, skill_dir, &canonical_tool_id);
     }
 
     retain_available_sources(&mut capabilities, protected);
@@ -158,6 +161,18 @@ pub(crate) fn retain_available_sources(
     });
 }
 
+/// Another location for a built-in source of Antigravity. What Modus may do there stays the same.
+fn antigravity_source_at(
+    capabilities: &[ToolCapability],
+    id: &str,
+    source_path: String,
+) -> Option<ToolCapability> {
+    let mut source = capabilities.iter().find(|cap| cap.id == id)?.clone();
+    source.source_path = source_path;
+    source.source_confidence = ToolCapabilitySourceConfidence::UserConfigured;
+    Some(source)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RuleSourceOverride {
     Directory(String),
@@ -166,11 +181,18 @@ enum RuleSourceOverride {
 fn apply_rule_source_override(
     capabilities: &mut Vec<ToolCapability>,
     overrides: &ToolCapabilityOverrides,
+    tool_id: &str,
 ) {
     if let Some(source) = normalized_rule_source_override(overrides) {
         match source {
             RuleSourceOverride::Directory(directory) => {
-                capabilities.push(user_configured_rule_source_directory(directory));
+                let mut custom = user_configured_rule_source_directory(directory);
+                if tool_id == "antigravity-2" {
+                    if let Some(own) = capabilities.iter().find(|cap| cap.id == "direct-rule-files") {
+                        custom.action_evidence = own.action_evidence.clone();
+                    }
+                }
+                capabilities.push(custom);
             }
         }
     }
@@ -207,7 +229,16 @@ fn normalized_custom_tool_skill_dir(config: &AppConfig, tool_id: &str) -> Option
 fn apply_tool_skill_directory_override(
     capabilities: &mut Vec<ToolCapability>,
     source_path: String,
+    tool_id: &str,
 ) {
+    if tool_id == "antigravity-2" {
+        // Its other two folders belong to the command line and stay where they are.
+        if let Some(source) = antigravity_source_at(capabilities, "skills", source_path.clone()) {
+            capabilities.retain(|cap| cap.id != "skills");
+            capabilities.insert(0, source);
+            return;
+        }
+    }
     let mut found = false;
     for capability in capabilities.iter_mut().filter(|capability| {
         capability.kind == ToolCapabilityKind::Skill
@@ -224,6 +255,20 @@ fn apply_tool_skill_directory_override(
     }
 }
 
+/// The built-in MCP source of an agent that keeps MCP servers in its one settings file. The file
+/// the user names instead has the same format and section, also while it has no servers yet.
+fn mcp_in_the_settings_file(capabilities: &[ToolCapability]) -> Option<&ToolCapability> {
+    let only = |kind: ToolCapabilityKind| {
+        let mut own = capabilities.iter().filter(|cap| {
+            cap.kind == kind
+                && cap.source_confidence != ToolCapabilitySourceConfidence::UserConfigured
+        });
+        own.next().filter(|_| own.next().is_none())
+    };
+    let (mcp, settings) = (only(ToolCapabilityKind::Mcp)?, only(ToolCapabilityKind::OrdinaryConfig)?);
+    (mcp.source_path.split('#').next() == Some(settings.source_path.as_str())).then_some(mcp)
+}
+
 fn apply_mcp_config_override(
     capabilities: &mut Vec<ToolCapability>,
     overrides: &ToolCapabilityOverrides,
@@ -232,7 +277,26 @@ fn apply_mcp_config_override(
     let Some(source_path) = overrides.normalized_mcp_config_path() else {
         return;
     };
+    if tool_id == "antigravity-2" {
+        let file = source_path.split('#').next().unwrap_or_default();
+        let section = format!("{file}#mcpServers");
+        if let Some(mut custom) = antigravity_source_at(capabilities, "antigravity-mcp", section) {
+            custom.id = "antigravity-custom-mcp".into();
+            capabilities.push(custom);
+            return;
+        }
+    }
     let mut custom = user_configured_mcp_config(source_path);
+    if let Some(own) = mcp_in_the_settings_file(capabilities) {
+        custom.format = own.format.clone();
+        if let Some((_, section)) = own.source_path.split_once('#') {
+            if !custom.source_path.contains('#') {
+                custom.source_path = format!("{}#{section}", custom.source_path);
+            }
+        }
+        capabilities.push(custom);
+        return;
+    }
     // A Pi path override changes the file location, not the native JSON schema.
     if tool_id == "pi-agent" {
         custom.id = "pi-custom-mcp-config".into();
@@ -274,6 +338,8 @@ fn apply_tool_config_override(
         let mut custom = user_configured_tool_config(source_path);
         if tool_id == "pi-agent" {
             custom.format = ToolCapabilityFormat::Json;
+        } else if let Some(own) = mcp_in_the_settings_file(capabilities) {
+            custom.format = own.format.clone();
         }
         capabilities.push(custom);
     }
@@ -345,7 +411,7 @@ fn apply_shared_skill_direct_read_state(capability: &mut ToolCapability, direct_
 
 fn user_configured_global_rule_target(source_path: String) -> ToolCapability {
     ToolCapability {
-        id: "user-configured-global-rule-target".to_string(),
+        id: CUSTOM_GLOBAL_RULE_FILE.to_string(),
         kind: ToolCapabilityKind::Rule,
         scope: ToolCapabilityScope::Global,
         access: ToolCapabilityAccess::Writable,
@@ -363,7 +429,11 @@ fn user_configured_global_rule_target(source_path: String) -> ToolCapability {
         primary_config_dir: None,
         supporting_sources: vec![],
         action_evidence: user_configured_actions(&[
+            ToolCapabilityAction::View,
+            ToolCapabilityAction::Read,
             ToolCapabilityAction::Diagnose,
+            ToolCapabilityAction::Edit,
+            ToolCapabilityAction::Save,
             ToolCapabilityAction::Inject,
         ]),
     }
@@ -582,7 +652,7 @@ mod tests {
             ..Default::default()
         };
         let mut capabilities = vec![];
-        apply_rule_source_override(&mut capabilities, &overrides);
+        apply_rule_source_override(&mut capabilities, &overrides, "codex");
         let source = &capabilities[0];
         let root = super::super::capability_declared_source_path(source).unwrap();
         assert!(root.is_absolute());
@@ -744,9 +814,9 @@ mod tests {
         assert_eq!(custom_projection.exclusion_reason, None);
         assert!(custom_projection.allows(&ToolCapabilityAction::Inject));
         assert!(!custom_projection.allows(&ToolCapabilityAction::Create));
-        assert!(!custom_projection.allows(&ToolCapabilityAction::Edit));
-        assert!(!custom_projection.allows(&ToolCapabilityAction::Save));
-        assert!(!custom_projection.allows(&ToolCapabilityAction::View));
+        assert!(!custom_projection.allows(&ToolCapabilityAction::Delete));
+        assert!(custom_projection.allows(&ToolCapabilityAction::Save));
+        assert!(custom_projection.allows(&ToolCapabilityAction::View));
         assert_eq!(
             custom_projection.evidence.source_confidence,
             ToolCapabilitySourceConfidence::UserConfigured

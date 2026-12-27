@@ -9,7 +9,8 @@
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { spotlight } from "$lib/shared/utils/spotlight.js";
   import {
     ALargeSmall, House,
     AlertTriangle,
@@ -105,6 +106,7 @@
     listCapabilityProjections,
     summarizeRuleSourceState,
     isWorkBuddy,
+    movesAsOneFolder,
     usesBoundedUserSources,
   } from "$lib/features/tools/index.js";
   import { invalidateSkillInventory } from "$lib/features/skills/index.js";
@@ -157,14 +159,11 @@
   let logExporting = $state(false);
   let showAddTool = $state(false);
   let newTool = $state(createEmptyCustomToolDraft());
-  let highlightedSettingsToolId = $state("");
   let expandedSettingsToolIds = $state(new Set());
   let resetDefaultsToolId = $state("");
   let runtimeInfo = $state(defaultRuntimeInfo());
   let runtimeInfoLoadFailed = $state(false);
   let runtimeInfoReady = $state(false);
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let highlightTimer = null;
 
   if (isVisualVerificationMode() && getVisualVerificationState() === "settings-tools") {
     activeSettingsTab.set("tools");
@@ -219,10 +218,6 @@
     void loadAppUpdateState().catch(() => {});
   });
 
-  onDestroy(() => {
-    if (highlightTimer) clearTimeout(highlightTimer);
-  });
-
   /** @param {any} event */
   function logSettingsEvent(event) {
     void logAppEvent({ category: "settings", ...event }).catch(() => {});
@@ -248,13 +243,7 @@
     const row = Array.from(document.querySelectorAll("[data-settings-tool-id]"))
       .find((element) => /** @type {HTMLElement} */ (element).dataset.settingsToolId === toolId);
     if (!row) return;
-    row.scrollIntoView({ block: "center", behavior: "smooth" });
-    highlightedSettingsToolId = toolId;
-    if (highlightTimer) clearTimeout(highlightTimer);
-    highlightTimer = setTimeout(() => {
-      if (highlightedSettingsToolId === toolId) highlightedSettingsToolId = "";
-      highlightTimer = null;
-    }, 2200);
+    spotlight([/** @type {HTMLElement} */ (row)]);
     focusedSettingsToolId.set(null);
   }
 
@@ -399,7 +388,7 @@
   function skillPathSnapshot(paths) {
     return Object.fromEntries(
       Object.entries(paths || {})
-        .map(([toolId, value]) => [toolId, String(value?.skills_dir || value?.skillsDir || "")])
+        .map(([toolId, value]) => [toolId, `${value?.config_dir || ""}\n${value?.skills_dir || value?.skillsDir || ""}`])
         .sort(([a], [b]) => a.localeCompare(b))
     );
   }
@@ -481,10 +470,10 @@
         trackModulePerformanceRequest(run, "translation-provider", () => getTranslationProviderConfig().catch(() => defaultTranslationProviderConfig())),
         trackModulePerformanceRequest(run, "tool-list", () => loadTools().catch(() => [])),
       ]);
-      settingsToolPaths = paths;
+      settingsToolPaths = Object.fromEntries(Object.entries(paths || {}).map(([id, value]) => [id, toolPathEntry(id, value)]));
       settingsInjectionTargets = injectionTargets;
       settingsCapabilityOverrides = capabilityOverrides || {};
-      settingsOriginal = JSON.stringify({ p: paths, t: injectionTargets, o: capabilityOverrides || {} });
+      settingsOriginal = JSON.stringify({ p: settingsToolPaths, t: injectionTargets, o: capabilityOverrides || {} });
       customTools = (nextCustomTools || []).map(normalizeCustomTool);
       customToolsBaseline = JSON.parse(JSON.stringify(customTools));
       runtimeInfo = normalizeRuntimeInfo(nextRuntimeInfo?.info);
@@ -666,10 +655,7 @@
   function revertToolSettingsFromOriginal(toolId) {
     const original = JSON.parse(settingsOriginal);
     if (original.p && original.p[toolId]) {
-      settingsToolPaths[toolId] = {
-        config_dir: original.p[toolId].config_dir || "",
-        skills_dir: original.p[toolId].skills_dir || "",
-      };
+      settingsToolPaths[toolId] = toolPathEntry(toolId, original.p[toolId]);
     } else {
       const nextPaths = { ...settingsToolPaths };
       delete nextPaths[toolId];
@@ -921,6 +907,12 @@
     return Boolean(settingsToolPaths[toolId] && Object.prototype.hasOwnProperty.call(settingsToolPaths[toolId], field));
   }
 
+  /** Without a Skill folder of its own, one inside a movable folder follows that folder. @param {string} toolId @param {any} [value] */
+  function toolPathEntry(toolId, value) {
+    const entry = { config_dir: value?.config_dir || "", skills_dir: value?.skills_dir || "" };
+    return movesAsOneFolder(toolId) && !entry.skills_dir ? { config_dir: entry.config_dir } : entry;
+  }
+
   /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
   function defaultToolPath(tool, field) {
     if (field === "config_dir") return String(tool?.default_config_dir || tool?.config_dir || "");
@@ -929,7 +921,7 @@
 
   /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
   function currentPrimaryToolPath(tool, field) {
-    if (hasToolPathField(tool.id, field)) return String(settingsToolPaths[tool.id]?.[field] || "");
+    if (!usesBoundedUserSources(tool.id) && hasToolPathField(tool.id, field)) return String(settingsToolPaths[tool.id]?.[field] || "");
     return String(tool?.[field] || "");
   }
 
@@ -951,6 +943,19 @@
   /** @param {any} tool @param {"config_dir" | "skills_dir"} field */
   function resetPrimaryToolPath(tool, field) {
     setSettingsPath(tool.id, field, defaultToolPath(tool, field));
+  }
+
+  /** The folder that holds everything of an agent whose files only move together. @param {any} tool */
+  function customToolFolder(tool) {
+    if (!movesAsOneFolder(tool?.id)) return "";
+    return customPathValue(getToolPath(tool.id, "config_dir"), defaultToolPath(tool, "config_dir"));
+  }
+
+  /** @param {any} tool */
+  function toolFolderAttention(tool) {
+    if (!customToolFolder(tool)) return "";
+    const state = tool.primary_config_health;
+    return ["missing", "unreadable"].includes(state) ? $t(`settings.tools.folder_${state}`) : "";
   }
 
   /** @param {any} tool @param {string} kind @param {string} access */
@@ -1213,17 +1218,35 @@
     });
   }
 
+  /** One file holds the MCP servers and the settings, so both always point to the same place. @param {any} tool */
+  function mcpIsInSettingsFile(tool) {
+    const file = defaultMcpConfigPath(tool);
+    return Boolean(onlyPath(file)) && !movesAsOneFolder(tool.id) && file === defaultOrdinaryConfigPath(tool);
+  }
+
+  /** A single file of a movable folder can only be changed where one was chosen before. @param {any} tool @param {"customMcpConfigPath" | "customToolConfigPath"} field */
+  function canEditConfigFile(tool, field) {
+    if (!movesAsOneFolder(tool.id)) return true;
+    if (usesBoundedUserSources(tool.id)) return false;
+    const saved = parseSettingsOriginal().o?.[tool.id] || {};
+    return Boolean(saved[field] ?? saved[field === "customMcpConfigPath" ? "custom_mcp_config_path" : "custom_tool_config_path"]);
+  }
+
   /** @param {any} tool @param {string} value */
   function setMcpConfigPath(tool, value) {
     const trimmed = String(value || "").trim();
-    const certified = capabilitySourcePathValue(tool, "mcp", ["global_config"]);
-    setCapabilityOverride(tool.id, {
-      customMcpConfigPath: trimmed && trimmed !== certified ? trimmed : null,
-    });
+    const shared = mcpIsInSettingsFile(tool);
+    const certified = shared ? defaultMcpConfigPath(tool) : capabilitySourcePathValue(tool, "mcp", ["global_config"]);
+    const path = trimmed && trimmed !== certified ? trimmed : null;
+    setCapabilityOverride(tool.id, { customMcpConfigPath: path, ...(shared ? { customToolConfigPath: path } : {}) });
   }
 
   /** @param {any} tool @param {string} value */
   function setToolConfigPath(tool, value) {
+    if (mcpIsInSettingsFile(tool)) {
+      setMcpConfigPath(tool, value);
+      return;
+    }
     const trimmed = String(value || "").trim();
     const certified = capabilitySourcePathValue(tool, "ordinary_config", ["config_file", "ordinary_config_file"]);
     setCapabilityOverride(tool.id, {
@@ -1481,7 +1504,7 @@
 
   /** @param {string} toolId @param {string} field @param {string} value */
   function setSettingsPath(toolId, field, value) {
-    if (!settingsToolPaths[toolId]) settingsToolPaths[toolId] = { config_dir: "", skills_dir: "" };
+    if (!settingsToolPaths[toolId]) settingsToolPaths[toolId] = toolPathEntry(toolId);
     settingsToolPaths[toolId][field] = value;
     settingsToolPaths = { ...settingsToolPaths };
   }
@@ -1526,7 +1549,11 @@
         if (customToolIds.has(tool.id)) continue;
         const paths = settingsToolPaths[tool.id];
         if (paths) {
-          await setToolPath(tool.id, paths.config_dir || "", paths.skills_dir || "");
+          const saved = movesAsOneFolder(tool.id)
+            ? { config_dir: customToolFolder(tool), skills_dir: customPathValue(paths.skills_dir, defaultToolPath(tool, "skills_dir")) }
+            : paths;
+          settingsToolPaths[tool.id] = toolPathEntry(tool.id, saved);
+          await setToolPath(tool.id, saved.config_dir || "", saved.skills_dir || "");
         }
         await saveCapabilityOverride(tool);
       }
@@ -1903,6 +1930,13 @@
         next: globalRuleDefaultTarget(tool) || $t("settings.tools.value_missing"),
       });
     }
+    if (customToolFolder(tool)) {
+      items.push({
+        label: $t("settings.tools.label_folder"),
+        current: customToolFolder(tool),
+        next: defaultToolPath(tool, "config_dir"),
+      });
+    }
     if (primaryToolPathIsCustom(tool, "skills_dir")) {
       items.push({
         label: $t("settings.tools.label_skills"),
@@ -1958,7 +1992,7 @@
     if (primaryToolPathIsCustom(tool, "skills_dir")) {
       settingsToolPaths = {
         ...settingsToolPaths,
-        [tool.id]: {
+        [tool.id]: movesAsOneFolder(tool.id) ? toolPathEntry(tool.id) : {
           config_dir: currentPrimaryToolPath(tool, "config_dir"),
           skills_dir: defaultToolPath(tool, "skills_dir"),
         },
@@ -1981,16 +2015,20 @@
     const tool = resetDefaultsTool();
     if (!tool) return;
     const affectedItems = toolCustomResetItems(tool);
+    const folderMoved = Boolean(customToolFolder(tool));
     const shouldResetSkillsPath = primaryToolPathIsCustom(tool, "skills_dir");
     const shouldInvalidateSkills = affectedItems.some((item) => (
       item.label === $t("settings.tools.label_skills")
+      || item.label === $t("settings.tools.label_folder")
       || item.label === $t("settings.tools.label_shared_skill_direct_read")
     ));
     settingsSaving = true;
     settingsMsg = "";
     try {
       resetToolDefaultsInMemory(tool);
-      if (shouldResetSkillsPath) {
+      if (folderMoved || (shouldResetSkillsPath && movesAsOneFolder(tool.id))) {
+        await setToolPath(tool.id, "", "");
+      } else if (shouldResetSkillsPath) {
         await setToolPath(tool.id, currentPrimaryToolPath(tool, "config_dir"), defaultToolPath(tool, "skills_dir"));
       }
       await setToolCapabilityOverrides(tool.id, {
@@ -2016,12 +2054,6 @@
     }
   }
 </script>
-
-{#snippet fixedPath(/** @type {any} */ tool)}
-  {#if settingsEditingId === tool.id && usesBoundedUserSources(tool.id)}
-    <Tooltip label={$t("settings.tools.path_fixed_hint", { agent: tool.name })} placement="left"><span class="st-source-badge">{$t("settings.tools.path_fixed")}</span></Tooltip>
-  {/if}
-{/snippet}
 
 <svelte:window onkeydown={handleSettingsKeydown} />
 
@@ -2518,7 +2550,6 @@
             {#if index > 0}<div class="st-divider"></div>{/if}
             <div
               class="st-row-block"
-              class:st-row-block--focused={highlightedSettingsToolId === tool.id}
               data-settings-tool-id={tool.id}
             >
               <div class="st-row">
@@ -2620,6 +2651,31 @@
               </div>
               {#if settingsToolExpanded(tool.id)}
               <div class="st-fields" class:st-fields--editing={settingsEditingId === tool.id}>
+                {#if movesAsOneFolder(tool.id)}
+                <div class="st-field-row">
+                  <span class="st-field-label">{$t("settings.tools.label_folder")}</span>
+                  {#if settingsEditingId === tool.id}
+                    <input class="text-field mono" aria-label={$t("settings.tools.label_folder")} value={customToolFolder(tool) || defaultToolPath(tool, "config_dir")} oninput={(e) => { if (e.target) setSettingsPath(tool.id, "config_dir", /** @type {HTMLInputElement} */ (e.target).value); }} />
+                    <div class="st-field-actions">
+                      <Tooltip label={$t("settings.tools.pick_folder")} placement="bottom">
+                        <button class="icon-btn st-picker-btn" onclick={() => pickFolder(tool.id, "config_dir")} aria-label={$t("settings.tools.pick_folder")}><Folder size={13} /></button>
+                      </Tooltip>
+                      {#if customToolFolder(tool)}
+                        <Tooltip label={$t("settings.tools.reset")} placement="bottom">
+                          <button type="button" class="icon-btn st-picker-btn" aria-label={$t("settings.tools.reset")} onclick={() => setSettingsPath(tool.id, "config_dir", "")}><RotateCcw size={13} /></button>
+                        </Tooltip>
+                      {/if}
+                    </div>
+                    <span class="st-default-paths">{$t("settings.tools.folder_hint")}</span>
+                  {:else}
+                    <span class="st-field-value">{customToolFolder(tool) || defaultToolPath(tool, "config_dir")}</span>
+                    {#if customToolFolder(tool)}
+                      <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
+                    {/if}
+                    {#if toolFolderAttention(tool)}<span class="st-field-attention">{toolFolderAttention(tool)}</span>{/if}
+                  {/if}
+                </div>
+                {/if}
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_rule_directory")}</span>
                   {#if settingsEditingId === tool.id && canEditRuleSource(tool)}
@@ -2684,7 +2740,6 @@
                     </div>
                   {:else}
                     <span class="st-field-value">{skillsDisplayValue(tool)}</span>
-                    {@render fixedPath(tool)}
                     {#if primaryToolPathSourceLabel(tool, "skills_dir")}
                       <span class="st-source-badge st-source-badge--override">{primaryToolPathSourceLabel(tool, "skills_dir")}</span>
                     {/if}
@@ -2716,7 +2771,7 @@
                 </div>
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_mcp_config")}</span>
-                  {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
+                  {#if settingsEditingId === tool.id && canEditConfigFile(tool, "customMcpConfigPath")}
                     {@const defaults = defaultMcpConfigPath(tool)}
                     {#if defaults.includes("\n")}<span class="st-default-paths">{defaults}</span>{/if}
                     <input class="text-field mono" value={mcpConfigInputValue(tool)} oninput={(e) => { if (e.target) setMcpConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(defaults.includes("\n") ? "settings.tools.path_replace_all" : "settings.tools.mcp_config_placeholder")} />
@@ -2730,9 +2785,9 @@
                         </Tooltip>
                       {/if}
                     </div>
+                    {#if mcpIsInSettingsFile(tool)}<span class="st-default-paths">{$t("settings.tools.same_file_hint")}</span>{/if}
                   {:else}
                     <span class="st-field-value paths">{mcpConfigDisplayValue(tool)}</span>
-                    {@render fixedPath(tool)}
                     {#if customMcpConfigPath(tool)}
                       <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
                     {/if}
@@ -2743,7 +2798,7 @@
                 </div>
                 <div class="st-field-row">
                   <span class="st-field-label">{$t("settings.tools.label_tool_config_files")}</span>
-                  {#if settingsEditingId === tool.id && !usesBoundedUserSources(tool.id)}
+                  {#if settingsEditingId === tool.id && canEditConfigFile(tool, "customToolConfigPath")}
                     {@const defaults = defaultOrdinaryConfigPath(tool)}
                     {#if defaults.includes("\n")}<span class="st-default-paths">{defaults}</span>{/if}
                     <input class="text-field mono" value={ordinaryConfigInputValue(tool)} oninput={(e) => { if (e.target) setToolConfigPath(tool, /** @type {HTMLInputElement} */ (e.target).value); }} placeholder={$t(defaults.includes("\n") ? "settings.tools.path_replace_all" : "settings.tools.tool_config_placeholder")} />
@@ -2759,7 +2814,6 @@
                     </div>
                   {:else}
                     <span class="st-field-value paths">{ordinaryConfigDisplayValue(tool)}</span>
-                    {@render fixedPath(tool)}
                     {#if customToolConfigPath(tool)}
                       <span class="st-source-badge st-source-badge--override">{$t("settings.tools.source_user_override")}</span>
                     {/if}
@@ -3159,8 +3213,7 @@
   .st-card { background: var(--bg-group); border-radius: var(--radius-panel); padding: 0; overflow: hidden; }
   .st-divider { height: 1px; background: var(--border-color); margin: 0 16px; }
   .st-row { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; }
-  .st-row-block { padding: 4px 16px; transition: background 0.2s, box-shadow 0.2s; }
-  .st-row-block--focused { background: color-mix(in srgb, var(--color-warning) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 28%, transparent); }
+  .st-row-block { padding: 4px 16px; }
   .st-row-block .st-row { position: relative; padding: 6px 0; }
   /* The expand button covers its whole row. What has its own action or tooltip stays above it. */
   .st-row-expand-btn::after { content: ""; position: absolute; inset: 0; }

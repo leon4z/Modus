@@ -5,6 +5,7 @@ use super::{
     capability_projections::{
         project_capability, ToolCapabilityAction, ToolCapabilityModule, ToolCapabilitySourceRole,
     },
+    effective_capabilities::CUSTOM_GLOBAL_RULE_FILE,
     get_file_modified, normalized_path, RuleFormat, RuleSource, ToolCapability,
     ToolCapabilityFormat, ToolCapabilityKind, ToolCapabilitySourceConfidence,
     ToolSourceDiagnosticState,
@@ -136,7 +137,10 @@ pub fn rule_source_shape_for_adapter(
     let policies = rule_discovery_policies_for_adapter(adapter_id, capabilities);
     let file_count = policies
         .iter()
-        .filter(|policy| policy.source_kind == RuleDiscoverySourceKind::FixedFile)
+        .filter(|policy| {
+            policy.source_kind == RuleDiscoverySourceKind::FixedFile
+                && policy.capability.id != CUSTOM_GLOBAL_RULE_FILE
+        })
         .count();
     let directory_count = policies
         .iter()
@@ -219,8 +223,7 @@ fn rule_policies_for_adapter(
             };
             RuleDiscoveryPolicy {
                 eligible_extensions: eligible_extensions(&capability),
-                recursive: !grok_rules
-                    && !(adapter_id == "antigravity-2" && capability.id == "direct-rule-files"),
+                recursive: !grok_rules && adapter_id != "antigravity-2",
                 max_directory_depth: trae_rules.then_some(3),
                 case_sensitive_extensions: trae_rules || kiro_rules,
                 skip_memory_files: adapter_id == "openclaw",
@@ -329,8 +332,9 @@ fn is_rule_policy_capability_for_adapter(
     ) {
         return false;
     }
-    if projection.source_role == ToolCapabilitySourceRole::RuleGlobalTarget
-        && capability.source_confidence == ToolCapabilitySourceConfidence::UserConfigured
+    // The chosen file is a source only while its path can hold a file.
+    if capability.id == CUSTOM_GLOBAL_RULE_FILE
+        && projection.source_role != ToolCapabilitySourceRole::RuleGlobalTarget
     {
         return false;
     }
@@ -640,6 +644,10 @@ fn is_eligible_policy_file_with_case(
     path: &Path,
     case_sensitive: bool,
 ) -> bool {
+    // The user named this very file, whatever its extension.
+    if policy.capability.id == CUSTOM_GLOBAL_RULE_FILE {
+        return true;
+    }
     if policy.skip_memory_files
         && path
             .file_name()
@@ -1002,7 +1010,7 @@ mod tests {
     }
 
     #[test]
-    fn rule_discovery_ignores_user_configured_global_injection_target() {
+    fn a_chosen_global_rule_file_is_listed_and_editable_but_not_part_of_the_shape() {
         let tmp = tempfile::tempdir().unwrap();
         let custom_file = tmp.path().join("CUSTOM.md");
         let mut custom_target = file_capability(&custom_file);
@@ -1010,7 +1018,7 @@ mod tests {
         custom_target.source_confidence = ToolCapabilitySourceConfidence::UserConfigured;
         custom_target.action_evidence = [
             ToolCapabilityAction::View,
-            ToolCapabilityAction::Create,
+            ToolCapabilityAction::Save,
             ToolCapabilityAction::Inject,
         ]
         .into_iter()
@@ -1024,19 +1032,24 @@ mod tests {
         })
         .collect();
 
-        assert!(
-            discover_rule_sources_for_adapter("codex", &[custom_target.clone()])
-                .unwrap()
-                .is_empty()
-        );
+        let found =
+            || discover_rule_sources_for_adapter("codex", &[custom_target.clone()]).unwrap();
+        assert!(found().is_empty());
+        fs::write(&custom_file, "mine").unwrap();
+        assert_eq!(found().len(), 1);
         assert_eq!(
             rule_source_shape_for_adapter("codex", &[custom_target.clone()]),
             None
         );
+        assert!(can_write_rule_path_for_adapter(
+            "codex",
+            &[custom_target.clone()],
+            &custom_file
+        ));
         assert!(!can_write_rule_path_for_adapter(
             "codex",
             &[custom_target],
-            &custom_file
+            &tmp.path().join("OTHER.md")
         ));
     }
 

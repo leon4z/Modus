@@ -422,7 +422,7 @@ pub(crate) fn get_mcp_diagnostics_for_config_domain(
     }) || adapter.is_none()
         || matches!(
             canonical.as_str(),
-            "opencode" | "pi-agent" | "cursor" | "qoder" | "qoder-cn"
+            "opencode" | "pi-agent" | "cursor" | "qoder" | "qoder-cn" | "antigravity-2"
         )
         || is_trae_desktop(&canonical)
         || crate::platform::tool_catalog::registry::uses_bounded_user_sources(&tool_id)
@@ -794,7 +794,7 @@ pub(super) fn entry_snapshot(
 /// A new file follows the same rules `entry_snapshot` has for one that exists.
 pub(super) fn may_create(tool_id: &str, capability: &ToolCapability, path: &Path) -> bool {
     match (tool_id, capability.id.as_str()) {
-        ("antigravity-2", _) => Snapshot::stays_in(path, &crate::platform::env::home_dir()),
+        ("antigravity-2", "antigravity-mcp") => Snapshot::stays_in(path, &crate::platform::env::home_dir()),
         ("deepseek-harness", _) | (_, "trae-cli-mcp" | "codebuddy-cli-mcp") => {
             Snapshot::is_direct(path)
         }
@@ -876,7 +876,7 @@ fn save_guarded_entry(
         return Err(STALE_EDIT.to_string());
     }
     let content = &mcp_sources::indent::as_deep_as(&capability.format, &original, content);
-    let replacement = if capability.id == "antigravity-mcp" {
+    let replacement = if mcp_sources::is_antigravity_mcp(capability) {
         mcp_sources::validate_antigravity_fragment(content)?;
         mcp_sources::antigravity_json::replace(&snapshot.content, name, content)
             .map_err(sanitize_error_message)?
@@ -1228,6 +1228,42 @@ mod tests {
         assert_eq!(saved_source["extra"], 1);
         assert_eq!(save("edit", updated_entry).unwrap_err(), STALE_EDIT);
         assert_eq!(save("new", updated_entry).unwrap_err(), STALE_EDIT);
+    }
+
+    #[test]
+    fn antigravity_servers_in_a_file_the_user_chose_keep_their_format_and_protection() {
+        let home = tempfile::tempdir().unwrap();
+        let own = home.path().join(".gemini/config/mcp_config.json");
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, r#"{"mcpServers":{"old":{"command":"x"}}}"#).unwrap();
+        let chosen = home.path().join("chosen.json");
+        let original = r#"{"mcpServers":{"demo":{"serverUrl":"https://host/old"}},"extra":1}"#;
+        fs::write(&chosen, original).unwrap();
+        let registry = ToolRegistry::for_config_test(crate::adapters::antigravity_2::create(home.path()), true);
+        let mut config = app_config::AppConfig::default();
+        config.tool_capability_overrides.entry("antigravity-2".into()).or_default()
+            .custom_mcp_config_path = Some(chosen.to_string_lossy().into_owned());
+        let tool = || "antigravity-2".to_string();
+        let sources = list_mcp_config_sources_for_config_domain(&registry, tool(), &config);
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].editable && sources[0].server_count == Some(1));
+        let id = sources[0].id.clone();
+        let read = || read_mcp_server_config_fragment_for_config_domain(
+            &registry, tool(), id.clone(), "demo".into(), &config,
+        ).unwrap();
+        let detail = read();
+        assert_eq!(detail.server.server_type, "streamable-http");
+        let save = |content: &str, revision| save_mcp_server_config_fragment_domain(
+            &registry, tool(), id.clone(), "demo".into(), content.into(), revision, &config,
+        );
+        let both = r#"{"url":"https://a","serverUrl":"https://b"}"#;
+        assert!(save(both, detail.revision.clone()).is_err());
+        let next = r#"{"serverUrl":"https://host/new"}"#;
+        let saved = save(next, detail.revision.clone()).unwrap();
+        assert_eq!(fs::read_to_string(saved.backup_path).unwrap(), original);
+        assert!(fs::read_to_string(&chosen).unwrap().contains("https://host/new"));
+        assert_eq!(save(next, detail.revision).unwrap_err(), STALE_EDIT);
+        assert!(fs::read_to_string(&own).unwrap().contains("old"));
     }
 
     #[test]

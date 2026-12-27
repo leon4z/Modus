@@ -26,7 +26,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 });
 
 import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
-import { formatTokens, groupBySource, groupProjects, hasAgentPage, keepOverview } from "$lib/features/agents/index.js";
+import { formatTokens, groupBySource, groupProjects, hasAgentPage, keepOverview, openProblem } from "$lib/features/agents/index.js";
 import { agentProject, recentProjects } from "$lib/features/agents/stores/agentProject.js";
 import { requestedServer } from "$lib/features/mcp/index.js";
 import { requestedRule } from "$lib/features/rules/index.js";
@@ -404,8 +404,8 @@ describe("AgentsModule", () => {
     api.getAgentContext.mockResolvedValue(context({ hooks: [hook, { ...hook, id: "b2", state: "blocked", reason: "script_missing", missing: "/work/x.sh" }] }));
     api.readAgentHook.mockResolvedValue('{ "Stop": [{ "command": "notify --token value-1" }] }');
     const { container } = render(AgentsModule);
-    await waitFor(() => expect(container.querySelector("[data-hook-problem] button")).not.toBeNull());
-    await fireEvent.click(/** @type {Element} */ (container.querySelector("[data-hook-problem] button")));
+    await waitFor(() => expect(container.querySelector("[data-locate='hook-problem'] button")).not.toBeNull());
+    await fireEvent.click(/** @type {Element} */ (container.querySelector("[data-locate='hook-problem'] button")));
     const opened = await screen.findByRole("dialog");
     await waitFor(() => expect(opened.textContent).toContain("value-1"));
     expect(api.readAgentHook).toHaveBeenCalledWith("claude-code", null, expect.objectContaining({ id: "b2" }));
@@ -453,6 +453,24 @@ describe("AgentsModule", () => {
     await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
     expect(scroll.mock.contexts[0]).toHaveAttribute("data-section", "skills");
     expect(get(pendingSubTab)).toBeNull();
+  });
+
+  it("points out the hooks and the file a problem on Home is about", async () => {
+    const hook = { path: "/home/.claude/settings.json", origin: "personal", events: ["Stop"], command: "notify", state: "active" };
+    api.getAgentContext.mockResolvedValue(context({ hooks: [hook, { ...hook, id: "b", command: "gone", state: "blocked", reason: "script_missing", missing: "/x.sh" }] }));
+    configApi.listConfigFiles.mockResolvedValue([
+      { id: "a", label: "Settings", path: "/home/a.json", format: "json", exists: true },
+      { id: "b", label: "Local settings", path: "/home/b.json", format: "json", exists: true },
+    ]);
+    const lit = () => [...document.querySelectorAll("[data-spotlight]")].map((node) => node.textContent);
+
+    openProblem({ kind: "hooks", toolIds: ["claude-code"] });
+    expect(get(pendingSubTab)).toBeNull();
+    render(AgentsModule);
+    await waitFor(() => expect(lit()).toEqual([expect.stringContaining("gone")]));
+
+    openProblem({ kind: "unreadable_file", view: "config", path: "/home/b.json", toolIds: ["claude-code"] });
+    await waitFor(() => expect(lit()).toEqual([expect.stringContaining("b.json")]));
   });
 
   it("says when a project folder cannot be opened", async () => {

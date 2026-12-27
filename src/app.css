@@ -781,6 +781,28 @@ textarea.text-field {
   }
 }
 
+/* What the user was sent to a page for, see spotlight.js */
+[data-spotlight] {
+  animation: spotlight 2.6s ease-in-out;
+}
+@keyframes spotlight {
+  12%, 58% {
+    background-color: color-mix(in srgb, var(--color-warning) 20%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-warning) 75%, transparent);
+  }
+  35% {
+    background-color: color-mix(in srgb, var(--color-warning) 6%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-warning) 25%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-spotlight] {
+    animation: none;
+    background-color: color-mix(in srgb, var(--color-warning) 14%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--color-warning) 60%, transparent);
+  }
+}
+
 /* Segmented controls inside panels: flat and rounded like the buttons beside them, equal cells */
 .segmented-control {
   --toolbar-pill-selected: var(--segmented-selected);

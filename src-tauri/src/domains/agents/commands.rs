@@ -2,6 +2,7 @@
 
 use super::editing::{self, OpenedItem};
 use super::general::{self, Personal, Scene};
+use super::places::Places;
 use super::{
     claude_code, codex, profiles, projects, AgentContext, ContextItem, Hook, LoadState, Origin,
     Section,
@@ -121,36 +122,38 @@ fn inspect(
     project: Option<&projects::Project>,
 ) -> Result<AgentContext, String> {
     // Only the registry needs the lock, so reading a large project does not hold up other pages.
-    let personal = {
+    let (personal, places) = {
         let registry = registry.lock().unwrap();
         let tool = registry
             .detect_all()
             .into_iter()
             .find(|tool| tool.id == id && tool.detected);
-        tool.map(|tool| personal(&registry, &tool))
+        tool.map(|tool| (personal(&registry, &tool), Places::of(&tool)))
             .unwrap_or_default()
     };
-    context(id, project, personal).ok_or_else(|| "unsupported_agent".into())
+    context(id, project, personal, &places).ok_or_else(|| "unsupported_agent".into())
 }
 
 fn context(
     id: &str,
     project: Option<&projects::Project>,
     personal: Personal,
+    places: &Places,
 ) -> Option<AgentContext> {
     let home = env::home_dir();
     let shared = env::generic_skills_dir();
     Some(match id {
-        "claude-code" => claude_code::inspect(&home, &shared, project),
-        "codex" => codex::inspect(&home, &shared, project),
+        "claude-code" => claude_code::inspect(&home, &shared, project, places),
+        "codex" => codex::inspect(&home, &shared, project, places),
         id => {
-            let scene = Scene::new(&home, profiles::profile(id)?, project);
+            let scene = Scene::new(&home, profiles::profile(id)?, project, places);
             general::inspect(&scene, &shared, personal)
         }
     })
 }
 
-/// The same sources the Rules, Skills and MCP pages list. Claude Code and Codex find their own.
+/// The same sources the Rules, Skills and MCP pages list. Claude Code and Codex find their own,
+/// starting from `Places`.
 fn personal(registry: &ToolRegistry, tool: &DetectedTool) -> Personal {
     let id = tool.id.as_str();
     if matches!(id, "claude-code" | "codex") {
@@ -213,7 +216,7 @@ pub(crate) struct Overview {
 
 /// `None` for agents whose loading rules Modus does not know.
 pub(crate) fn overview(registry: &ToolRegistry, tool: &DetectedTool) -> Option<Overview> {
-    context(&tool.id, None, personal(registry, tool)).map(summary)
+    context(&tool.id, None, personal(registry, tool), &Places::of(tool)).map(summary)
 }
 
 pub(super) fn summary(context: AgentContext) -> Overview {

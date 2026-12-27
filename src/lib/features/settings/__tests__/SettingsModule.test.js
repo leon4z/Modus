@@ -1856,7 +1856,7 @@ describe("SettingsModule", () => {
     });
   });
 
-  it("shows fixed native MCP paths without a field for the new tools", async () => {
+  it("moves each source of Antigravity, and DeepSeek Harness as one folder", async () => {
     activeSettingsTab.set("tools");
     const mcp = (id, path, access, format) => ({
       id, kind: "mcp", scope: "global", access, format, source_path: path,
@@ -1868,6 +1868,7 @@ describe("SettingsModule", () => {
       },
       {
         id: "deepseek-harness", name: "DeepSeek Harness", detected: true,
+        config_dir: "/test/.dsh", default_config_dir: "/test/.dsh", skills_dir: "/test/.dsh/skills", default_skills_dir: "/test/.dsh/skills",
         capabilities: [
           mcp("dsh-mcp-desktop", "/test/.dsh/profiles/desktop/cordis.patch.yml#cordis-desktop-servers", "read_only", "yaml"),
           mcp("dsh-mcp-home", "/test/.dsh/cordis.patch.yml#cordis-user-insert", "read_only", "yaml"),
@@ -1884,13 +1885,82 @@ describe("SettingsModule", () => {
     expect(antigravity).toHaveTextContent("/test/.gemini/config/mcp_config.json");
     expect(dsh).toHaveTextContent("/test/.dsh/profiles/desktop/cordis.patch.yml");
     expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
-    expect(dsh).not.toHaveTextContent("Fixed location");
     expect(within(dsh).getByText(/desktop\/cordis\.patch\.yml/).textContent).toBe("/test/.dsh/profiles/desktop/cordis.patch.yml\n/test/.dsh/cordis.patch.yml");
     expect(dsh).not.toHaveTextContent("/ignored/mcp.json");
     await fireEvent.click(within(dsh).getByRole("button", { name: "Edit" }));
-    expect(dsh.querySelector('input[placeholder="Enter MCP configuration path"]')).toBeNull();
-    expect(within(dsh).getAllByText("Fixed location").length).toBeGreaterThan(1);
+    expect(dsh.querySelector('input[placeholder="MCP configuration file path"]')).toBeNull();
     expect(dsh).toHaveTextContent("/test/.dsh/cordis.patch.yml");
+    const folder = within(dsh).getByRole("textbox", { name: "Config Folder" });
+    expect(folder).toHaveValue("/test/.dsh");
+    await fireEvent.input(folder, { target: { value: "/mine/dsh" } });
+    apiMocks.setToolPath.mockClear();
+    await fireEvent.click(within(dsh).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolPath).toHaveBeenCalledWith("deepseek-harness", "/mine/dsh", ""));
+    await waitFor(() => expect(within(dsh).getByRole("button", { name: "Edit" })).toBeInTheDocument());
+    expect(dsh).toHaveTextContent("/test/.dsh/skills");
+
+
+    await fireEvent.click(within(antigravity).getByRole("button", { name: "Edit" }));
+    await fireEvent.input(within(antigravity).getByPlaceholderText("MCP configuration file path"), { target: { value: "/mine/mcp.json" } });
+    await fireEvent.click(within(antigravity).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith(
+      "antigravity-2", expect.objectContaining({ customMcpConfigPath: "/mine/mcp.json" })
+    ));
+  });
+
+  it("moves OpenCode as one folder and keeps a single file chosen earlier", async () => {
+    activeSettingsTab.set("tools");
+    const file = (kind, path) => ({ id: `${kind}-${path}`, kind, scope: "global", access: "writable", format: "jsonc", source_path: path });
+    const root = "/test/.config/opencode";
+    toolStores.tools.set([{
+      id: "opencode", name: "OpenCode", detected: true,
+      config_dir: root, default_config_dir: root, skills_dir: `${root}/skills`, default_skills_dir: `${root}/skills`,
+      capabilities: ["opencode.json", "opencode.jsonc"].flatMap((name) => [
+        file("mcp", `${root}/${name}#mcp`), file("ordinary_config", `${root}/${name}`),
+      ]),
+    }]);
+    toolStores.managedToolIds.set(["opencode"]);
+    // An earlier reset stored the default Skill folder, which must not stay behind.
+    apiMocks.getToolPaths.mockResolvedValue({ opencode: { config_dir: root, skills_dir: `${root}/skills` } });
+    apiMocks.getToolCapabilityOverrides.mockResolvedValue({ opencode: { customToolConfigPath: "/old/opencode.json" } });
+    render(SettingsModule);
+    const row = await expandSettingsToolRow("opencode");
+    await fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    expect(within(row).queryByPlaceholderText("Enter one file to read instead of these")).toHaveValue("/old/opencode.json");
+    expect(row.querySelectorAll('input[placeholder="Enter one file to read instead of these"]')).toHaveLength(1);
+    await fireEvent.input(within(row).getByRole("textbox", { name: "Config Folder" }), { target: { value: "/mine/opencode" } });
+    apiMocks.setToolPath.mockClear();
+    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolPath).toHaveBeenCalledWith("opencode", "/mine/opencode", ""));
+    expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("opencode", expect.objectContaining({
+      customMcpConfigPath: null, customToolConfigPath: "/old/opencode.json",
+    }));
+  });
+
+  it("changes MCP and agent configuration together when they are one file", async () => {
+    activeSettingsTab.set("tools");
+    const file = (kind, path) => ({ id: kind, kind, scope: "global", access: "writable", format: "jsonc", source_path: path });
+    toolStores.tools.set([{
+      id: "openclaw", name: "OpenClaw", detected: true,
+      capabilities: [file("mcp", "/test/openclaw.json#mcp.servers"), file("ordinary_config", "/test/openclaw.json")],
+    }]);
+    toolStores.managedToolIds.set(["openclaw"]);
+    render(SettingsModule);
+    const row = await expandSettingsToolRow("openclaw");
+    await fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    expect(row).toHaveTextContent("MCP and agent configuration are in the same file");
+    const mcp = within(row).getByPlaceholderText("MCP configuration file path");
+    const config = within(row).getByPlaceholderText("Agent configuration file path");
+    await fireEvent.input(mcp, { target: { value: "/mine/a.json" } });
+    expect(config).toHaveValue("/mine/a.json");
+    await fireEvent.input(config, { target: { value: "/test/openclaw.json" } });
+    expect(within(row).queryAllByRole("button", { name: "Reset" })).toHaveLength(0);
+    await fireEvent.input(config, { target: { value: "/mine/b.json" } });
+    expect(mcp).toHaveValue("/mine/b.json");
+    await fireEvent.click(within(row).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(apiMocks.setToolCapabilityOverrides).toHaveBeenCalledWith("openclaw", expect.objectContaining({
+      customMcpConfigPath: "/mine/b.json", customToolConfigPath: "/mine/b.json",
+    })));
   });
 
   it("lists several default files and never saves them as one path", async () => {
@@ -2109,7 +2179,7 @@ describe("SettingsModule", () => {
 
     await waitFor(() => {
       expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
-      expect(cursorRow).toHaveClass("st-row-block--focused");
+      expect(cursorRow).toHaveAttribute("data-spotlight");
     });
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
     Element.prototype.scrollIntoView = originalScrollIntoView;

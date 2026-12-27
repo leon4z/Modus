@@ -29,7 +29,7 @@
   {:else if items?.length}
     <div class="item-list">
       {#each items as item (item.id)}
-        <ContextRow {item} agent={agent.name} detail={formatPath(item.path)} tags={tagsOf(item)} hasFile={item.exists} onOpen={item.exists ? () => onOpen(item) : null} />
+        <ContextRow {item} agent={agent.name} detail={formatPath(item.path)} tags={tagsOf(item)} locateAs={item.path} hasFile={item.exists} onOpen={item.exists ? () => onOpen(item) : null} />
       {/each}
     </div>
   {:else if items}

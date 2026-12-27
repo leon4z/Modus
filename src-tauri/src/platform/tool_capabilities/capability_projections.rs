@@ -228,7 +228,7 @@ fn skill_tool_directory_actions(
     if *source_role == ToolCapabilitySourceRole::SkillToolDirectory
         && capability.is_writable()
         && capability.id != "trae-cli-skills"
-        && !crate::platform::tool_catalog::registry::uses_bounded_user_sources(adapter_id)
+        && !crate::platform::tool_catalog::registry::takes_skill_copies_only(adapter_id)
     {
         for action in [
             ToolCapabilityAction::Install,

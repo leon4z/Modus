@@ -9,11 +9,11 @@
 
   /**
    * @type {{
-   *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean, tags?: string[], hasFile?: boolean, showStatus?: boolean,
+   *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean, tags?: string[], hasFile?: boolean, locateAs?: string, showStatus?: boolean,
    *   onOpen?: (() => void) | null, onCompare?: (() => void) | null, action?: { label: string, run: () => void } | null,
    * }}
    */
-  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, tags = [], hasFile = true, showStatus = true, onOpen = null, onCompare = null, action = null } = $props();
+  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, tags = [], hasFile = true, locateAs = undefined, showStatus = true, onOpen = null, onCompare = null, action = null } = $props();
 </script>
 
 {#snippet text()}
@@ -21,7 +21,7 @@
   {#if detail}<span class="detail">{detail}</span>{/if}
 {/snippet}
 
-<div class="context-row" class:nested class:openable={onOpen}>
+<div class="context-row" data-locate={locateAs} class:nested class:openable={onOpen}>
   {#if onOpen}
     <button type="button" class="body" onclick={onOpen}>{@render text()}</button>
   {:else}

@@ -332,7 +332,7 @@ pub(crate) fn parse_mcp_source_content(capability: &ToolCapability, content: &st
             has_warnings: entries.has_warnings,
         });
     }
-    if capability.id == "antigravity-mcp" {
+    if is_antigravity_mcp(capability) {
         let entries = antigravity_json::servers(content)?;
         let mut result = ParsedMcpSource::default();
         for (name, value) in entries {
@@ -470,6 +470,10 @@ fn safe_literal_summary(name: &str, value: &JsonValue) -> McpServerInfo {
     }
     summary.url = summary.url.as_deref().and_then(safe_http_origin);
     summary
+}
+
+pub(crate) fn is_antigravity_mcp(capability: &ToolCapability) -> bool {
+    matches!(capability.id.as_str(), "antigravity-mcp" | "antigravity-custom-mcp")
 }
 
 pub(crate) fn is_pi_mcp_config(capability: &ToolCapability) -> bool {
@@ -764,7 +768,7 @@ pub(crate) fn extract_capability_fragment(
     if is_pi_mcp_config(capability) {
         return Ok(content[json_mcp_range(content, "mcpServers", name)?].to_owned());
     }
-    if capability.id == "antigravity-mcp" {
+    if is_antigravity_mcp(capability) {
         return Ok(antigravity_json::original(content, name)?.get().to_string());
     }
     if let Some(source) = cordis::Source::for_capability(capability) {

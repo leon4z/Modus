@@ -9,7 +9,7 @@
   let { hook, agent, onOpen, nested = false, showOrigin = true, showStatus = true } = $props();
 </script>
 
-<div class="row" data-hook-problem={isHookProblem(hook) || undefined} class:nested>
+<div class="row" data-locate={isHookProblem(hook) ? "hook-problem" : undefined} class:nested>
   <button type="button" class="body" title={hookTitle($t, hook, Infinity)} onclick={onOpen}>
     <span class="name">{hookName($t, hook)}</span>
     <span class="detail">{#if hook.source}{hookTitle($t, hook)}{:else}<code>{hook.command}</code>{/if}</span>

@@ -233,10 +233,24 @@ fn detected_rule_sources(
         )
         .unwrap_or_default();
     }
-    adapter.read_rules().unwrap_or_else(|_| {
+    let mut sources = adapter.read_rules().unwrap_or_else(|_| {
         rule_sources::discover_rule_sources_with_policy(adapter.id(), base_capabilities, protected)
             .unwrap_or_default()
-    })
+    });
+    // The adapter knows only its own files, not the one chosen in Settings.
+    let chosen: Vec<_> = effective_capabilities
+        .iter()
+        .filter(|capability| capability.id == effective_capabilities::CUSTOM_GLOBAL_RULE_FILE)
+        .cloned()
+        .collect();
+    let chosen =
+        rule_sources::discover_rule_sources_with_policy(adapter.id(), &chosen, protected);
+    for source in chosen.unwrap_or_default() {
+        if !sources.iter().any(|known| known.path == source.path) {
+            sources.push(source);
+        }
+    }
+    sources
 }
 
 fn first_skill_projection_path(
@@ -683,6 +697,7 @@ impl ToolRegistry {
             fn name(&self) -> &str { self.0.name() }
             fn icon(&self) -> &str { self.0.icon() }
             fn config_dir(&self) -> PathBuf { self.0.config_dir() }
+            fn default_config_dir(&self) -> PathBuf { self.0.default_config_dir() }
             fn detect(&self) -> bool { self.1 }
             fn capabilities(&self) -> Vec<ToolCapability> { self.0.capabilities() }
             fn read_rules(&self) -> Result<Vec<RuleSource>, String> { Ok(vec![]) }
@@ -693,7 +708,28 @@ impl ToolRegistry {
 
     pub fn new() -> Self {
         let home = crate::platform::env::home_dir();
-        Self::for_runtime(&home, crate::platform::env::runtime_shape())
+        let mut registry = Self::for_runtime(&home, crate::platform::env::runtime_shape());
+        registry.follow_settings(&home, &crate::platform::config::load_config());
+        registry
+    }
+
+    /// Call again after the folder of a tool was changed in Settings.
+    pub(crate) fn follow_settings(
+        &mut self,
+        home: &Path,
+        config: &crate::platform::config::AppConfig,
+    ) {
+        for adapter in &mut self.adapters {
+            if !tool_catalog_registry::moves_as_one_folder(adapter.id()) {
+                continue;
+            }
+            let paths = config.tool_paths.get(adapter.id());
+            let chosen = paths.map(|paths| paths.config_dir.trim()).filter(|dir| !dir.is_empty());
+            *adapter = match adapter.id() {
+                "opencode" => opencode::create_at(home, chosen),
+                _ => deepseek_harness::create_at(home, chosen),
+            };
+        }
     }
 
     fn for_runtime(home: &Path, runtime_shape: crate::platform::env::RuntimeShape) -> Self {
@@ -815,13 +851,17 @@ impl ToolRegistry {
                         adapter.name().to_string()
                     },
                     icon: adapter.icon().to_string(),
-                    default_config_dir: adapter_config_dir,
+                    default_config_dir: adapter.default_config_dir().to_string_lossy().to_string(),
                     primary_config_health: primary_config_health_for_path(
                         &PathBuf::from(&primary_config_dir),
                         detected,
                     ),
                     config_dir,
-                    default_primary_config_dir: adapter_primary_config_dir,
+                    default_primary_config_dir: if tool_catalog_registry::moves_as_one_folder(adapter.id()) {
+                        adapter.default_config_dir().to_string_lossy().to_string()
+                    } else {
+                        adapter_primary_config_dir
+                    },
                     primary_config_dir,
                     primary_skills_health: primary_config_health_for_path(
                         &PathBuf::from(&skills_dir),
@@ -1352,6 +1392,181 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn deepseek_harness_moves_as_one_folder_and_never_falls_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let at = |path: &str| temp.path().join(path).to_string_lossy().to_string();
+        for root in [".dsh", "new"] {
+            std::fs::create_dir_all(at(&format!("{root}/profiles/desktop"))).unwrap();
+            std::fs::create_dir_all(at(&format!("{root}/skills"))).unwrap();
+            for file in ["AGENTS.md", "cordis.patch.yml", "profiles/desktop/cordis.patch.yml"] {
+                std::fs::write(at(&format!("{root}/{file}")), "[]").unwrap();
+            }
+        }
+        let mut registry =
+            ToolRegistry::from_adapters_for_tests(vec![deepseek_harness::create(temp.path())]);
+        let mut config = crate::platform::config::default_config();
+        let mut seen = |folder: &str| {
+            config.tool_paths.insert("deepseek-harness".into(), crate::platform::config::ToolPaths {
+                config_dir: folder.into(),
+                ..Default::default()
+            });
+            registry.follow_settings(temp.path(), &config);
+            let tool = registry.detect_all_for_config(&config).remove(0);
+            let own: Vec<String> = tool.capabilities.iter()
+                .filter(|cap| !cap.id.starts_with("shared-"))
+                .map(|cap| cap.source_path.clone()).collect();
+            (own, tool)
+        };
+        let (own, tool) = seen("");
+        let default = tool.default_config_dir;
+        assert_eq!(own.len(), 6);
+        assert_eq!(tool.config_dir, default);
+
+        let (own, tool) = seen(&at("new"));
+        assert_eq!(own.len(), 6);
+        assert!(own.iter().all(|path| path.starts_with(&at("new/"))), "{own:?}");
+        assert_eq!(tool.certified_global_rule_target, at("new/AGENTS.md"));
+        assert_eq!(tool.skills_dir, at("new/skills"));
+        assert_eq!(tool.default_config_dir, default);
+        assert_eq!(tool.default_primary_config_dir, default);
+
+        for unusable in ["relative/dir", &at("new/AGENTS.md")] {
+            assert!(seen(unusable).0.is_empty(), "{unusable}");
+        }
+        assert_eq!(seen("").1.config_dir, default);
+    }
+
+    #[test]
+    fn opencode_moves_as_one_folder_and_keeps_single_choices() {
+        let temp = tempfile::tempdir().unwrap();
+        let at = |path: &str| temp.path().join(path).to_string_lossy().to_string();
+        std::fs::create_dir_all(at("new")).unwrap();
+        std::fs::create_dir_all(at("docs")).unwrap();
+        std::fs::write(at("docs/team.md"), "rule").unwrap();
+        std::fs::write(at("new/opencode.json"), r#"{"instructions":["~/docs/team.md"]}"#).unwrap();
+        let mut registry = ToolRegistry::from_adapters_for_tests(vec![opencode::create(temp.path())]);
+        let mut config = crate::platform::config::default_config();
+        let default = at(".config/opencode");
+        let mut seen = |folder: &str, skills: &str, mcp: Option<String>| {
+            config.tool_paths.insert("opencode".into(), crate::platform::config::ToolPaths {
+                config_dir: folder.into(),
+                skills_dir: skills.into(),
+            });
+            config.tool_capability_overrides.entry("opencode".into()).or_default()
+                .custom_mcp_config_path = mcp;
+            registry.follow_settings(temp.path(), &config);
+            registry.detect_all_for_config(&config).remove(0)
+        };
+        let own = |tool: &DetectedTool| -> Vec<String> {
+            tool.capabilities.iter()
+                .filter(|cap| cap.scope != ToolCapabilityScope::Shared && cap.scope != ToolCapabilityScope::Project)
+                .map(|cap| cap.source_path.clone()).collect()
+        };
+        let before = seen("", "", None);
+        assert_eq!(before.config_dir, default);
+        let files = own(&before);
+        assert!(files.len() > 8 && files.iter().all(|path| path.starts_with(&default)), "{files:?}");
+
+        let tool = seen(&at("new"), "", None);
+        let moved: Vec<_> = files.iter().map(|path| path.replacen(&default, &at("new"), 1)).collect();
+        assert_eq!(own(&tool)[..moved.len()], moved);
+        assert_eq!(tool.skills_dir, at("new/skills"));
+        assert_eq!(tool.default_skills_dir, at("new/skills"));
+        assert_eq!([&tool.default_config_dir, &tool.default_primary_config_dir], [&default, &default]);
+        let rules = registry_rules(&at("new"), temp.path());
+        assert!(rules.contains(&at("docs/team.md")), "{rules:?}");
+
+        // A single file or Skill folder chosen earlier still counts.
+        let tool = seen(&at("new"), &at("mine"), Some(at("mine.jsonc")));
+        assert_eq!(tool.skills_dir, at("mine"));
+        assert!(own(&tool).contains(&at("mine.jsonc")));
+
+        for unusable in ["relative/dir", &at("new/opencode.json")] {
+            assert!(own(&seen(unusable, "", None)).is_empty(), "{unusable}");
+        }
+    }
+
+    fn registry_rules(folder: &str, home: &Path) -> Vec<String> {
+        opencode::create_at(home, Some(folder)).capabilities().into_iter()
+            .filter(|cap| cap.kind == ToolCapabilityKind::Rule).map(|cap| cap.source_path).collect()
+    }
+
+    #[test]
+    fn a_moved_antigravity_source_keeps_what_modus_may_do_there() {
+        use capability_projections::{project_capabilities, ToolCapabilityModule};
+        use ToolCapabilityAction::{Create, Delete, Install, Link, Save};
+        let temp = tempfile::tempdir().unwrap();
+        let at = |path: &str| temp.path().join(path).to_string_lossy().to_string();
+        std::fs::create_dir_all(at("new/rules/nested")).unwrap();
+        for folder in [".gemini/antigravity-cli/skills", ".gemini/skills"] {
+            std::fs::create_dir_all(at(folder)).unwrap();
+        }
+        for file in ["new/rules/a.md", "new/rules/nested/b.md"] {
+            std::fs::write(at(file), "rule").unwrap();
+        }
+        let registry = ToolRegistry::for_config_test(antigravity_2::create(temp.path()), true);
+        let mut config = crate::platform::config::default_config();
+        let set = config.tool_capability_overrides.entry("antigravity-2".into()).or_default();
+        set.custom_rule_source_path = Some(at("new/rules"));
+        config.tool_paths.insert("antigravity-2".into(), crate::platform::config::ToolPaths {
+            skills_dir: at("new/skills"),
+            ..Default::default()
+        });
+        let tool = &registry.detect_all_for_config(&config)[0];
+        let rules: Vec<_> = tool.rule_sources.iter().map(|rule| rule.path.clone()).collect();
+        assert_eq!(rules, [at("new/rules/a.md")]);
+        let of = |module, path: &str| {
+            project_capabilities(&tool.id, module, &tool.capabilities).into_iter()
+                .find(|projection| projection.evidence.source_path == path).unwrap()
+        };
+        let folder = of(ToolCapabilityModule::Rules, &at("new/rules"));
+        assert!(folder.allows(&Save) && !folder.allows(&Create) && !folder.allows(&Delete));
+
+        assert_eq!(tool.skills_dir, at("new/skills"));
+        assert_eq!(tool.default_skills_dir, at(".gemini/config/skills"));
+        let skills = of(ToolCapabilityModule::Skills, &at("new/skills"));
+        assert!(skills.allows(&Save) && !skills.allows(&Install) && !skills.allows(&Link));
+        // The folders of the command line stay.
+        of(ToolCapabilityModule::Skills, &at(".gemini/antigravity-cli/skills"));
+        of(ToolCapabilityModule::Skills, &at(".gemini/skills"));
+    }
+
+    #[test]
+    fn a_chosen_global_rule_file_is_listed_once_next_to_the_built_in_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let at = |path: &str| temp.path().join(path).to_string_lossy().to_string();
+        std::fs::create_dir_all(at(".claude/rules")).unwrap();
+        for file in [".claude/CLAUDE.md", ".claude/rules/a.md", "MINE.md", "PLAIN"] {
+            std::fs::write(at(file), "rule").unwrap();
+        }
+        let adapter = claude_code::ClaudeCodeAdapter::new(temp.path().to_path_buf());
+        let paths = |target: &str, folder: Option<&str>| {
+            let mut config = crate::platform::config::default_config();
+            let set = config.tool_capability_overrides.entry("claude-code".into()).or_default();
+            set.custom_global_rule_target = Some(at(target));
+            set.custom_rule_source_path = folder.map(at);
+            let base = adapter.capabilities();
+            let protected = availability::ProtectedSources::new(&config);
+            let (_, effective) = effective_capabilities::resolve_capability_layers(
+                "claude-code", &base, &config, &protected);
+            let sources = detected_rule_sources(&adapter, &base, &effective, &protected);
+            let mut paths: Vec<_> = sources.into_iter()
+                .filter(|rule| !matches!(rule.format, RuleFormat::Directory)).map(|rule| rule.path).collect();
+            paths.sort();
+            paths
+        };
+        let own = [at(".claude/CLAUDE.md"), at(".claude/rules/a.md")];
+        for target in [".claude/rules/a.md", ".claude/CLAUDE.md", "missing.md", "missing", ".claude"] {
+            assert_eq!(paths(target, None), own, "{target}");
+        }
+        for target in ["MINE.md", "PLAIN"] {
+            let with_target = [own[0].clone(), own[1].clone(), at(target)];
+            assert_eq!(paths(target, None), with_target);
+            assert_eq!(paths(target, Some(".claude/rules")), with_target);
+        }
+    }
+
     #[test]
     fn trae_profile_follows_the_only_desktop_across_refreshes_and_is_never_duplicated() {
         let temp = tempfile::tempdir().unwrap();

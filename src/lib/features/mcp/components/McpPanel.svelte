@@ -873,7 +873,7 @@
       <PrimaryState message={$t("module_search.empty_scope", { scope: $t("module_search.scope_mcp") })} />
     {:else}
       {#each sources.filter((/** @type {any} */ source) => source.has_warnings || (["trae", "trae-cn", "deepseek-harness", "opencode", "pi-agent", "cursor", "qoder", "qoder-cn"].includes(currentToolId || "") && ["malformed", "unreadable", "error"].includes(source.state))) as source (source.id)}
-        <div class="backup-note">{$t("mcp.panel.source_warning", { source: source.label })}</div>
+        <div class="backup-note" data-locate={source.path}>{$t("mcp.panel.source_warning", { source: source.label })}</div>
       {/each}
       <div class="item-list entry-list">
         {#each filteredEntries as entry}

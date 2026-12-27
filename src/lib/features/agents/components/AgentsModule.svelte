@@ -23,7 +23,7 @@
   import { collectProblems, ignoreProblem, ignoredProblems, problemsOf } from "../domain/attention.js";
   import { configItems } from "../domain/configFiles.js";
   import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
-  import { compareCopies, openProblem } from "../stores/openProblem.js";
+  import { compareCopies, openBrokenLink, openProblem } from "../stores/openProblem.js";
   import { keepOverview, lastOverview } from "../stores/overview.js";
 
   let agents = $derived($managedTools);
@@ -202,7 +202,7 @@
       return { label: $t("agents.action.add"), run: () => openSkill(item, "install", `add:${agentId}`) };
     }
     if (item.reason === "broken_link" && (item.origin === "personal" || item.origin === "shared")) {
-      return { label: $t("agents.action.resolve"), run: () => openSkill(item, "install") };
+      return { label: $t("agents.action.resolve"), run: () => openBrokenLink(skillFolder(item), folderName(skillFolder(item))) };
     }
     return null;
   }
@@ -217,12 +217,10 @@
   let content = $state(null);
 
   /** @param {any} problem */
-  async function resolve(problem) {
+  function resolve(problem) {
     const config = problem.view === "config" && configs?.find((item) => item.path === problem.path);
     if (config) return openConfig(config);
-    if (problem.kind !== "hooks") return openProblem(problem);
-    await tick();
-    content?.querySelector("[data-hook-problem]")?.scrollIntoView({ block: "center" });
+    openProblem(problem);
   }
 
   /** Whether the plugin list shows it. Anything else must stay visible in its own section. @param {any} item */

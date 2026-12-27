@@ -9,8 +9,18 @@ export function isWorkBuddy(toolId) {
 
 const readableAccessStates = new Set(["writable", "read_only", "readable"]);
 
-/** @param {string} toolId */
+/** Its two patch files apply together, so one path cannot stand in for them. @param {string} toolId */
 export function usesBoundedUserSources(toolId) {
+  return toolId === "deepseek-harness";
+}
+
+/** Several files from one folder are merged, so Settings moves the folder as a whole. @param {string} toolId */
+export function movesAsOneFolder(toolId) {
+  return toolId === "opencode" || usesBoundedUserSources(toolId);
+}
+
+/** Skill folders that take copies, but no installs or links from Modus. @param {string} toolId */
+function takesSkillCopiesOnly(toolId) {
   return toolId === "antigravity-2" || toolId === "deepseek-harness";
 }
 const trustedRuleConfidence = new Set(["official_docs", "official_repository", "user_configured"]);
@@ -200,7 +210,7 @@ function skillToolDirectoryActions(capability, sourceRole, toolId) {
     "link",
     "sync",
   ];
-  if (sourceRole === "tool_directory" && canWriteCapability(capability) && capability.id !== "trae-cli-skills" && !usesBoundedUserSources(toolId)) {
+  if (sourceRole === "tool_directory" && canWriteCapability(capability) && capability.id !== "trae-cli-skills" && !takesSkillCopiesOnly(toolId)) {
     for (const action of ["install", "link", "uninstall"]) {
       if (!actions.includes(action)) actions.push(action);
     }

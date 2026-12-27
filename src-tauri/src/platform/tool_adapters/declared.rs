@@ -10,9 +10,10 @@ use super::{
 use crate::platform::tool_capabilities::ToolCapabilityAction;
 use crate::platform::tool_catalog::{capabilities as catalog_capabilities, registry};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct RuleFileDeclaration {
@@ -59,6 +60,7 @@ pub struct DeclaredToolAdapter {
     icon: &'static str,
     config_dir: PathBuf,
     primary_config_dir: Option<PathBuf>,
+    default_config_dir: Option<PathBuf>,
     detection_paths: Vec<PathBuf>,
     mac_app_home: Option<PathBuf>,
     mac_app_probes: Vec<(&'static str, Option<u64>)>,
@@ -70,7 +72,7 @@ pub struct DeclaredToolAdapter {
     supports_generic_skills: bool,
     allow_external_generic_symlink: bool,
     capabilities: Vec<DeclaredCapability>,
-    existing_rules: Option<fn(&Path) -> Vec<ToolCapability>>,
+    existing_rules: Option<Box<dyn Fn(&Path) -> Vec<ToolCapability> + Send + Sync>>,
 }
 
 impl DeclaredToolAdapter {
@@ -87,6 +89,7 @@ impl DeclaredToolAdapter {
             icon,
             config_dir,
             primary_config_dir: None,
+            default_config_dir: None,
             detection_paths: vec![],
             mac_app_home: None,
             mac_app_probes: vec![],
@@ -113,8 +116,16 @@ impl DeclaredToolAdapter {
             .unwrap_or_default()
     }
 
-    pub fn with_existing_rules(mut self, discover: fn(&Path) -> Vec<ToolCapability>) -> Self {
-        self.existing_rules = Some(discover);
+    pub fn with_existing_rules(
+        mut self,
+        discover: impl Fn(&Path) -> Vec<ToolCapability> + Send + Sync + 'static,
+    ) -> Self {
+        self.existing_rules = Some(Box::new(discover));
+        self
+    }
+
+    pub fn with_default_config_dir(mut self, dir: PathBuf) -> Self {
+        self.default_config_dir = Some(dir);
         self
     }
 
@@ -212,6 +223,11 @@ impl ToolAdapter for DeclaredToolAdapter {
 
     fn config_dir(&self) -> PathBuf {
         self.config_dir.clone()
+    }
+
+    fn default_config_dir(&self) -> PathBuf {
+        let default = self.default_config_dir.clone();
+        default.unwrap_or_else(|| self.config_dir.clone())
     }
 
     fn primary_config_dir(&self) -> PathBuf {
@@ -439,7 +455,7 @@ impl ToolAdapter for DeclaredToolAdapter {
             })
             .chain(
                 self.existing_rules
-                    .into_iter()
+                    .iter()
                     .flat_map(|discover| discover(&self.config_dir)),
             )
             .collect()
@@ -486,6 +502,40 @@ pub(crate) fn write_registered_rule(
     file.write_all(content.as_bytes())
         .and_then(|_| file.set_len(content.len() as u64))
         .map_err(|e| e.to_string())
+}
+
+/// The folder an agent keeps its files in. `value` replaces the default and has to be usable.
+pub(crate) fn resolve_home(home: &Path, value: Option<&OsStr>, default: &str) -> Option<PathBuf> {
+    let resolved = declared_home(home, value, default)?;
+    if value.is_none() {
+        return Some(resolved);
+    }
+    let directory_or_missing = match resolved.symlink_metadata() {
+        Ok(_) => resolved.is_dir(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    directory_or_missing.then_some(resolved)
+}
+
+pub(crate) fn declared_home(home: &Path, value: Option<&OsStr>, default: &str) -> Option<PathBuf> {
+    let Some(value) = value else {
+        return Some(home.join(default));
+    };
+    let value = value.to_str()?.trim();
+    if value.contains(['#', '*']) {
+        return None;
+    }
+    let resolved = match value.strip_prefix("~/") {
+        Some(relative) if Path::new(relative).is_relative() && !relative.is_empty() => {
+            home.join(relative)
+        }
+        _ => PathBuf::from(value),
+    };
+    (resolved.is_absolute()
+        && !resolved
+            .components()
+            .any(|component| component == Component::ParentDir))
+    .then_some(resolved)
 }
 
 pub(crate) fn existing_rule(id: String, label: String, path: &Path) -> Option<ToolCapability> {

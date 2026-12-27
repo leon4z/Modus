@@ -4,6 +4,12 @@
 
 - Injecting rules is faster when many agents are enabled. The review opens sooner, and so does writing after you confirm.
 - An MCP server is shown as turned off on the Agents page only when its configuration says so. Servers of Antigravity, DeepSeek Harness and Pi Agent were listed as not available and left out of the numbers on Home.
+- **Resolve** and **Review** under **Needs attention** now take you to the exact item, which lights up for a moment. Hooks on Home used to open only the top of the agent's page.
+- Locations you change in Settings for Claude Code and Codex now also apply to the Agents page and the numbers on Home. For agents with a single settings file, their hooks and plugins follow it too.
+- You can now change the locations of rules, Skills, MCP and config files for Antigravity in Settings. Saving still makes a backup and never overwrites a file that changed in the meantime.
+- DeepSeek Harness and OpenCode have a new **Config Folder** in Settings. Their rules, Skills, MCP and config files move together with it. A single OpenCode file you chose earlier still applies.
+- Codex, OpenClaw, Hermes Agent and ZCode keep MCP servers and settings in one file, so changing the location of one in Settings now changes both. Servers added to a file in another place go where the agent reads them.
+- A global rule file you choose in Settings is now listed on the Rules and Agents pages, wherever it is. You can read and edit it there.
 - Agents that share a logo, such as Qoder and Qoder CN, now carry a small mark on the icon.
 - Logs in Settings are easier to read, with local time and the newest entry first. Exported files are unchanged.
 - An MCP server opens with even indentation, and saving keeps the indentation of the file.
