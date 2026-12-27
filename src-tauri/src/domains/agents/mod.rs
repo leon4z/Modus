@@ -5,6 +5,7 @@ mod codex;
 mod commands;
 mod editing;
 mod general;
+mod hook_source;
 mod hooks;
 mod plugins;
 mod profiles;

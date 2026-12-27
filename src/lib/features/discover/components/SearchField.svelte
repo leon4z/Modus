@@ -9,7 +9,7 @@
 
 <div class="text-field-group">
   <Search size={14} strokeWidth={1.8} aria-hidden="true" />
-  <input bind:value bind:this={input} {oninput} {onpaste} placeholder={label} aria-label={label} autocomplete="off" spellcheck="false" />
+  <input bind:value bind:this={input} {oninput} {onpaste} placeholder={label} aria-label={label} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
   {#if value}
     <button type="button" class="clear" aria-label={$t("discover.clear")} onclick={onClear}><X size={14} strokeWidth={1.8} /></button>
   {/if}

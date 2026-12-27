@@ -11,12 +11,13 @@ Without a project, the page shows what works everywhere. Choose a project to add
 **Needs attention** comes first when something is wrong with this agent, with the same number and buttons as on [Home](./dashboard.md). It covers what works everywhere, not the chosen project. A Skill marked **Other versions** has copies with different content elsewhere. Select the label to compare them.
 
 - **Labels** show where each item comes from: Personal, Shared, Project, Parent folder, Plugin or Built-in.
-- **Hooks** lists the commands an agent runs by itself, and when. Modus never runs them. It points out scripts that are missing or cannot run, and commands that repeat. The list hides keys and full web addresses. Select a hook to read it exactly as saved.
-- **Plugins** lists each plugin, what it adds and whether it is on. Select one to unfold its Skills, MCP servers and hooks. They count in the totals of the other sections but are listed only here. Plugins that are off come last. You can read what they contain, but it does not count. A section is left out when an agent has no such feature.
+- **Hooks** lists what an agent runs by itself, and when. The app or script behind it is the title if the command makes that clear, and hooks of the same one share a row. Modus never runs them. It points out scripts that are missing or cannot run, and commands that repeat. The list hides keys and full web addresses. Select a hook to read it exactly as saved.
+- **Plugins** lists each plugin and what it adds. Select one to unfold its Skills, MCP servers and hooks. They count in the totals of the other sections but are listed only here. You can read what a plugin that is off contains, but it does not count. A section is left out when an agent has no such feature.
 - **Manual only** means the agent will not choose the Skill on its own, but you can call it by name. **On demand** means the content loads when a matching file is used.
 - **Asks first** marks project content the agent may ask you to trust or approve. Modus cannot always see your answer.
 - **Config files** come last. They are the settings files of the agent itself, and always your own, even when a project is chosen.
-- **Not available** lists items with a known reason, such as a broken symlink, a server waiting for approval, or a Skill in a folder the agent does not read.
+- **Not available** folds away what the agent does not use in each section, such as a server waiting for approval, a plugin that is off, or a Skill in a folder the agent does not read. A label gives the reason. Point to it for the full explanation. What you may need to fix, such as a broken symlink or a missing script, has an orange label and stays in sight.
+- Items without a label simply work. This means they are on in the settings, not that they are running, because Modus does not start them.
 - **Unconfirmed** covers items Modus cannot check from this Mac, such as Skills and MCP connections in your account. Plugins from your ChatGPT account need you to be signed in to Codex.
 
 Token counts are rough estimates for comparing sizes. For Claude Code, they do not include its built-in Skills.

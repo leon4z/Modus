@@ -94,6 +94,9 @@ pub struct Hook {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub matcher: String,
     pub command: String,
+    /// The app or script behind it, when the command makes that clear.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// The file that lists the hook.
     pub path: String,
     pub origin: Origin,
@@ -108,6 +111,9 @@ pub struct Hook {
     /// Stands for the matcher and command before masking, to tell hooks apart.
     #[serde(skip)]
     pub(super) exact: u64,
+    /// The same for all hooks of one app or script.
+    #[serde(skip)]
+    pub(super) family: Option<String>,
     /// The entry as written, keys included. It leaves only when the user opens the hook.
     #[serde(skip)]
     pub(super) written: Vec<super::written::Entry>,

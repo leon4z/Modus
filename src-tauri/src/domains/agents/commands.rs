@@ -230,7 +230,12 @@ pub(super) fn summary(context: AgentContext) -> Overview {
             .iter()
             .filter(|hook| hook.state != LoadState::Blocked)
             .count(),
-        plugins: context.plugins.map_or(0, |plugins| plugins.len()),
+        plugins: context
+            .plugins
+            .iter()
+            .flatten()
+            .filter(|plugin| plugin.enabled != Some(false))
+            .count(),
         hook_problems: hooks.into_iter().filter(Hook::is_problem).collect(),
     }
 }

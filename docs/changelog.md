@@ -10,6 +10,7 @@
 - The Agents page starts with what needs attention for that agent, with the same number as on Home. Home also reports hooks that cannot work, and no longer marks every agent that uses a Skill with several versions.
 - A Skill now names the clients of an agent, such as APP or CLI, only when the agent has separate copies for them. The Manage page also marks folders that only some clients read, for example "CLI only".
 - On the Agents page, select any rule, Skill, MCP server or hook to read it, including those from plugins and projects and those that are not available. Skills show all their files.
+- Rules, Skills, MCP servers, hooks and plugins on the Agents page now show their state the same way. What works has no label. What does not is folded under **Not available** with a short label for the reason, and only what needs fixing is orange. Hooks are named after the app or script behind them and share one row.
 - Edit your own rules and MCP servers, and those of a project, without leaving the Agents page. The file is backed up first, and a file that changed in the meantime is not overwritten.
 - Config is now part of the Agents page instead of a page of its own. Open an agent and select a file under **Config files** to read, search or edit it. Agents you added yourself are listed there too, with their config files.
 - Numbers on Home now count what an agent can use, including what plugins bring, and match the Agents page. Selecting one opens that section. They also fill the whole card.

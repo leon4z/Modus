@@ -2418,7 +2418,7 @@
                     <span class="search-input-wrap__icon" aria-hidden="true"><Search size={13} strokeWidth={1.8} /></span>
                     <input
                       bind:this={skillSearchInput}
-                      class="search-input"
+                      class="search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                       type="text"
                       placeholder={$t("file_workspace_search.placeholder_tree")}
                       bind:value={skillSearchQuery}

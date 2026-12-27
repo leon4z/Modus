@@ -19,7 +19,7 @@
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
   import { listConfigFiles } from "../api/configFiles.js";
   import { getDashboard, scanProblemSources } from "../api/overview.js";
-  import { folderName, hasAgentPage, hookTitle, skillFolder } from "../domain/agentContext.js";
+  import { folderName, hasAgentPage, hookName, skillFolder } from "../domain/agentContext.js";
   import { collectProblems, ignoreProblem, ignoredProblems, problemsOf } from "../domain/attention.js";
   import { configItems } from "../domain/configFiles.js";
   import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
@@ -180,7 +180,7 @@
   // The user's own skills open where they can be changed. Everything else opens for reading.
   /** @param {string} kind @param {any} item */
   function openerFor(kind, item) {
-    if (kind === "hooks") return () => (showing = { kind, item: { ...item, name: hookTitle($t, item) } });
+    if (kind === "hooks") return () => (showing = { kind, item: { ...item, name: hookName($t, item) } });
     if (item.reason === "broken_link") return null;
     const managed = kind === "skills" && (item.origin === "personal" || item.origin === "shared")
       && item.path.endsWith("/SKILL.md") && !["nested", "missing_header"].includes(item.reason);

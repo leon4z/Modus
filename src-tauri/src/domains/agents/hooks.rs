@@ -4,10 +4,11 @@
 
 use super::projects::{guarded, tidy, Project};
 use super::written::{Around, Entry, Set};
-use super::{Hook, LoadState, Origin, Reason};
+use super::{hook_source, Hook, LoadState, Origin, Reason};
 use crate::platform::tool_adapters::is_executable_file;
 use regex::{Captures, Regex};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -34,7 +35,7 @@ const AGENTS: [&str; 14] = [
     "CODEX",
 ];
 /// Programs that run the file named by their first argument.
-const RUNNERS: [&str; 11] = [
+pub(super) const RUNNERS: [&str; 11] = [
     "bash", "sh", "zsh", "node", "python", "python3", "bun", "deno", "ruby", "perl", "env",
 ];
 
@@ -101,6 +102,8 @@ impl<'a> Source<'a> {
             events: vec![name(event)],
             matcher: masked(matcher),
             command: masked(command),
+            source: None,
+            family: None,
             path: self.path.to_string_lossy().to_string(),
             origin: self.origin,
             plugin: self.plugin.map(|(name, _)| name.to_string()),
@@ -126,7 +129,10 @@ impl<'a> Source<'a> {
 
     /// A hook the agent runs by name, such as a folder with its own program.
     pub fn named(&self, event: &str, name: &str) -> Hook {
-        self.hook(event, "", name, None)
+        Hook {
+            source: Some(masked(name)),
+            ..self.hook(event, "", name, None)
+        }
     }
 
     /// Only a file the command certainly runs counts. Anything a shell would still have to work
@@ -225,15 +231,15 @@ impl<'a> Source<'a> {
     }
 }
 
-struct Word {
-    text: String,
+pub(super) struct Word {
+    pub text: String,
     /// Starts with an unquoted `~/`, which a quoted one is not.
     home: bool,
 }
 
 /// The first simple command, as the shell would split it. `None` when quoting hides a variable
 /// or never ends.
-fn words(command: &str) -> Option<Vec<Word>> {
+pub(super) fn words(command: &str) -> Option<Vec<Word>> {
     let mut words: Vec<Word> = Vec::new();
     let mut open = false;
     let mut chars = command.trim().chars().peekable();
@@ -270,7 +276,7 @@ fn words(command: &str) -> Option<Vec<Word>> {
     Some(words)
 }
 
-fn is_assignment(word: &str) -> bool {
+pub(super) fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty()
             && name
@@ -395,39 +401,45 @@ fn add(event: &str, group: &Value, handler: &Value, source: &Source, found: &mut
     let matcher = text(group, "matcher")
         .filter(|matcher| *matcher != "*")
         .unwrap_or("");
+    let origin = program.and_then(|_| hook_source::find(source.home, &command, words.as_deref()));
     let mut hook = source.hook(event, matcher, &command, words);
+    if let Some(origin) = origin {
+        hook.source = Some(name(&origin.name));
+        hook.family = Some(origin.key);
+    }
     if handler.get("enabled") == Some(&Value::Bool(false)) {
         turn_off(&mut hook);
     }
     found.push(hook);
 }
 
-/// Joins entries that differ only in when they run, and points out repeated ones.
+/// Joins what one app or script runs under the same conditions, and points out repeated commands.
 pub(super) fn arranged(hooks: Vec<Hook>) -> Vec<Hook> {
     let mut rows: Vec<Hook> = Vec::new();
+    let mut seen = HashSet::new();
     for mut hook in hooks.into_iter().take(2 * MOST) {
-        let same = |row: &&mut Hook| row.exact == hook.exact && row.state != LoadState::Blocked;
-        let repeated = rows
-            .iter_mut()
-            .filter(same)
-            .any(|row| row.events.contains(&hook.events[0]));
+        let runs = hook.state != LoadState::Blocked;
+        let repeated = runs && !seen.insert((hook.exact, hook.events[0].clone()));
         if repeated && hook.state == LoadState::Active && hook.reason.is_none() {
             hook.reason = Some(Reason::SameHook);
         }
         let row = rows.iter_mut().find(|row| {
             row.path == hook.path
-                && row.exact == hook.exact
+                && row.matcher == hook.matcher
+                && (row.exact == hook.exact || (row.family.is_some() && row.family == hook.family))
                 && row.plugin == hook.plugin
                 && row.state == hook.state
                 && row.reason == hook.reason
                 && row.missing == hook.missing
         });
         match row {
-            Some(row) if !row.events.contains(&hook.events[0]) => {
-                row.events.append(&mut hook.events);
+            Some(row) => {
+                if !row.events.contains(&hook.events[0]) {
+                    row.events.append(&mut hook.events);
+                }
                 row.written.append(&mut hook.written);
             }
-            _ => rows.push(hook),
+            None => rows.push(hook),
         }
     }
     for row in &mut rows {

@@ -96,7 +96,7 @@
           <Search size={14} strokeWidth={1.8} aria-hidden="true" />
           <input
             type="text" bind:value={query} use:focusOnOpen placeholder={$t("agents.project.search")}
-            aria-label={$t("agents.project.search")} autocomplete="off" spellcheck="false"
+            aria-label={$t("agents.project.search")} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
           />
         </form>
         <div class="menu" role="menu" aria-label={$t("agents.project.menu")}>

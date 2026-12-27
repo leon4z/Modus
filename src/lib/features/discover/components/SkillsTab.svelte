@@ -340,7 +340,7 @@
     {#if repository.skills.length > 8}
       <div class="text-field-group filter">
         <Search size={14} strokeWidth={1.8} aria-hidden="true" />
-        <input bind:value={filter} bind:this={input} placeholder={$t("discover.filter")} aria-label={$t("discover.filter")} autocomplete="off" spellcheck="false" />
+        <input bind:value={filter} bind:this={input} placeholder={$t("discover.filter")} aria-label={$t("discover.filter")} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
       </div>
     {/if}
     {#if shownSkills.length}

@@ -120,8 +120,9 @@ describe("AgentsModule", () => {
 
   it("explains what is not available and offers the existing add flow", async () => {
     render(AgentsModule);
-    await fireEvent.click(await screen.findByRole("button", { name: "Not available 1" }));
-    expect(screen.getByText(/Only in the shared folder, which Claude Code does not read/)).toBeInTheDocument();
+    await fireEvent.click((await screen.findAllByRole("button", { name: "Not available 1" }))[0]);
+    expect(screen.getByText("Shared only")).toBeInTheDocument();
+    expect(screen.getByText(/skills\/shared-one$/)).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(get(requestedSkill)).toMatchObject({ name: "shared-one", tab: "install", action: "add:claude-code" });
   });
@@ -171,7 +172,9 @@ describe("AgentsModule", () => {
     expect(await screen.findByText("1 available · all from plugins")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Plugin cloud/ })).not.toBeInTheDocument();
     expect(screen.queryByText("docs")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^old/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Plugins 1 available" })).toBeInTheDocument();
+    expect(screen.queryByText("old")).not.toBeInTheDocument();
+    for (const button of screen.getAllByRole("button", { name: "Not available 1" })) await fireEvent.click(button);
     const row = screen.getByRole("button", { name: "cloud Skills 1 · MCP 1 · Apps 1" });
     expect(row.compareDocumentPosition(screen.getByText("old")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await fireEvent.click(row);
@@ -187,13 +190,13 @@ describe("AgentsModule", () => {
     expect(await screen.findByRole("button", { name: "Plugin elsewhere 1" })).toBeInTheDocument();
     expect(screen.getAllByText(/problems 1/)).toHaveLength(2);
     expect(screen.getByRole("button", { name: /^cloud/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Script not found: /work/x.sh")).toBeInTheDocument();
+    expect(screen.getByText("Script missing")).toHaveClass("warning");
   });
 
-  it("puts broken hooks first and says when the rest run", async () => {
+  it("puts broken hooks first, folds away what is off and says when the rest run", async () => {
     const hook = { id: "a1", path: "/home/.claude/settings.json", origin: "personal", state: "active" };
     api.getAgentContext.mockResolvedValue(context({ hooks: [
-      { ...hook, events: ["SessionStart", "Stop"], command: "notify.sh" },
+      { ...hook, events: ["SessionStart", "Stop"], source: "notify.sh", command: "/work/notify.sh" },
       { ...hook, events: ["CustomEvent"], command: "waiting", state: "blocked", reason: "turned_off" },
       { ...hook, events: ["preToolUse"], matcher: "Bash", command: "check.sh", state: "blocked", reason: "script_missing", missing: "/work/check.sh" },
       { ...hook, events: ["Stop"], command: "extra", origin: "plugin", plugin: "cloud", reason: "asks_first" },
@@ -201,13 +204,19 @@ describe("AgentsModule", () => {
     render(AgentsModule);
     expect(await screen.findByText("2 available · 1 from plugins · problems 1")).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: /^cloud/ }));
-    const titles = ["Before a tool · Bash", "Session start, Reply finished", "CustomEvent", "Reply finished"].map((text) => screen.getByText(text));
+    expect(screen.queryByText("CustomEvent")).toBeNull();
+    const folded = screen.getAllByRole("button", { name: "Not available 1" });
+    for (const button of folded) await fireEvent.click(button);
+    expect(screen.queryByText("/work/notify.sh")).toBeNull();
+    const titles = ["Before a tool · Bash", "notify.sh", "CustomEvent", "Reply finished"].map((text) => screen.getByText(text));
     for (let index = 1; index < titles.length; index += 1) {
       expect(titles[index - 1].compareDocumentPosition(titles[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
-    expect(screen.getByText("Script not found: /work/check.sh")).toBeInTheDocument();
-    expect(screen.getByText("Turned off in Claude Code")).toBeInTheDocument();
-    expect(screen.getByText("Asks first")).toBeInTheDocument();
+    expect(screen.getByText("Session start, Reply finished")).toBeInTheDocument();
+    expect(screen.getByText("Script missing")).toHaveClass("warning");
+    // The hook, and the plugin that is off.
+    expect(screen.getAllByText("Off")).toHaveLength(2);
+    expect(screen.getByText("Asks first")).not.toHaveClass("warning");
     expect(screen.getByText("Skills 1 · MCP 1 · Hooks 1 · Apps 1")).toBeInTheDocument();
   });
 
@@ -398,6 +407,8 @@ describe("AgentsModule", () => {
     }));
     mcpApi.listMcpConfigSources.mockResolvedValue([]);
     render(AgentsModule);
+    // What needs a fix is not folded away.
+    expect(await screen.findByText("Broken link")).toHaveClass("warning");
     for (const button of await screen.findAllByRole("button", { name: "Not available 1" })) await fireEvent.click(button);
     expect(screen.queryByRole("button", { name: /^gone/ })).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: /^notes/ }));
@@ -412,7 +423,8 @@ describe("AgentsModule", () => {
       mcp: [],
     }));
     render(AgentsModule);
-    const [first, second] = await screen.findAllByRole("button", { name: "kit Skills 1" });
+    await fireEvent.click(await screen.findByRole("button", { name: "Not available 1" }));
+    const [first, second] = screen.getAllByRole("button", { name: "kit Skills 1" });
     await fireEvent.click(first);
     expect(screen.getByRole("button", { name: /^one/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: /^two/ })).toBeNull();

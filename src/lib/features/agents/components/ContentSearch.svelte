@@ -53,7 +53,7 @@
   <div class="search-input-wrap">
     <span class="search-input-wrap__icon" aria-hidden="true"><Search size={13} strokeWidth={1.8} /></span>
     <input
-      bind:this={input} bind:value={query} class="search-input" type="text" placeholder={$t("file_workspace_search.placeholder_current_content")}
+      bind:this={input} bind:value={query} class="search-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder={$t("file_workspace_search.placeholder_current_content")}
       oninput={() => { index = 0; version += 1; }} onkeydown={onKeydown}
     />
     {#if wanted}

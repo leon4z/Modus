@@ -4,15 +4,16 @@
   import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
   import { t } from "$lib/shared/i18n/index.js";
+  import StatusTag from "./StatusTag.svelte";
   import { formatTokens } from "../domain/agentContext.js";
 
   /**
    * @type {{
-   *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean, tags?: string[], hasFile?: boolean,
+   *   item: any, detail: string, agent: string, nested?: boolean, showOrigin?: boolean, showTokens?: boolean, tags?: string[], hasFile?: boolean, showStatus?: boolean,
    *   onOpen?: (() => void) | null, onCompare?: (() => void) | null, action?: { label: string, run: () => void } | null,
    * }}
    */
-  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, tags = [], hasFile = true, onOpen = null, onCompare = null, action = null } = $props();
+  let { item, detail, agent, nested = false, showOrigin = true, showTokens = false, tags = [], hasFile = true, showStatus = true, onOpen = null, onCompare = null, action = null } = $props();
 </script>
 
 {#snippet text()}
@@ -26,22 +27,14 @@
   {:else}
     <div class="body">{@render text()}</div>
   {/if}
-  {#if item.state === "manual" || item.state === "conditional"}
-    <Tooltip label={$t(`agents.state.${item.state}_hint`, { agent })} placement="left">
-      <span class="tag">{$t(`agents.state.${item.state}`)}</span>
-    </Tooltip>
-  {:else if item.state === "active" && item.reason}
-    <Tooltip label={$t(`agents.reason.${item.reason}`, { agent })} placement="left">
-      <span class="tag warning">{$t(`agents.state.${item.reason}`)}</span>
-    </Tooltip>
-  {/if}
+  {#if showStatus}<StatusTag {item} {agent} />{/if}
   {#if onCompare}
     <Tooltip label={$t("agents.versions.hint")} placement="left">
       <button type="button" class="tag" aria-label={$t("home.action_for", { action: $t("home.action.different_copies"), name: item.name })} onclick={onCompare}>{$t("agents.versions.tag")}</button>
     </Tooltip>
   {/if}
   {#each tags as tag (tag)}<span class="tag">{tag}</span>{/each}
-  {#if showOrigin && item.origin !== "personal"}<span class="tag">{$t(`agents.origin.${item.origin}`)}</span>{/if}
+  {#if showOrigin && item.origin !== "personal" && item.reason !== "shared_not_read"}<span class="tag">{$t(`agents.origin.${item.origin}`)}</span>{/if}
   {#if showTokens}<span class="tokens">{item.tokens ? $t("agents.tokens_short", { count: formatTokens(item.tokens) }) : ""}</span>{/if}
   {#if action}
     <button type="button" class="file-viewer-btn" onclick={action.run}>{action.label}</button>
@@ -69,7 +62,6 @@
   }
   button.tag { cursor: pointer; }
   button.tag:hover { color: var(--color-text-main); background: var(--bg-hover); }
-  .tag.warning { color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 12%, transparent); }
   .tokens { flex: none; min-width: 56px; text-align: right; font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
   .end { display: inline-flex; justify-content: center; width: 36px; flex: none; }
   .end > :global(svg) { color: var(--color-text-muted); opacity: 0.6; }

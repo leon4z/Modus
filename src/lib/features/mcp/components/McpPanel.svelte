@@ -642,7 +642,7 @@
               <span class="search-input-wrap__icon" aria-hidden="true"><Search size={13} strokeWidth={1.8} /></span>
               <input
                 bind:this={mcpSearchInput}
-                class="search-input"
+                class="search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                 type="text"
                 placeholder={selectedEntryId ? $t("file_workspace_search.placeholder_current_content") : $t("module_search.placeholder_mcp")}
                 bind:value={globalSearchQuery}

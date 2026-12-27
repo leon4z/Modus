@@ -17,7 +17,7 @@ This list appears only when Modus finds a definite problem. Home never changes a
 
 ## Agents
 
-Home counts the rules, Skills, MCP servers and hooks each agent can use, including those from plugins, along with its plugins and configuration files. For a built-in agent, the numbers match the [Agents page](./agents.md) without a project, and selecting one opens that section. For an agent you added yourself, Home counts the files Modus found. **Config** opens the Agents page, and each other number opens its own page.
+Home counts the rules, Skills, MCP servers and hooks each agent can use, including those from plugins, along with the plugins that are on and its configuration files. For a built-in agent, the numbers match the [Agents page](./agents.md) without a project, and selecting one opens that section. For an agent you added yourself, Home counts the files Modus found. **Config** opens the Agents page, and each other number opens its own page.
 
 Choose **Cards** or **Table** under **Home view** in Settings. Both mark agents with a problem of their own, and the number matches the list at the top of that agent's page. Different versions of a Skill are not counted there, because each agent still works with the copy it has.
 

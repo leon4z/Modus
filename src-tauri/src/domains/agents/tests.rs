@@ -266,7 +266,7 @@ fn claude_plugins_bring_their_own_skills_and_servers() {
     );
     assert_eq!(context.mcp[4].plugin.as_deref(), Some("off"));
     let found = super::commands::summary(context);
-    assert_eq!((found.skills, found.mcp, found.plugins), (1, 2, 2));
+    assert_eq!((found.skills, found.mcp, found.plugins), (1, 2, 1));
 }
 
 #[test]
@@ -883,6 +883,54 @@ fn each_plugin_format_is_understood() {
         assert_eq!(plugins(&home.agent(id, None)), expected, "{id}");
     }
     assert!(home.agent("trae", None).plugins.is_none());
+}
+
+#[test]
+fn hooks_of_one_script_share_a_row_and_open_together() {
+    let home = Home::new();
+    let run = |command: &str| serde_json::json!([{ "hooks": [{ "type": "command", "command": command }] }]);
+    home.write(
+        ".claude/settings.json",
+        &serde_json::json!({ "hooks": {
+            "Stop": [
+                { "hooks": [{ "command": "notify stop --token value-1" }, { "command": "npm run a" }] },
+                { "hooks": [{ "command": "notify again" }, { "command": "npm run b" }] },
+            ],
+            "SessionStart": run("notify start"),
+            "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "command": "notify tool" }] }],
+        }})
+        .to_string(),
+    );
+    let context = home.claude(None);
+    let rows = context.hooks.as_ref().unwrap();
+    let shown: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.source.as_deref(),
+                row.events.len(),
+                row.matcher.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(shown.len(), 4);
+    for expected in [
+        (Some("notify"), 2, ""),
+        (Some("notify"), 1, "Bash"),
+        (None, 1, ""),
+    ] {
+        assert!(shown.contains(&expected), "{expected:?}");
+    }
+    let joined = rows.iter().find(|row| row.events.len() == 2).unwrap();
+    let text = joined.definition_text().unwrap();
+    for command in [
+        "notify stop --token value-1",
+        "notify again",
+        "notify start",
+    ] {
+        assert!(text.contains(command), "{command}");
+    }
+    assert!(!text.contains("npm") && !text.contains("notify tool"));
 }
 
 #[test]

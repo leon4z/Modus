@@ -19,13 +19,24 @@ function projectRank(item) {
   return item.origin === "project" ? 0 : item.origin === "parent" ? 1 : 2;
 }
 
-/** @param {any[]} items */
+const HOOK_PROBLEMS = ["script_missing", "script_not_executable", "same_hook"];
+
+/** Something the user can fix, unlike a hook that is only switched off. @param {any} hook */
+export function isHookProblem(hook) {
+  return HOOK_PROBLEMS.includes(hook.reason);
+}
+
+/** What deserves a look. Everything else is as the user or the agent decided. @param {any} item */
+export function needsCare(item) {
+  return isHookProblem(item) || ["broken_link", "truncated"].includes(item.reason);
+}
+
+/** `broken` stays in sight, `blocked` is folded away. @param {any[]} items */
 export function splitItems(items) {
-  const usable = items.filter((item) => item.state !== "blocked");
-  return {
-    usable: usable.sort((a, b) => projectRank(a) - projectRank(b)),
-    blocked: items.filter((item) => item.state === "blocked"),
-  };
+  const sorted = [...items].sort((a, b) => projectRank(a) - projectRank(b));
+  const usable = sorted.filter((item) => item.state !== "blocked");
+  const off = sorted.filter((item) => item.state === "blocked");
+  return { usable, broken: off.filter(needsCare), blocked: off.filter((item) => !needsCare(item)) };
 }
 
 /** @param {any[]} items */
@@ -76,13 +87,6 @@ const HOOK_EVENTS = /** @type {Record<string, string>} */ ({
 /** @param {string} event @returns {string} the label key, or nothing for an unknown event */
 export function hookEvent(event) {
   return HOOK_EVENTS[event.toLowerCase().replace(/[^a-z]/g, "").replace(/^on(?=session)/, "")] || "";
-}
-
-const HOOK_PROBLEMS = ["script_missing", "script_not_executable", "same_hook"];
-
-/** Something the user can fix, unlike a hook that is only switched off. @param {any} hook */
-export function isHookProblem(hook) {
-  return HOOK_PROBLEMS.includes(hook.reason);
 }
 
 /** Problems first, then what runs, then what does not. @param {any[]} hooks */
@@ -162,6 +166,11 @@ export function groupProjects(recorded, recent, query = "") {
 }
 
 const SHOWN_EVENTS = 3;
+
+/** The app or script, or when it runs if that is unknown. @param {any} t @param {any} hook */
+export function hookName(t, hook) {
+  return hook.source || hookTitle(t, hook);
+}
 
 /** When a hook runs, in words. @param {any} t @param {any} hook @param {number} [most] */
 export function hookTitle(t, hook, most = SHOWN_EVENTS) {

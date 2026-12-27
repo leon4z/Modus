@@ -768,7 +768,7 @@
               <span class="search-input-wrap__icon" aria-hidden="true"><Search size={13} strokeWidth={1.8} /></span>
               <input
                 bind:this={skillListSearchInput}
-                class="search-input"
+                class="search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                 type="text"
                 placeholder={$t("module_search.placeholder_skills")}
                 bind:value={globalSearchQuery}

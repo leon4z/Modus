@@ -2703,7 +2703,7 @@
                       <span class="search-input-wrap__icon" aria-hidden="true"><Search size={13} strokeWidth={1.8} /></span>
                       <input
                         bind:this={ruleSearchInput}
-                        class="search-input"
+                        class="search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                         type="text"
                         placeholder={rulesTab === "tool"
                           ? $t("file_workspace_search.placeholder_tree")
