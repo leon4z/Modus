@@ -11,11 +11,12 @@
   import ServerDetail from "./ServerDetail.svelte";
   import { searchServers } from "../api/discover.js";
   import { errorKey, isAddress } from "../domain/discover.js";
-  import { SERVER_CATEGORIES, SERVERS } from "../domain/serverCatalog.js";
+  import { publisherOfServer } from "../domain/publishers.js";
+  import { SERVER_CATEGORIES, serverRow, SERVERS } from "../domain/serverCatalog.js";
   import { serverName, serverTags } from "../domain/servers.js";
 
-  /** @type {{ active: boolean }} */
-  let { active } = $props();
+  /** @type {{ active: boolean, onPublisher: (id: string) => void }} */
+  let { active, onPublisher } = $props();
 
   const SEARCH_DELAY_MS = 500;
 
@@ -34,13 +35,11 @@
   let timer;
   let request = 0;
 
-  let catalog = $derived(SERVERS.filter((server) => !category || server.category === category).map((server) => ({
-    server, id: server.id, name: server.title, by: server.repo.split("/")[0] || new URL(server.homepage).hostname,
-    text: $locale === "zh" ? server.zh : server.en, category: server.category,
-  })));
+  let catalog = $derived(SERVERS.filter((server) => !category || server.category === category)
+    .map((server) => ({ ...serverRow(server, $locale), publisher: publisherOfServer(server.id) })));
 
   /** @param {any} row */
-  function tagOf(row) {
+  export function tagOf(row) {
     return serverTags(row.server).map((tag) => $t(tag)).join(" · ");
   }
 
@@ -105,7 +104,12 @@
   }
 
   /** @param {any} row */
-  function startAdding(row) {
+  export function view(row) {
+    viewing = row.server;
+  }
+
+  /** @param {any} row */
+  export function startAdding(row) {
     // The keyboard can still reach the list behind the window.
     if (!adding) adding = row.server;
   }
@@ -130,13 +134,13 @@
   {:else if results}
     {#if results.rows.length}
       <h4>{$t("discover.results")} <span>{$t("discover.server.results_from", { query: results.query })}</span></h4>
-      <ResultRows rows={results.rows} stale={searching} {tagOf} canAdd={(row) => row.server.ways.length > 0} onView={(row) => (viewing = row.server)} onAdd={startAdding} />
+      <ResultRows rows={results.rows} stale={searching} {tagOf} canAdd={(row) => row.server.ways.length > 0} onView={view} onAdd={startAdding} />
     {:else}
       <PrimaryState message={$t("discover.no_results", { query: results.query })} detail={$t("discover.server.no_results_detail")} />
     {/if}
   {:else}
     <CategoryChips options={SERVER_CATEGORIES.map((id) => ({ id, label: $t(`discover.server.category.${id}`) }))} bind:value={category} />
-    <CatalogCards rows={catalog} {tagOf} onView={(row) => (viewing = row.server)} onAction={startAdding} />
+    <CatalogCards rows={catalog} {tagOf} onView={view} onAction={startAdding} {onPublisher} />
   {/if}
   <p class="footnote">{$t("discover.server.footnote")}</p>
 </div>

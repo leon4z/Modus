@@ -2,6 +2,8 @@
 
 ## 1.0.19 - Unreleased
 
+- Discover opens with **Publishers**, 45 people and organizations chosen by Modus. Each has a page with a short introduction, links, and their Skills, MCP servers and plugins, which you can view and add there. On the Skills and MCP tabs, select a publisher's name to open the page.
+- The Skills in Discover grew from 51 to 199, with new groups for writing, images and video, and product and marketing.
 - Injecting rules is faster when many agents are enabled. The review opens sooner, and so does writing after you confirm.
 - An MCP server is shown as turned off on the Agents page only when its configuration says so. Servers of Antigravity, DeepSeek Harness and Pi Agent were listed as not available and left out of the numbers on Home.
 - **Resolve** and **Review** under **Needs attention** now take you to the exact item, which lights up for a moment. Hooks on Home used to open only the top of the agent's page.

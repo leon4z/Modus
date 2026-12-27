@@ -1,7 +1,7 @@
 <script>
   // Purpose: Find skills by purpose, name or address, then read or add them without leaving the page.
   import { onDestroy, onMount } from "svelte";
-  import { ArrowLeft, ChevronRight, ExternalLink, FolderGit2, Search } from "lucide-svelte";
+  import { ArrowLeft, ExternalLink, Search } from "lucide-svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { getSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
   import { locale, t } from "$lib/shared/i18n/index.js";
@@ -12,12 +12,13 @@
   import SearchField from "./SearchField.svelte";
   import SkillDetail from "./SkillDetail.svelte";
   import { cancelOpening, inspectSkill, openRepository, refreshRepository, searchSkills } from "../api/discover.js";
-  import { CATALOG, CATEGORIES } from "../domain/catalog.js";
-  import { errorKey, FEATURED, githubUrl, isAddress } from "../domain/discover.js";
+  import { CATALOG, CATEGORIES, skillRow } from "../domain/catalog.js";
+  import { errorKey, githubUrl, isAddress, skillUrl } from "../domain/discover.js";
   import { openInBrowser } from "../domain/openInBrowser.js";
+  import { publisherOfSkill } from "../domain/publishers.js";
 
-  /** @type {{ active: boolean }} */
-  let { active } = $props();
+  /** @type {{ active: boolean, onPublisher: (id: string) => void }} */
+  let { active, onPublisher } = $props();
 
   const SEARCH_DELAY_MS = 500;
 
@@ -44,6 +45,8 @@
   /** @type {HTMLDivElement | undefined} */
   let scroller = $state();
   let listScroll = 0;
+  /** Where "back" goes when the repository was opened from another tab. @type {(() => void) | null} */
+  let returnTo = null;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   // Starts at the time, so that numbers keep growing when the page is opened again.
@@ -52,9 +55,7 @@
   /** @type {{ address: string, opened: OpenedSkill, confirmed: boolean } | null} */
   let read = null;
 
-  const catalogRows = $derived(CATALOG.map((row) => ({
-    ...row, id: `${row.repo}/${row.skill}`, name: row.skill, by: row.repo, text: $locale === "zh" ? row.zh : row.en, address: skillUrl(row.repo, row.skill),
-  })));
+  const catalogRows = $derived(CATALOG.map((skill) => ({ ...skillRow(skill, $locale), publisher: publisherOfSkill(skill) })));
 
   let address = $derived(isAddress(query));
   let shownCatalog = $derived(category ? catalogRows.filter((row) => row.category === category) : catalogRows);
@@ -69,11 +70,6 @@
   });
   let shownSkills = $derived(repositoryRows.filter((/** @type {any} */ row) =>
     `${row.name} ${row.description}`.toLowerCase().includes(filter.trim().toLowerCase())));
-
-  /** @param {string} repo @param {string} skill */
-  function skillUrl(repo, skill) {
-    return `https://skills.sh/${repo}/${encodeURIComponent(skill)}`;
-  }
 
   /** Stops whatever is being fetched and starts a new number for what comes next. */
   function cancel() {
@@ -95,7 +91,7 @@
   }
 
   /** Only opening a skill compares its content, so elsewhere the same name is all that is known. @param {any} row */
-  function tagOf(row) {
+  export function tagOf(row) {
     const names = [row.name, row.skill].filter(Boolean);
     const present = installed ? names.some((name) => installed?.has(name)) : row.taken || (row.copy && row.copy !== "none");
     if (!present) return "";
@@ -219,8 +215,9 @@
     });
   }
 
-  /** Opens an address: one skill over this page, or a page with everything in the repository. @param {string} target */
-  async function open(target) {
+  /** Opens an address: one skill over this page, or a page with everything in the repository. @param {string} target @param {(() => void) | null} [back] */
+  export async function open(target, back = null) {
+    returnTo = back;
     listScroll = scroller?.scrollTop || 0;
     opening = "";
     const started = fetchRepository(target, (listing) => {
@@ -250,7 +247,8 @@
   function leaveRepository() {
     cancel();
     repository = null;
-    requestAnimationFrame(() => scroller?.scrollTo?.({ top: listScroll }));
+    if (returnTo) returnTo();
+    else requestAnimationFrame(() => scroller?.scrollTo?.({ top: listScroll }));
   }
 
   /** @param {SubmitEvent} event */
@@ -278,7 +276,12 @@
   }
 
   /** @param {any} row */
-  function startAdding(row) {
+  export function view(row) {
+    viewing = row;
+  }
+
+  /** @param {any} row */
+  export function startAdding(row) {
     // The keyboard can still reach the list behind the window.
     if (adding) return;
     viewing = null;
@@ -344,7 +347,7 @@
       </div>
     {/if}
     {#if shownSkills.length}
-      <ResultRows rows={shownSkills} {tagOf} onView={(row) => (viewing = row)} onAdd={startAdding} />
+      <ResultRows rows={shownSkills} {tagOf} onView={view} onAdd={startAdding} />
     {:else}
       <PrimaryState message={$t("discover.no_match")} />
     {/if}
@@ -363,25 +366,13 @@
     {:else if results}
       {#if results.rows.length}
         <h4>{$t("discover.results")} <span>{$t("discover.results_from", { query: results.query })}</span></h4>
-        <ResultRows rows={results.rows} stale={searching} {tagOf} onView={(row) => (viewing = row)} onAdd={startAdding} />
+        <ResultRows rows={results.rows} stale={searching} {tagOf} onView={view} onAdd={startAdding} />
       {:else}
         <PrimaryState message={$t("discover.no_results", { query: results.query })} detail={$t("discover.no_results_detail")} />
       {/if}
     {:else}
       <CategoryChips options={CATEGORIES.map((id) => ({ id, label: $t(`discover.category.${id}`) }))} bind:value={category} />
-      <CatalogCards rows={shownCatalog} {tagOf} onView={(row) => (viewing = row)} onAction={startAdding} />
-      {#if !category}
-        <h4 class="repositories">{$t("discover.featured")}</h4>
-        <div class="item-list">
-          {#each FEATURED as repo (repo)}
-            <button type="button" class="repository" onclick={() => open(repo)}>
-              <FolderGit2 size={16} strokeWidth={1.8} />
-              <span class="body"><span class="name">{repo}</span><span class="muted line">{$t(`discover.repo.${repo}`)}</span></span>
-              <ChevronRight size={14} strokeWidth={1.8} />
-            </button>
-          {/each}
-        </div>
-      {/if}
+      <CatalogCards rows={shownCatalog} {tagOf} onView={view} onAction={startAdding} {onPublisher} />
     {/if}
     <p class="footnote">{$t("discover.footnote")}</p>
   {/if}
@@ -403,21 +394,11 @@
   .filter :global(svg) { flex: none; color: var(--color-text-muted); }
   .filter { margin-bottom: 12px; }
   h4 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
-  h4.repositories { margin-top: 24px; }
   h4 span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
   .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .end { margin-left: auto; flex: none; }
-  .repository {
-    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 7px 14px; border: 0;
-    background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
-  }
-  .repository:hover { background: var(--bg-hover); }
-  .repository > :global(svg) { flex: none; color: var(--color-text-muted); }
-  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .name { font-size: 13px; }
   .muted { font-size: 12px; color: var(--color-text-muted); }
-  .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A repository from the copy on this Mac opens before this appears. */
   .progress { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 40px 0; font-size: 13px; color: var(--color-text-muted); animation: appear 0.2s 0.25s both; }
   @keyframes appear { from { opacity: 0; } }

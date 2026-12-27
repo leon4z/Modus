@@ -1,27 +1,59 @@
 <script>
-  // Purpose: Find skills, MCP servers and plugins. Each has a tab that keeps its place.
+  // Purpose: Find publishers, skills, MCP servers and plugins. Each has a tab that keeps its place.
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { t } from "$lib/shared/i18n/index.js";
   import PluginsTab from "./PluginsTab.svelte";
+  import PublishersTab from "./PublishersTab.svelte";
   import ServersTab from "./ServersTab.svelte";
   import SkillsTab from "./SkillsTab.svelte";
 
   const TABS = [
-    { id: "skills", label: "discover.tab.skills", component: SkillsTab },
-    { id: "servers", label: "discover.tab.servers", component: ServersTab },
-    { id: "plugins", label: "discover.tab.plugins", component: PluginsTab },
+    { id: "publishers", label: "discover.tab.publishers" },
+    { id: "skills", label: "discover.tab.skills" },
+    { id: "servers", label: "discover.tab.servers" },
+    { id: "plugins", label: "discover.tab.plugins" },
   ];
 
-  let tab = $state("skills");
-  // A tab is built when it is first opened, and then stays.
-  let visited = $state(["skills"]);
+  let tab = $state("publishers");
+  // A tab is built when it is first needed, and then stays.
+  let visited = $state(["publishers"]);
   /** @type {Record<string, any>} */
   let refs = $state({});
+  let publisher = $state("");
+  /** The tab that "back" on a publisher's page leads to. */
+  let origin = "publishers";
+
+  /** @param {string} id */
+  function build(id) {
+    if (!visited.includes(id)) visited.push(id);
+  }
 
   /** @param {string} id */
   function open(id) {
-    if (!visited.includes(id)) visited.push(id);
+    build(id);
+    // Once more on the tab leads from a publisher's page to the list.
+    if (id === "publishers" && tab === id) publisher = "";
     tab = id;
+  }
+
+  /** @param {string} id */
+  function openPublisher(id) {
+    // The page uses what the other tabs know and their windows.
+    TABS.forEach((item) => build(item.id));
+    origin = tab;
+    publisher = id;
+    tab = "publishers";
+  }
+
+  function leavePublisher() {
+    publisher = "";
+    tab = origin;
+  }
+
+  /** @param {string} address */
+  function browse(address) {
+    open("skills");
+    void refs.skills.open(address, () => (tab = "publishers"));
   }
 
   export function focusModuleSearch() {
@@ -44,12 +76,13 @@
       </div>
     </div>
   </div>
-  {#each TABS as item (item.id)}
-    {#if visited.includes(item.id)}
-      {@const Tab = item.component}
-      <Tab bind:this={refs[item.id]} active={tab === item.id} />
-    {/if}
-  {/each}
+  <PublishersTab
+    bind:this={refs.publishers} active={tab === "publishers"} chosen={publisher} skills={refs.skills} servers={refs.servers} plugins={refs.plugins}
+    onChoose={openPublisher} onLeave={leavePublisher} onBrowse={browse}
+  />
+  {#if visited.includes("skills")}<SkillsTab bind:this={refs.skills} active={tab === "skills"} onPublisher={openPublisher} />{/if}
+  {#if visited.includes("servers")}<ServersTab bind:this={refs.servers} active={tab === "servers"} onPublisher={openPublisher} />{/if}
+  {#if visited.includes("plugins")}<PluginsTab bind:this={refs.plugins} active={tab === "plugins"} />{/if}
 </div>
 
 <style>

@@ -1,18 +1,5 @@
 // Purpose: Pure rules behind the Discover page.
 
-/** Repositories shown before a search. Their descriptions live in the translations. */
-export const FEATURED = [
-  "anthropics/skills",
-  "openai/skills",
-  "vercel-labs/agent-skills",
-  "obra/superpowers",
-  "cloudflare/skills",
-  "supabase/agent-skills",
-  "huggingface/skills",
-  "expo/skills",
-  "remotion-dev/skills",
-];
-
 /**
  * An address is opened, everything else is searched. Unfinished addresses and file paths count too,
  * so that they are never sent to the search service. The backend checks the same again.
@@ -29,6 +16,11 @@ export function githubUrl(repo, branch = "HEAD", folder = "") {
   if (!folder && branch === "HEAD") return base;
   const path = [branch, folder].filter(Boolean).join("/").split("/").map(encodeURIComponent).join("/");
   return `${base}/tree/${path}`;
+}
+
+/** @param {string} repo @param {string} skill */
+export function skillUrl(repo, skill) {
+  return `https://skills.sh/${repo}/${encodeURIComponent(skill)}`;
 }
 
 /** @param {number} count @param {string} language */

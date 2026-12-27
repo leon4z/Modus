@@ -12,7 +12,7 @@
   import PluginDialog from "./PluginDialog.svelte";
   import SearchField from "./SearchField.svelte";
   import { listPlugins } from "../api/discover.js";
-  import { filterPlugins, PLUGIN_AGENTS, pluginErrorKey, pluginGroup, pluginGroups } from "../domain/plugins.js";
+  import { filterPlugins, PLUGIN_AGENTS, pluginErrorKey, pluginGroup, pluginGroups, pluginRow } from "../domain/plugins.js";
 
   /** @type {{ active: boolean }} */
   let { active } = $props();
@@ -25,17 +25,15 @@
   // Kept per agent, so that switching back shows the list at once.
   let lists = $state.raw(/** @type {Record<string, { program: boolean, plugins: any[] }>} */ ({}));
   let errors = $state.raw(/** @type {Record<string, string>} */ ({}));
-  /** @type {any} */
+  /** @type {{ agent: string, plugin: any } | null} */
   let viewing = $state.raw(null);
-  /** @type {{ plugin: any, add: boolean } | null} */
+  /** @type {{ agent: string, plugin: any, add: boolean } | null} */
   let changing = $state.raw(null);
   /** @type {HTMLInputElement | undefined} */
   let input = $state();
 
   let list = $derived(lists[agent]);
-  let shown = $derived(filterPlugins(list?.plugins || [], group, query).map((plugin) => ({
-    plugin, id: plugin.name, name: plugin.title, by: plugin.author || plugin.name, text: plugin.description, category: pluginGroup(plugin),
-  })));
+  let shown = $derived(filterPlugins(list?.plugins || [], group, query).map((plugin) => pluginRow(agent, plugin)));
 
   onMount(() => PLUGIN_AGENTS.forEach((id) => void load(id)));
 
@@ -57,14 +55,14 @@
   }
 
   /** @param {any} row */
-  function tagOf({ plugin }) {
+  export function tagOf({ plugin }) {
     if (plugin.state === "account") return $t("discover.plugin.from_account");
     return plugin.state === "yes" ? $t("discover.copy.same") : $t(`discover.plugin.group.${pluginGroup(plugin)}`);
   }
 
   /** @param {any} row */
-  function actionOf({ name, plugin }) {
-    if (!list?.program || plugin.state === "account") return null;
+  export function actionOf({ name, plugin, agent: id }) {
+    if (!lists[id]?.program || plugin.state === "account") return null;
     return plugin.state === "yes"
       ? { label: $t("discover.plugin.remove"), title: $t("discover.plugin.remove_named", { name }) }
       : { label: $t("discover.add"), title: $t("discover.add_named", { name }) };
@@ -72,14 +70,35 @@
 
   /** @param {string} state */
   function onChanged(state) {
-    const name = changing?.plugin.name;
-    if (!list) return;
-    lists = { ...lists, [agent]: { ...list, plugins: list.plugins.map((plugin) => (plugin.name === name ? { ...plugin, state } : plugin)) } };
+    if (!changing) return;
+    const { agent: id, plugin: { name } } = changing;
+    lists = { ...lists, [id]: { ...lists[id], plugins: lists[id].plugins.map((plugin) => (plugin.name === name ? { ...plugin, state } : plugin)) } };
+  }
+
+  /** @param {any} row */
+  export function view(row) {
+    viewing = row;
+  }
+
+  /** @param {any} row */
+  export function startChanging({ agent: id, plugin }) {
+    // The keyboard can still reach the list behind the window.
+    if (!changing) changing = { agent: id, plugin, add: plugin.state === "no" };
+  }
+
+  /** The named plugins of one agent, as far as its list has them. @param {string} id @param {string[]} names */
+  export function find(id, names) {
+    const plugins = names.map((name) => lists[id]?.plugins.find((plugin) => plugin.name === name)).filter(Boolean);
+    return {
+      rows: plugins.map((plugin) => ({ ...pluginRow(id, plugin), id: `${id}/${plugin.name}`, by: NAMES[id] })),
+      error: !lists[id] && errors[id] ? $t(pluginErrorKey(errors[id]), { err: errors[id], agent: NAMES[id] }) : "",
+      loading: !lists[id] && !errors[id],
+    };
   }
 
   function openAgent() {
+    activeToolId.set(changing?.agent || agent);
     changing = null;
-    activeToolId.set(agent);
     activeView.set("agents");
   }
 
@@ -108,7 +127,7 @@
     <div class="search"><SearchField bind:value={query} bind:input label={$t("discover.plugin.placeholder")} onClear={() => { query = ""; input?.focus(); }} /></div>
     <CategoryChips options={pluginGroups(list.plugins).map((id) => ({ id, label: $t(`discover.plugin.group.${id}`) }))} bind:value={group} />
     {#if shown.length}
-      <CatalogCards rows={shown} {tagOf} {actionOf} onView={(row) => (viewing = row.plugin)} onAction={(row) => { if (!changing) changing = { plugin: row.plugin, add: row.plugin.state === "no" }; }} />
+      <CatalogCards rows={shown} {tagOf} {actionOf} onView={view} onAction={startChanging} />
     {:else}
       <PrimaryState message={$t("discover.plugin.no_match")} />
     {/if}
@@ -122,9 +141,9 @@
 </div>
 
 {#if viewing}
-  <PluginDetail {agent} agentName={NAMES[agent]} plugin={viewing} onClose={() => (viewing = null)} />
+  <PluginDetail agent={viewing.agent} agentName={NAMES[viewing.agent]} plugin={viewing.plugin} onClose={() => (viewing = null)} />
 {:else if changing}
-  <PluginDialog {agent} agentName={NAMES[agent]} plugin={changing.plugin} add={changing.add} onClose={() => (changing = null)} {onChanged} onOpenAgent={openAgent} />
+  <PluginDialog agent={changing.agent} agentName={NAMES[changing.agent]} plugin={changing.plugin} add={changing.add} onClose={() => (changing = null)} {onChanged} onOpenAgent={openAgent} />
 {/if}
 
 <style>

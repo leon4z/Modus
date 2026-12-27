@@ -35,6 +35,11 @@ export function filterPlugins(plugins, group, query) {
   });
 }
 
+/** @param {string} agent @param {any} plugin */
+export function pluginRow(agent, plugin) {
+  return { agent, plugin, id: plugin.name, name: plugin.title, by: plugin.author || plugin.name, text: plugin.description, category: pluginGroup(plugin) };
+}
+
 /** Kinds of content with their names, leaving out empty ones. @param {any} parts @returns {{ kind: string, names: string[] }[]} */
 export function pluginParts(parts) {
   return ["skills", "commands", "agents", "mcp", "lsp"]

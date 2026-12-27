@@ -1,6 +1,19 @@
 # Discover
 
-Discover helps you find new Skills, MCP servers and plugins, and check them before you add them. Each has its own tab.
+Discover helps you find new Skills, MCP servers and plugins, and check them before you add them. Each has its own tab, and a fourth shows who publishes them.
+
+## Publishers
+
+People and organizations chosen by Modus. Find them by name, or show only people or only organizations.
+
+Select one to see a short introduction, links to their website and GitHub, and their Skills, MCP servers and plugins. View and add them as on the other tabs. A page shows up to six Skills. **All Skills in the repository** opens the rest.
+
+- Plugins often include Skills or MCP servers from the same page. For the same agent, choose one or the other.
+- **Complete kits** only work as a whole and have their own installer. Modus links to the author's instructions and does not install them.
+
+On the Skills and MCP tabs, select the name of a publisher on a card to open their page.
+
+The list is not a security review, and does not mean that a publisher works with Modus.
 
 ## Skills
 
@@ -55,6 +68,6 @@ Codex plugins from your ChatGPT account are listed but managed in ChatGPT. Remov
 
 ## Privacy
 
-Skill searches are sent to skills.sh, and MCP searches to GitHub. Opening a repository downloads it from GitHub. Opening the Plugins tab may download the Claude Code list from GitHub, and adding a plugin lets the agent download it. Links you paste are not sent to skills.sh or the MCP directory. Keys you enter are written only to the files you confirm. No account is needed.
+Skill searches are sent to skills.sh, and MCP searches to GitHub. Opening a repository downloads it from GitHub. Opening the Plugins tab or the page of a publisher may download the Claude Code list from GitHub, and adding a plugin lets the agent download it. Links you paste are not sent to skills.sh or the MCP directory. Keys you enter are written only to the files you confirm. No account is needed.
 
 Modus keeps downloaded repositories on your Mac, up to 200 MB, so they open at once next time. It then asks GitHub whether there is a newer version.

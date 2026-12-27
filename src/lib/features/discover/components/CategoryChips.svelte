@@ -1,12 +1,12 @@
 <script>
-  // Purpose: Choose one purpose, or all of them.
+  // Purpose: Choose one group, or all of them.
   import { t } from "$lib/shared/i18n/index.js";
 
-  /** @type {{ options: { id: string, label: string }[], value: string }} */
-  let { options, value = $bindable() } = $props();
+  /** @type {{ options: { id: string, label: string }[], value: string, label?: string }} */
+  let { options, value = $bindable(), label = $t("discover.categories") } = $props();
 </script>
 
-<div class="categories" role="group" aria-label={$t("discover.categories")}>
+<div class="categories" role="group" aria-label={label}>
   {#each [{ id: "", label: $t("discover.category.all") }, ...options] as option (option.id)}
     <button type="button" class:active={value === option.id} aria-pressed={value === option.id} onclick={() => (value = option.id)}>{option.label}</button>
   {/each}

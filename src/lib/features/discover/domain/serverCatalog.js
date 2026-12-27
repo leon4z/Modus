@@ -77,3 +77,11 @@ export const SERVERS = [
     npx(["@brave/brave-search-mcp-server"], [key("env", "BRAVE_API_KEY", { required: true })]),
   ]),
 ];
+
+/** @param {CatalogServer} server @param {string} language */
+export function serverRow(server, language) {
+  return {
+    server, id: server.id, name: server.title, by: server.repo.split("/")[0] || new URL(server.homepage).hostname,
+    text: language === "zh" ? server.zh : server.en, category: server.category,
+  };
+}

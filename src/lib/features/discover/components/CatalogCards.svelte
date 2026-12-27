@@ -6,15 +6,16 @@
   import { t } from "$lib/shared/i18n/index.js";
 
   /**
-   * A row needs `id`, `name`, `by`, `text` and `category`. `actionOf` can name another action than adding, or none.
+   * A row needs `id`, `name`, `by`, `text` and `category`. With a `publisher`, its name leads to its page.
+   * `actionOf` can name another action than adding, or none.
    * @type {{
    *   rows: any[], tagOf: (row: any) => string, onView: (row: any) => void, onAction: (row: any) => void,
-   *   actionOf?: (row: any) => { label: string, title: string } | null,
+   *   actionOf?: (row: any) => { label: string, title: string } | null, onPublisher?: (id: string) => void,
    * }}
    */
   let {
     rows, tagOf, onView, onAction,
-    actionOf = (row) => ({ label: $t("discover.add"), title: $t("discover.add_named", { name: row.name }) }),
+    actionOf = (row) => ({ label: $t("discover.add"), title: $t("discover.add_named", { name: row.name }) }), onPublisher = undefined,
   } = $props();
 
   const ICONS = /** @type {Record<string, any>} */ ({
@@ -34,7 +35,11 @@
         <span class="mark" data-category={row.category}><Icon size={17} strokeWidth={1.8} /></span>
         <div class="titles">
           <button type="button" class="name" onclick={() => onView(row)}>{row.name}</button>
-          <span class="by">{row.by}</span>
+          {#if row.publisher && onPublisher}
+            <button type="button" class="by publisher" title={row.by} onclick={() => onPublisher(row.publisher.id)}>{row.publisher.name}</button>
+          {:else}
+            <span class="by">{row.by}</span>
+          {/if}
         </div>
       </div>
       <p>{row.text}</p>
@@ -69,6 +74,8 @@
   .name:focus-visible { outline: none; }
   .name:focus-visible::after { box-shadow: var(--focus-ring); }
   .by, .tag { font-size: 11px; color: var(--color-text-muted); }
+  .publisher { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
+  .publisher:hover, .publisher:focus-visible { color: var(--color-text-main); text-decoration: underline; }
   p { flex: 1; min-height: 38px; margin: 10px 0 8px; font-size: 12px; line-height: 1.6; color: var(--color-text-main);
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
