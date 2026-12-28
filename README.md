@@ -6,7 +6,7 @@
 
 **Make every agent work your way**
 
-Install a Skill once. Write a rule once. All your agents keep up. Works with Claude Code, Codex, Cursor and 18 more tools.
+Manage your rules, Skills, MCP servers, hooks and config files in one place. Works with Claude Code, Codex, Cursor and 18 more tools.
 
 [![version](https://img.shields.io/github/v/release/leon4z/Modus?label=version&color=blue)](https://github.com/leon4z/Modus/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
