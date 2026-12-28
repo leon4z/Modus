@@ -16,7 +16,7 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 - Opens local application log views.
 - Opens module performance diagnostic views when diagnostics are enabled.
 - Exports local logs for troubleshooting.
-- Opens the public project GitHub page or a new feedback issue from About.
+- Opens the website, the release notes, the GitHub page or a new feedback issue from About.
 - Checks for application updates.
 - Shows install or restart actions when an application update is available.
 
@@ -25,8 +25,8 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 1. Open Settings after first launch to choose which tools Modus should manage.
 2. Adjust language and theme preferences.
 3. Review tool rows when a tool is missing, disabled, or using another config folder.
-4. Open logs only when troubleshooting is needed.
-5. Use the update section to check for, install, or complete an available app update.
+4. Open logs in **About** only when troubleshooting is needed.
+5. Use **About** to check for, install, or complete an available app update.
 
 ## System Translation
 
@@ -58,15 +58,15 @@ To add an agent Modus does not include, select **+**, then enter a name and its 
 
 ## Logs And Diagnostics
 
-Settings can open local logs from inside the app so the user does not need to browse hidden folders manually. Logs are for troubleshooting and should avoid exposing raw secrets or unnecessary local content.
+The **About** tab can open local logs from inside the app so the user does not need to browse hidden folders manually. Logs are for troubleshooting and should avoid exposing raw secrets or unnecessary local content.
 
-To report a problem, choose **Send Feedback** in **About Modus**. It opens a form on GitHub in your browser. Modus does not attach logs or files. If you add an exported log yourself, read it first and remove anything private.
+To report a problem, choose **Send Feedback** in Settings → **About**. It opens a form on GitHub in your browser. Modus does not attach logs or files. If you add an exported log yourself, read it first and remove anything private.
 
 Module performance diagnostics are local and opt-in. They are meant to help diagnose slow module loads or expensive refreshes.
 
 ## Updates
 
-Settings includes the app update surface. When an update is detected, Modus can show an available update state and guide the user through install or restart actions.
+The **About** tab shows the version and checks for updates. **What's New** opens the release notes. When an update is detected, Modus can show an available update state and guide the user through install or restart actions.
 
 ## Scope
 

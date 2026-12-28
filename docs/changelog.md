@@ -4,6 +4,7 @@
 
 - When the command line of an agent is missing, the Plugins tab in Discover now says what it is needed for. For Kiro, Modus can install it with Homebrew after you confirm, and the desktop app uses the plugins too. For Grok Build, it says that these plugins are only for the command line.
 - The search in Discover is now at the top right, where the other pages have theirs. It is always open there and stays in view while you scroll.
+- Settings has a new **About** tab with the version, updates, what is new and links to the website and GitHub. Logs and performance diagnostics moved there too, so General only has your preferences.
 
 ## 1.0.19 - 2026-12-27
 

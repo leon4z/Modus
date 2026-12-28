@@ -26,6 +26,8 @@ export default defineConfig(async () => ({
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
+    // The About tab shows the icon of this edition from where the packages take it.
+    fs: { allow: ["docs/assets", "src-tauri/icons"] },
     port: 1420,
     strictPort: true,
     host: host || false,

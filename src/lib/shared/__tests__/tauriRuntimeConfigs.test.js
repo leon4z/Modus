@@ -53,7 +53,7 @@ describe("Tauri runtime flavor configs", () => {
     vi.stubEnv("MODUS_APP_NAME", name);
     for (const lang of ["en", "zh"]) {
       locale.set(lang);
-      for (const key of ["settings.title.about", "settings.update.status_restart_needed", "onboarding.subtitle", "onboarding.new_tool_desc"]) {
+      for (const key of ["settings.update.status_restart_needed", "onboarding.subtitle", "onboarding.new_tool_desc"]) {
         expect(get(t)(key)).toContain(name);
       }
     }

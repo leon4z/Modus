@@ -289,6 +289,11 @@ describe("SettingsModule", () => {
     focusedSettingsToolId.set(null);
   });
 
+  function renderAbout() {
+    activeSettingsTab.set("about");
+    return render(SettingsModule);
+  }
+
   it("only shows the add-tool action in the Tools section", async () => {
     render(SettingsModule);
 
@@ -1053,51 +1058,54 @@ describe("SettingsModule", () => {
   });
 
   it("shows Modus About copy without account or license actions", async () => {
-    render(SettingsModule);
+    renderAbout();
 
     await waitFor(() => {
       expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
-    expect(screen.getByText("About Modus")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modus" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /License|Account/i })).not.toBeInTheDocument();
   });
 
-  it("opens the project GitHub page from About", async () => {
-    render(SettingsModule);
-
-    await waitFor(() => {
-      expect(apiMocks.getCustomTools).toHaveBeenCalled();
-    });
-
-    await fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
-
-    await waitFor(() => {
-      expect(openerMocks.openUrl).toHaveBeenCalledWith("https://github.com/leon4z/Modus");
-    });
+  it("opens the pages of the project from About", async () => {
+    appUpdateState.set(defaultAppUpdateState({ currentVersion: "1.0.20" }));
+    renderAbout();
+    /** @param {string} name @param {string} url */
+    const opens = async (name, url) => {
+      await fireEvent.click(await screen.findByRole("button", { name }));
+      await waitFor(() => expect(openerMocks.openUrl).toHaveBeenLastCalledWith(url));
+    };
+    await opens("Star on GitHub", "https://github.com/leon4z/Modus");
+    await opens("Send Feedback", "https://github.com/leon4z/Modus/issues/new/choose");
+    await opens("Website", "https://modus.byleon.app/");
+    await opens("What's New", "https://github.com/leon4z/Modus/releases/tag/v1.0.20");
+    appUpdateState.set(defaultAppUpdateState({ currentVersion: "1.0.21-test.3" }));
+    await opens("What's New", "https://github.com/leon4z/Modus/releases/tag/modus-test");
   });
 
-  it("opens the new issue page from About", async () => {
+  it("keeps General to preferences, with logs and diagnostics under About", async () => {
     render(SettingsModule);
-
-    await fireEvent.click(await screen.findByRole("button", { name: "Send Feedback" }));
-
-    await waitFor(() => {
-      expect(openerMocks.openUrl).toHaveBeenCalledWith("https://github.com/leon4z/Modus/issues/new/choose");
-    });
+    expect(screen.queryByRole("button", { name: "Open Logs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check for Updates" })).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "About" }));
+    expect(screen.getByRole("button", { name: "Check for Updates" })).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Open Logs" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Back to settings" }));
+    // Going back leads to where the log was opened.
+    expect(screen.getByRole("button", { name: "Open Performance Log" })).toBeInTheDocument();
   });
 
   it("runs a manual app update check from About", async () => {
-    render(SettingsModule);
+    renderAbout();
 
     await waitFor(() => {
       expect(apiMocks.getCustomTools).toHaveBeenCalled();
     });
 
-    const aboutRow = screen.getByText("About Modus").closest(".settings-list-row");
+    const aboutRow = /** @type {HTMLElement} */ (screen.getByRole("region", { name: "About" }));
     expect(within(aboutRow).getAllByRole("button").map((button) => button.textContent.trim())).toEqual([
-      "GitHub",
-      "Send Feedback",
+      "What's New", "Website", "Send Feedback", "Star on GitHub",
       "Check for Updates",
     ]);
     expect(within(aboutRow).getByRole("button", { name: "Check for Updates" }).querySelector("svg")).toBeNull();
@@ -1117,7 +1125,7 @@ describe("SettingsModule", () => {
       status: "failed", lastFailureSummary: "source",
       availableUpdate: { version: "1.0.1", channel: "stable" },
     }));
-    render(SettingsModule);
+    renderAbout();
     await waitFor(() => expect(screen.getByTestId("settings-update-status")).toHaveTextContent("Check your connection"));
     expect(screen.queryByRole("button", { name: "Update and restart" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
@@ -1125,7 +1133,7 @@ describe("SettingsModule", () => {
 
   it("explains a rejected package and only offers a fresh check", async () => {
     appUpdateState.set(defaultAppUpdateState({ status: "failed", lastFailureSummary: "package" }));
-    render(SettingsModule);
+    renderAbout();
     await waitFor(() => expect(screen.getByTestId("settings-update-status")).toHaveTextContent("does not match Modus"));
     expect(screen.queryByRole("button", { name: "Update and restart" })).toBeNull();
     expect(screen.getByRole("button", { name: "Check for Updates" })).toBeEnabled();
@@ -1142,19 +1150,18 @@ describe("SettingsModule", () => {
         body: null,
       },
     }));
-    render(SettingsModule);
+    renderAbout();
 
     await waitFor(() => {
       expect(screen.getByText("Version 0.2.0 is available on the Release channel.")).toBeInTheDocument();
     });
 
-    const aboutRow = screen.getByText("About Modus").closest(".settings-list-row");
+    const aboutRow = /** @type {HTMLElement} */ (screen.getByRole("region", { name: "About" }));
     expect(screen.getByTestId("settings-update-status")).toHaveClass("settings-update-status--available");
     expect(within(aboutRow).getAllByRole("button").map((button) => button.textContent.trim())).toEqual([
-      "GitHub",
-      "Send Feedback",
-      "Check for Updates",
+      "What's New", "Website", "Send Feedback", "Star on GitHub",
       "Skip",
+      "Check for Updates",
       "Update and restart",
     ]);
     expect(within(aboutRow).getByRole("button", { name: "Check for Updates" }).querySelector("svg")).toBeNull();
@@ -1202,20 +1209,20 @@ describe("SettingsModule", () => {
       usesRealTools: false,
     });
 
-    render(SettingsModule);
+    renderAbout();
 
     expect(await screen.findByText("This runtime does not check for app updates.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check for Updates" })).toBeDisabled();
   });
 
   it("hides internal runtime labels in release Settings", async () => {
-    render(SettingsModule);
+    renderAbout();
 
     await waitFor(() => {
       expect(apiMocks.getRuntimeInfo).toHaveBeenCalled();
     });
 
-    expect(screen.getByText("About Modus")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modus" })).toBeInTheDocument();
     expect(screen.queryByTestId("settings-runtime-marker")).not.toBeInTheDocument();
     expect(screen.queryByText("Development Sandbox")).not.toBeInTheDocument();
     expect(screen.queryByText("Pre-release Version")).not.toBeInTheDocument();
@@ -1232,12 +1239,12 @@ describe("SettingsModule", () => {
       usesRealTools: false,
     });
 
-    render(SettingsModule);
+    renderAbout();
 
     expect(await screen.findByTestId("settings-runtime-marker")).toBeInTheDocument();
     expect(screen.getByText("Development Sandbox")).toBeInTheDocument();
     expect(screen.getByText(/isolated data and sandbox agents/i)).toBeInTheDocument();
-    expect(screen.getByText("About Modus Dev")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modus Dev" })).toBeInTheDocument();
   });
 
   it("identifies Preview and explains shared real tools", async () => {
@@ -1250,13 +1257,13 @@ describe("SettingsModule", () => {
       usesRealTools: true,
     });
 
-    render(SettingsModule);
+    renderAbout();
 
     expect(await screen.findByTestId("settings-runtime-marker")).toBeInTheDocument();
     expect(screen.getByText("Pre-release Version")).toBeInTheDocument();
     expect(screen.getByText(/made to the real files/i)).toBeInTheDocument();
     expect(screen.getByText(/test channel/i)).toBeInTheDocument();
-    expect(screen.getByText("About Modus Preview")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modus Preview" })).toBeInTheDocument();
   });
 
   it("preserves the Preview name and blocks installation if runtime identity fails", async () => {
@@ -1264,9 +1271,9 @@ describe("SettingsModule", () => {
     vi.stubEnv("DEV", false);
     apiMocks.getRuntimeInfo.mockRejectedValue(new Error("offline"));
     appUpdateState.set(defaultAppUpdateState({ availableUpdate: { version: "1.2.0", channel: "stable" } }));
-    render(SettingsModule);
+    renderAbout();
     expect(await screen.findByText("Runtime Unavailable")).toBeInTheDocument();
-    expect(screen.getByText("About Modus Preview")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modus Preview" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update and restart" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check for Updates" })).toBeDisabled();
   });
@@ -1274,12 +1281,12 @@ describe("SettingsModule", () => {
   it("shows a local diagnostic when runtime identity is unavailable in a non-release build", async () => {
     apiMocks.getRuntimeInfo.mockRejectedValue(new Error("runtime command unavailable"));
 
-    render(SettingsModule);
+    renderAbout();
 
     expect(await screen.findByTestId("settings-runtime-marker")).toBeInTheDocument();
     expect(screen.getByText("Runtime Unavailable")).toBeInTheDocument();
     expect(screen.getByText(/could not be read/i)).toBeInTheDocument();
-    expect(screen.getByText("About Modus")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modus" })).toBeInTheDocument();
   });
 
   it("hides runtime identity failures in a release frontend build", async () => {
@@ -1287,13 +1294,13 @@ describe("SettingsModule", () => {
     vi.stubEnv("PROD", true);
     apiMocks.getRuntimeInfo.mockRejectedValue(new Error("runtime command unavailable"));
 
-    render(SettingsModule);
+    renderAbout();
 
     await waitFor(() => {
       expect(apiMocks.getRuntimeInfo).toHaveBeenCalled();
     });
 
-    expect(screen.getByText("About Modus")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Modus" })).toBeInTheDocument();
     expect(screen.queryByTestId("settings-runtime-marker")).not.toBeInTheDocument();
     expect(screen.queryByText("Runtime Unavailable")).not.toBeInTheDocument();
     expect(screen.queryByText(/could not be read/i)).not.toBeInTheDocument();
@@ -1548,6 +1555,7 @@ describe("SettingsModule", () => {
     });
 
     await fireEvent.click(screen.getByRole("button", { name: "English" }));
+    await fireEvent.click(screen.getByRole("button", { name: "About" }));
     await fireEvent.click(screen.getByRole("button", { name: "Open Logs" }));
 
     await waitFor(() => {
@@ -1599,8 +1607,8 @@ describe("SettingsModule", () => {
     });
   });
 
-  it("persists module performance diagnostics from General settings and opens its in-app log viewer", async () => {
-    render(SettingsModule);
+  it("persists module performance diagnostics from About and opens its in-app log viewer", async () => {
+    renderAbout();
 
     await waitFor(() => {
       expect(apiMocks.getCustomTools).toHaveBeenCalled();

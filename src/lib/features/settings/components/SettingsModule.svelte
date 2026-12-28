@@ -1,6 +1,7 @@
 <script>
   // SettingsModule owns the Settings page behavior while the main page remains the section shell.
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
+  import AboutCard from "./AboutCard.svelte";
   import OnlineTranslationSettings from "./OnlineTranslationSettings.svelte";
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
@@ -24,6 +25,7 @@
     EyeOff,
     FileText,
     Folder,
+    Info,
     Languages,
     LoaderCircle,
     Pencil,
@@ -37,16 +39,8 @@
   import { UI_SCALES, changeUiScale, uiScale } from "$lib/features/settings/stores/uiScale.js";
   import { HOME_VIEWS, changeHomeView, homeView } from "$lib/features/settings/stores/homeView.js";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/stores/settingsPage.js";
-  import {
-    appUpdateFailureKey,
-    appUpdateState,
-    loadAppUpdateState,
-    restartIntoAppUpdate,
-    runAppUpdateCheck,
-    skipAvailableAppUpdate,
-    updateAndRestart,
-  } from "$lib/features/appUpdates/index.js";
-  import { applicationName, applyLanguagePreference, languagePreference, t } from "$lib/shared/i18n/index.js";
+  import { loadAppUpdateState } from "$lib/features/appUpdates/index.js";
+  import { applyLanguagePreference, languagePreference, t } from "$lib/shared/i18n/index.js";
   import {
     defaultTranslationProviderState as defaultTranslationProviderConfig,
     normalizeTranslationProviderState as normalizeTranslationProviderConfig,
@@ -100,9 +94,6 @@
     setToolFolder,
   } from "$lib/features/tools/index.js";
   import { invalidateSkillInventory } from "$lib/features/skills/index.js";
-
-  const PROJECT_GITHUB_URL = "https://github.com/leon4z/Modus";
-  const FEEDBACK_URL = `${PROJECT_GITHUB_URL}/issues/new/choose`;
 
   let settingsMsg = $state("");
   let settingsSaving = $state(false);
@@ -163,16 +154,6 @@
   let customToolIds = $derived(new Set(customTools.map((/** @type {any} */ tool) => tool.id)));
   let builtInSettingsTools = $derived($detectedTools.filter((/** @type {any} */ tool) => !customToolIds.has(tool.id)));
   let settingsDiagnosticsModule = $derived($activeSettingsTab === "tools" ? "tools" : "settings");
-  let runtimeShape = $derived(String(runtimeInfo?.shape || "release"));
-  let showRuntimeMarker = $derived(runtimeShape === "development-sandbox" || runtimeShape === "pre-release");
-  let showRuntimeDiagnostic = $derived(runtimeInfoLoadFailed && (isFrontendDevBuild() || applicationName() !== "Modus"));
-  let updateEligible = $derived(runtimeInfoReady && !runtimeInfoLoadFailed && runtimeInfo.canCheckForUpdates
-    && $appUpdateState.canCheck && runtimeInfo.updateChannel === $appUpdateState.channel);
-  let hasCurrentCandidate = $derived(updateEligible && $appUpdateState.availableUpdate?.channel === runtimeInfo.updateChannel);
-  let appUpdateBusy = $derived($appUpdateState.status === "checking" || $appUpdateState.status === "downloading" || $appUpdateState.status === "installing");
-  let showInstallUpdateAction = $derived(hasCurrentCandidate && Boolean($appUpdateState.availableUpdate?.version) && !appUpdateBusy && !["failed", "restart_needed"].includes($appUpdateState.status));
-  let showSkipUpdateAction = $derived(showInstallUpdateAction);
-  let showRestartUpdateAction = $derived(updateEligible && $appUpdateState.status === "restart_needed");
   // A saved key never reaches the page. The dots only show that one exists.
   let savedApiKeyMask = $derived(translationProviderConfig.apiKeyConfigured ? "••••••••••••" : "");
   let translationKeyMovesToNewAddress = $derived(translationProviderConfig.apiKeyConfigured && !translationApiKeyDraft &&
@@ -261,10 +242,6 @@
     };
   }
 
-  function isFrontendDevBuild() {
-    return Boolean(import.meta.env?.DEV);
-  }
-
   async function loadRuntimeInfo() {
     try {
       const info = await getRuntimeInfo();
@@ -275,70 +252,6 @@
     } catch {
       return { failed: true, info: defaultRuntimeInfo() };
     }
-  }
-
-  function runtimeMarkerLabel() {
-    if (showRuntimeDiagnostic) return $t("settings.runtime.unavailable.label");
-    if (runtimeShape === "pre-release") return $t("settings.runtime.pre_release.label");
-    return $t("settings.runtime.development_sandbox.label");
-  }
-
-  function runtimeMarkerDescription() {
-    if (showRuntimeDiagnostic) return $t("settings.runtime.unavailable.desc");
-    if (runtimeShape === "pre-release") return $t("settings.runtime.pre_release.desc");
-    return $t("settings.runtime.development_sandbox.desc");
-  }
-
-  function appUpdateVersionLabel() {
-    const version = String($appUpdateState.currentVersion || "0.1.0");
-    return version.startsWith("v") ? version : `v${version}`;
-  }
-
-  /** @param {string} channel */
-  function appUpdateChannelLabel(channel) {
-    if (channel === "test") return $t("settings.update.channel.test");
-    if (channel === "stable") return $t("settings.update.channel.stable");
-    return $t("settings.update.channel.disabled");
-  }
-
-  function appUpdateStatusText() {
-    const state = $appUpdateState;
-    const update = hasCurrentCandidate ? state.availableUpdate : null;
-    if (runtimeInfoLoadFailed) return $t("settings.update.failure_unknown");
-    if (!updateEligible || state.status === "disabled") return $t("settings.update.status_disabled");
-    if (state.status === "checking") return $t("settings.update.status_checking");
-    if (state.status === "current") return $t("settings.update.status_current");
-    if (state.status === "skipped") return $t("settings.update.status_skipped");
-    if (state.status === "downloading") return $t("settings.update.status_downloading");
-    if (state.status === "installing") return $t("settings.update.status_installing");
-    if (state.status === "restart_needed") {
-      return $t(state.lastFailureSummary === "restart" ? "settings.update.restart_failed" : "settings.update.status_restart_needed");
-    }
-    if (state.status === "changed" && update?.version) {
-      return $t("settings.update.status_changed", { version: update.version, channel: appUpdateChannelLabel(state.channel) });
-    }
-    if (state.status === "failed") return $t(appUpdateFailureKey(state));
-    if (update?.version) {
-      return $t("settings.update.status_available", {
-        version: update.version,
-        channel: appUpdateChannelLabel(update.channel || state.channel),
-      });
-    }
-    return "";
-  }
-
-  function appUpdateStatusTone() {
-    const status = $appUpdateState.status;
-    if (!$appUpdateState.canCheck || status === "disabled") return "muted";
-    if (status === "failed") return "failed";
-    if (status === "restart_needed") return "restart";
-    if (status === "available" || $appUpdateState.availableUpdate?.version) return "available";
-    return "muted";
-  }
-
-  async function manualAppUpdateCheck() {
-    if (!updateEligible || appUpdateBusy) return;
-    await runAppUpdateCheck("manual");
   }
 
   /** @param {string} url @param {string} action */
@@ -354,16 +267,6 @@
         settingsMsg = "";
       }, 4000);
     }
-  }
-
-  async function installAppUpdateFromSettings() {
-    if (!showInstallUpdateAction) return;
-    await updateAndRestart();
-  }
-
-  async function restartForAppUpdate() {
-    if (!showRestartUpdateAction) return;
-    await restartIntoAppUpdate();
   }
 
   /** @param {any[]} tools */
@@ -443,10 +346,10 @@
     }
   }
 
-  /** @param {"general" | "tools"} tab */
+  /** @param {"general" | "tools" | "about"} tab */
   function setSettingsTab(tab) {
     if ($activeSettingsTab === tab) return;
-    const run = startSettingsRun("tab-switch", tab);
+    const run = startSettingsRun("tab-switch", normalizeSettingsDiagnosticsTab(tab));
     activeSettingsTab.set(tab);
     markModulePerformance(run, "settings-tab-ready", { role: MODULE_PERFORMANCE_ROLE_INTERACTIVE });
     markModulePerformance(run, "settings-tab-complete", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
@@ -1319,6 +1222,10 @@
             <Wrench size={14} />
             {$t("settings.tab.tools")}
           </button>
+          <button type="button" class="content-tab" class:active={$activeSettingsTab === "about"} onclick={() => setSettingsTab("about")}>
+            <Info size={14} />
+            {$t("settings.tab.about")}
+          </button>
         </div>
       {/if}
 
@@ -1411,114 +1318,6 @@
           <div class="settings-list-row">
             <div class="settings-row-left">
               <div class="settings-icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
-              </div>
-              <div class="settings-info">
-                <div class="settings-title">{$t("settings.title.about")}</div>
-                <div class="settings-desc settings-version-line">
-                  <span>{$t("settings.desc.version", { version: appUpdateVersionLabel() })}</span>
-                  {#if showRuntimeMarker || showRuntimeDiagnostic}
-                    <span class="settings-runtime-badge">{runtimeMarkerLabel()}</span>
-                  {/if}
-                </div>
-                {#if showRuntimeMarker || showRuntimeDiagnostic}
-                  <div class="settings-runtime-desc" data-testid="settings-runtime-marker">{runtimeMarkerDescription()}</div>
-                {/if}
-                {#if appUpdateStatusText()}
-                  <div class={`settings-update-status settings-update-status--${appUpdateStatusTone()}`} data-testid="settings-update-status">
-                    {appUpdateStatusText()}
-                  </div>
-                {/if}
-              </div>
-            </div>
-            <div class="settings-row-right">
-              <button type="button" class="settings-action-btn" onclick={() => openProjectPage(PROJECT_GITHUB_URL, "settings_project_github_open")}>GitHub</button>
-              <button type="button" class="settings-action-btn" onclick={() => openProjectPage(FEEDBACK_URL, "settings_feedback_open")}>{$t("settings.action.feedback")}</button>
-              <button
-                type="button"
-                class="settings-action-btn"
-                disabled={!updateEligible || appUpdateBusy}
-                onclick={manualAppUpdateCheck}
-              >
-                {$appUpdateState.status === "checking" ? $t("settings.update.checking") : $t("settings.action.check_update")}
-              </button>
-              {#if showSkipUpdateAction}
-                <button
-                  type="button"
-                  class="settings-action-btn"
-                  onclick={skipAvailableAppUpdate}
-                >
-                  {$t("settings.update.skip")}
-                </button>
-              {/if}
-              {#if showInstallUpdateAction}
-                <button
-                  type="button"
-                  class="settings-action-btn primary"
-                  onclick={installAppUpdateFromSettings}
-                >
-                  {$appUpdateState.status === "downloading" || $appUpdateState.status === "installing" ? $t("settings.update.installing") : $t("settings.update.install")}
-                </button>
-              {/if}
-              {#if showRestartUpdateAction}
-                <button
-                  type="button"
-                  class="settings-action-btn primary"
-                  onclick={restartForAppUpdate}
-                >
-                  {$t("settings.update.restart")}
-                </button>
-              {/if}
-            </div>
-          </div>
-          <div class="settings-divider"></div>
-
-          <div class="settings-list-row">
-            <div class="settings-row-left">
-              <div class="settings-icon">
-                <FileText size={18} />
-              </div>
-              <div class="settings-info">
-                <div class="settings-title">{$t("settings.logs.title")}</div>
-                <div class="settings-desc">{$t("settings.logs.desc")}</div>
-              </div>
-            </div>
-            <div class="settings-row-right">
-              <button class="settings-action-btn" onclick={() => openLogViewer("application")}>{$t("settings.logs.open")}</button>
-            </div>
-          </div>
-          <div class="settings-divider"></div>
-
-          <div class="settings-list-row">
-            <div class="settings-row-left">
-              <div class="settings-icon">
-                <Settings2 size={18} />
-              </div>
-              <div class="settings-info">
-                <div class="settings-title">{$t("settings.skill_perf.title")}</div>
-                <div class="settings-desc">{$t("settings.skill_perf.desc")}</div>
-              </div>
-            </div>
-            <div class="settings-row-right">
-              <label class="settings-switch">
-                <span class="st-toggle">
-                  <input
-                    type="checkbox"
-                    checked={modulePerformanceDiagnosticsEnabled}
-                    aria-label={$t("settings.skill_perf.enable")}
-                    onchange={(event) => toggleModulePerformanceDiagnostics(/** @type {HTMLInputElement} */ (event.currentTarget).checked)}
-                  />
-                  <span class="st-toggle-slider"></span>
-                </span>
-              </label>
-              <button class="settings-action-btn" onclick={() => openLogViewer("modulePerformance")}>{$t("settings.skill_perf.open")}</button>
-            </div>
-          </div>
-          <div class="settings-divider"></div>
-
-          <div class="settings-list-row">
-            <div class="settings-row-left">
-              <div class="settings-icon">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"></circle><circle cx="17.5" cy="10.5" r=".5"></circle><circle cx="8.5" cy="7.5" r=".5"></circle><circle cx="6.5" cy="12.5" r=".5"></circle><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path></svg>
               </div>
               <div class="settings-info">
@@ -1556,24 +1355,6 @@
 
           <div class="settings-list-row">
             <div class="settings-row-left">
-              <div class="settings-icon"><House size={18} /></div>
-              <div class="settings-info">
-                <div class="settings-title">{$t("settings.title.home_view")}</div>
-                <div class="settings-desc">{$t("settings.desc.home_view")}</div>
-              </div>
-            </div>
-            <div class="settings-row-right">
-              <div use:slidingPill class="segmented-control">
-                {#each HOME_VIEWS as view}
-                  <button class="segmented-btn" class:active={$homeView === view} onclick={() => changeHomeView(view)}>{$t("settings.home_view." + view)}</button>
-                {/each}
-              </div>
-            </div>
-          </div>
-          <div class="settings-divider"></div>
-
-          <div class="settings-list-row">
-            <div class="settings-row-left">
               <div class="settings-icon">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path><path d="M2 12h20"></path></svg>
               </div>
@@ -1587,6 +1368,24 @@
                 <button class="segmented-btn" class:active={$languagePreference === "system"} onclick={() => switchLanguage("system")}>{$t("settings.language.system")}</button>
                 <button class="segmented-btn" class:active={$languagePreference === "zh"} onclick={() => switchLanguage("zh")}>{$t("settings.language.zh")}</button>
                 <button class="segmented-btn" class:active={$languagePreference === "en"} onclick={() => switchLanguage("en")}>English</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-divider"></div>
+
+          <div class="settings-list-row">
+            <div class="settings-row-left">
+              <div class="settings-icon"><House size={18} /></div>
+              <div class="settings-info">
+                <div class="settings-title">{$t("settings.title.home_view")}</div>
+                <div class="settings-desc">{$t("settings.desc.home_view")}</div>
+              </div>
+            </div>
+            <div class="settings-row-right">
+              <div use:slidingPill class="segmented-control">
+                {#each HOME_VIEWS as view}
+                  <button class="segmented-btn" class:active={$homeView === view} onclick={() => changeHomeView(view)}>{$t("settings.home_view." + view)}</button>
+                {/each}
               </div>
             </div>
           </div>
@@ -1786,6 +1585,54 @@
                 </div>
               </div>
             {/if}
+          </div>
+        </div>
+      </div>
+    {:else if $activeSettingsTab === "about"}
+      <div class="st-section">
+        <AboutCard {runtimeInfo} ready={runtimeInfoReady} failed={runtimeInfoLoadFailed} onOpenPage={openProjectPage} />
+        <h3 class="settings-group-title">{$t("settings.troubleshooting")}</h3>
+        <div class="settings-group-card">
+          <div class="settings-list-row">
+            <div class="settings-row-left">
+              <div class="settings-icon">
+                <FileText size={18} />
+              </div>
+              <div class="settings-info">
+                <div class="settings-title">{$t("settings.logs.title")}</div>
+                <div class="settings-desc">{$t("settings.logs.desc")}</div>
+              </div>
+            </div>
+            <div class="settings-row-right">
+              <button class="settings-action-btn" onclick={() => openLogViewer("application")}>{$t("settings.logs.open")}</button>
+            </div>
+          </div>
+          <div class="settings-divider"></div>
+
+          <div class="settings-list-row">
+            <div class="settings-row-left">
+              <div class="settings-icon">
+                <Settings2 size={18} />
+              </div>
+              <div class="settings-info">
+                <div class="settings-title">{$t("settings.skill_perf.title")}</div>
+                <div class="settings-desc">{$t("settings.skill_perf.desc")}</div>
+              </div>
+            </div>
+            <div class="settings-row-right">
+              <label class="settings-switch">
+                <span class="st-toggle">
+                  <input
+                    type="checkbox"
+                    checked={modulePerformanceDiagnosticsEnabled}
+                    aria-label={$t("settings.skill_perf.enable")}
+                    onchange={(event) => toggleModulePerformanceDiagnostics(/** @type {HTMLInputElement} */ (event.currentTarget).checked)}
+                  />
+                  <span class="st-toggle-slider"></span>
+                </span>
+              </label>
+              <button class="settings-action-btn" onclick={() => openLogViewer("modulePerformance")}>{$t("settings.skill_perf.open")}</button>
+            </div>
           </div>
         </div>
       </div>
@@ -2122,6 +1969,7 @@
 
 <style>
   .settings-group-card { background: var(--bg-group); border-radius: var(--radius-panel); overflow: hidden; display: flex; flex-direction: column; }
+  .settings-group-title { margin: 22px 2px 8px; font-size: 13px; font-weight: 600; }
   .settings-list-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; }
   .settings-list-row--translation { flex-direction: column; align-items: stretch; gap: 12px; }
   .settings-translation-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
@@ -2130,13 +1978,6 @@
   .settings-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .settings-title { font-size: 13px; font-weight: 500; color: var(--color-text-main); }
   .settings-desc { font-size: 11px; color: var(--color-text-muted); }
-  .settings-version-line { display: flex; align-items: center; gap: 8px; }
-  .settings-runtime-badge { max-width: 140px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .settings-runtime-desc { color: var(--color-text-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
-  .settings-update-status { max-width: 560px; color: var(--color-text-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-  .settings-update-status--available { color: var(--color-warning); }
-  .settings-update-status--failed { color: var(--color-danger); }
-  .settings-update-status--restart { color: var(--color-success); }
   .settings-row-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .settings-row-right--translation { width: 100%; justify-content: flex-start; padding-left: 44px; box-sizing: border-box; }
   .settings-translation-grid { display: flex; flex-direction: column; gap: 10px; width: min(100%, 640px); }
@@ -2219,7 +2060,6 @@
   .st-field-note { grid-column: 2 / -1; font-size: 11px; line-height: 1.5; color: var(--color-text-muted); }
   .st-field-note--error { color: var(--color-danger); }
   .st-field-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
-  .st-inline-segmented { min-width: 0; justify-self: start; }
   .st-presence-badge { flex-shrink: 0; margin-left: 8px; padding: 1px 6px; border-radius: 4px; color: var(--color-text-muted); background: var(--bg-subtle); font-size: 10px; line-height: 1.4; font-weight: 500; }
   .st-badge-custom { font-size: 10px; padding: 1px 6px; background: color-mix(in srgb, var(--color-warning) 12%, transparent); color: var(--color-warning); border-radius: 4px; margin-left: 6px; font-weight: 400; }
 
@@ -2236,7 +2076,6 @@
   .add-tool-modal-body { display: flex; flex-direction: column; gap: 12px; max-height: min(64vh, 540px); overflow-x: hidden; overflow-y: auto; }
   .add-tool-field { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
   .add-tool-field label,
-  .add-tool-label { font-size: 11px; font-weight: 500; color: var(--color-text-muted); }
   .add-tool-required-label { display: inline-flex; align-items: center; gap: 3px; width: fit-content; }
   .required-mark { color: var(--color-danger); font-weight: 600; }
   .add-tool-path-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
