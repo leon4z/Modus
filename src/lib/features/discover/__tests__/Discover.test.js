@@ -227,6 +227,21 @@ describe("Discover", () => {
     expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
   });
 
+  it("keeps the search of each tab in the toolbar, with what was typed", async () => {
+    await openSkills();
+    const toolbar = /** @type {HTMLElement} */ (document.querySelector(".view-header"));
+    const scroller = /** @type {HTMLElement} */ (document.querySelector(".view-scroll-content:not([hidden])"));
+    scroller.scrollTo = vi.fn();
+    await fireEvent.input(within(toolbar).getByPlaceholderText("Search Skills, or paste a GitHub link"), { target: { value: "p" } });
+    // The list may be scrolled, and what is found starts at its top.
+    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 0 });
+    await fireEvent.click(screen.getByRole("button", { name: "Publishers" }));
+    expect(within(toolbar).getAllByRole("textbox")).toHaveLength(1);
+    expect(within(toolbar).getByPlaceholderText("Search people and organizations")).toHaveValue("");
+    await fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    expect(within(toolbar).getByRole("textbox")).toHaveValue("p");
+  });
+
   it("waits for a pause in typing before searching", async () => {
     vi.useFakeTimers();
     await openSkills();

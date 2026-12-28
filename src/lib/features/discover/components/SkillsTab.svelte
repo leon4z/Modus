@@ -1,7 +1,7 @@
 <script>
   // Purpose: Find skills by purpose, name or address, then read or add them without leaving the page.
   import { onDestroy, onMount } from "svelte";
-  import { ArrowLeft, ExternalLink, Search } from "lucide-svelte";
+  import { ArrowLeft, ExternalLink } from "lucide-svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { getSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
   import { locale, t } from "$lib/shared/i18n/index.js";
@@ -251,9 +251,7 @@
     else requestAnimationFrame(() => scroller?.scrollTo?.({ top: listScroll }));
   }
 
-  /** @param {SubmitEvent} event */
-  function submit(event) {
-    event.preventDefault();
+  function submit() {
     const text = query.trim();
     if (address) void open(text);
     else if (text.length >= 2) void search(text);
@@ -318,6 +316,11 @@
     requestedSkill.set({ path, name: path.split("/").pop() || "", tab: "content", action: "" });
   }
 
+  /** The search box, which the page puts in its toolbar. */
+  export function searchBox() {
+    return !repository ? searchField : repository.skills.length > 8 ? filterField : null;
+  }
+
   export function focusSearch() {
     input?.focus();
   }
@@ -340,6 +343,18 @@
   </div>
 {/snippet}
 
+{#snippet searchField()}
+  <SearchField bind:value={query} bind:input label={$t("discover.placeholder")} oninput={onInput} onpaste={onPaste} onClear={clear} onSubmit={submit}>
+    {#snippet action()}
+      {#if address}<button class="open" disabled={Boolean(opening)}>{$t("discover.open")}</button>{/if}
+    {/snippet}
+  </SearchField>
+{/snippet}
+
+{#snippet filterField()}
+  <SearchField bind:value={filter} bind:input label={$t("discover.filter")} onClear={() => { filter = ""; input?.focus(); }} />
+{/snippet}
+
 <div class="view-scroll-content" hidden={!active} bind:this={scroller}>
   {#if repository}
     <div class="bar">
@@ -352,23 +367,12 @@
         <ExternalLink size={14} strokeWidth={1.8} />{$t("discover.open_github")}
       </button>
     </div>
-    {#if repository.skills.length > 8}
-      <div class="text-field-group filter">
-        <Search size={14} strokeWidth={1.8} aria-hidden="true" />
-        <input bind:value={filter} bind:this={input} placeholder={$t("discover.filter")} aria-label={$t("discover.filter")} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-      </div>
-    {/if}
     {#if shownSkills.length}
       <ResultRows rows={shownSkills} {tagOf} onView={view} onAdd={startAdding} />
     {:else}
       <PrimaryState message={$t("discover.no_match")} />
     {/if}
   {:else}
-    <form class="search" onsubmit={submit}>
-      <SearchField bind:value={query} bind:input label={$t("discover.placeholder")} oninput={onInput} onpaste={onPaste} onClear={clear} />
-      {#if address}<button class="btn btn-primary" disabled={Boolean(opening)}>{$t("discover.open")}</button>{/if}
-    </form>
-
     {#if opening}
       {@render progress()}
     {:else if error}
@@ -402,9 +406,8 @@
 {/if}
 
 <style>
-  .search { display: flex; gap: 8px; margin-bottom: 14px; }
-  .filter :global(svg) { flex: none; color: var(--color-text-muted); }
-  .filter { margin-bottom: 12px; }
+  .open { flex: none; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .open:disabled { opacity: 0.4; cursor: default; }
   h4 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   h4 span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
   .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }

@@ -129,6 +129,11 @@
     activeView.set("agents");
   }
 
+  /** The search box, which the page puts in its toolbar. */
+  export function searchBox() {
+    return search;
+  }
+
   export function focusSearch() {
     input?.focus();
   }
@@ -144,6 +149,10 @@
     void load(agent);
   }
 </script>
+
+{#snippet search()}
+  <SearchField bind:value={query} bind:input label={$t("discover.plugin.placeholder")} onClear={() => { query = ""; input?.focus(); }} />
+{/snippet}
 
 <div class="view-scroll-content" hidden={!active}>
   <div class="agents" role="group" aria-label={$t("discover.agents")}>
@@ -163,7 +172,6 @@
         {/snippet}
       </Notice>
     {/if}
-    <div class="search"><SearchField bind:value={query} bind:input label={$t("discover.plugin.placeholder")} onClear={() => { query = ""; input?.focus(); }} /></div>
     {#if groups.length > 1}<CategoryChips options={groups.map((id) => ({ id, label: $t(`discover.plugin.group.${id}`) }))} bind:value={group} />{/if}
     {#if shown.length}
       <CatalogCards rows={shown} {tagOf} {actionOf} onView={view} onAction={startChanging} />
@@ -203,7 +211,6 @@
   .agents button:hover { color: var(--color-text-main); }
   .agents button.active { background: var(--bg-active); color: var(--color-text-main); font-weight: 500; }
   .hint { margin: 0 2px 14px; font-size: 12px; line-height: 1.6; color: var(--color-text-muted); }
-  .search { display: flex; margin-bottom: 14px; }
   .retry { display: flex; justify-content: center; margin: 0 0 24px; }
   .footnote { margin: 14px 2px 0; font-size: 11px; line-height: 1.6; color: var(--color-text-muted); }
 </style>

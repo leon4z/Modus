@@ -90,9 +90,7 @@
     }
   }
 
-  /** @param {SubmitEvent} event */
-  function submit(event) {
-    event.preventDefault();
+  function submit() {
     if (query.trim().length >= 2) void search(query.trim());
   }
 
@@ -119,6 +117,11 @@
     viewing = null;
   }
 
+  /** The search box, which the page puts in its toolbar. */
+  export function searchBox() {
+    return searchField;
+  }
+
   export function focusSearch() {
     input?.focus();
   }
@@ -128,10 +131,11 @@
   }
 </script>
 
+{#snippet searchField()}
+  <SearchField bind:value={query} bind:input label={$t("discover.server.placeholder")} oninput={onInput} onClear={clear} onSubmit={submit} />
+{/snippet}
+
 <div class="view-scroll-content" hidden={!active}>
-  <form onsubmit={submit}>
-    <SearchField bind:value={query} bind:input label={$t("discover.server.placeholder")} oninput={onInput} onClear={clear} />
-  </form>
   {#if error}
     <PrimaryState message={error} tone="error" />
   {:else if searching && !results}
@@ -157,7 +161,6 @@
 {/if}
 
 <style>
-  form { display: flex; margin-bottom: 14px; }
   h4 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   h4 span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
   .footnote { margin: 14px 2px 0; font-size: 11px; line-height: 1.6; color: var(--color-text-muted); }

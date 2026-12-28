@@ -682,7 +682,7 @@ textarea.text-field {
 .header-actions { display: flex; align-items: center; gap: var(--header-actions-gap, 2px); -webkit-app-region: no-drag; }
 
 /* Window toolbar groups share one capsule. An opaque fill keeps glass off the content layer. */
-.view-fixed-header .header-actions:has(button),
+.view-fixed-header .header-actions:has(button, input),
 .content-tabs,
 .app-sidebar-toggle.refresh-btn {
   background: var(--toolbar-pill-bg);

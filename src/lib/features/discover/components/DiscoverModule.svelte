@@ -24,6 +24,7 @@
   /** @type {Record<string, any>} */
   let refs = $state({});
   let publisher = $state("");
+  let searchBox = $derived(refs[tab]?.searchBox());
   /** The tab that "back" on a publisher's page leads to. */
   let origin = "publishers";
 
@@ -78,6 +79,11 @@
     return Boolean(page?.querySelector('[aria-modal="true"]'));
   }
 
+  /** The box stays in view while the list scrolls, so what it finds may start above. */
+  function showTop() {
+    page?.querySelector(".view-scroll-content:not([hidden])")?.scrollTo?.({ top: 0 });
+  }
+
   export function focusModuleSearch() {
     refs[tab]?.focusSearch();
   }
@@ -89,13 +95,16 @@
 
 <div class="view-panel" hidden={!shown} bind:this={page}>
   <div class="view-fixed-header">
-    <div class="view-header management-header-row" data-tauri-drag-region>
+    <div class="view-header management-header-row" class:management-header-row--search-open={searchBox} data-tauri-drag-region>
       <h2 class="management-header-title" data-tauri-drag-region>{$t("sidebar.discover")}</h2>
       <div use:slidingPill class="content-tabs" aria-label={$t("sidebar.discover")}>
         {#each TABS as item (item.id)}
           <button type="button" class="content-tab" class:active={tab === item.id} aria-current={tab === item.id ? "page" : undefined} onclick={() => open(item.id)}>{$t(item.label)}</button>
         {/each}
       </div>
+      {#if searchBox}
+        <div class="header-actions management-header-actions" oninputcapture={showTop} onpastecapture={showTop} onsubmitcapture={showTop}>{@render searchBox()}</div>
+      {/if}
     </div>
   </div>
   <PublishersTab
@@ -108,5 +117,7 @@
 </div>
 
 <style>
+  /* Always open here, so it takes less room than a search somebody opened. */
+  .view-header { --management-header-right-search-rail-px: 300px; }
   .view-panel[hidden], .view-panel > :global([hidden]) { display: none; }
 </style>

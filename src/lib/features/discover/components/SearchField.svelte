@@ -1,22 +1,25 @@
 <script>
-  // Purpose: The search box above each list.
+  // Purpose: The search box of the current tab, in the window toolbar like the search of the other pages.
   import { Search, X } from "lucide-svelte";
   import { t } from "$lib/shared/i18n/index.js";
 
-  /** @type {{ value: string, input?: HTMLInputElement, label: string, oninput?: () => void, onpaste?: (event: ClipboardEvent) => void, onClear: () => void }} */
-  let { value = $bindable(), input = $bindable(), label, oninput = undefined, onpaste = undefined, onClear } = $props();
+  /** @type {{ value: string, input?: HTMLInputElement, label: string, oninput?: () => void, onpaste?: (event: ClipboardEvent) => void, onClear: () => void, onSubmit?: () => void, action?: import("svelte").Snippet }} */
+  let { value = $bindable(), input = $bindable(), label, oninput = undefined, onpaste = undefined, onClear, onSubmit = undefined, action = undefined } = $props();
+
+  /** @param {SubmitEvent} event */
+  function submit(event) {
+    event.preventDefault();
+    onSubmit?.();
+  }
 </script>
 
-<div class="text-field-group">
-  <Search size={14} strokeWidth={1.8} aria-hidden="true" />
-  <input bind:value bind:this={input} {oninput} {onpaste} placeholder={label} aria-label={label} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-  {#if value}
-    <button type="button" class="clear" aria-label={$t("discover.clear")} onclick={onClear}><X size={14} strokeWidth={1.8} /></button>
-  {/if}
-</div>
-
-<style>
-  .text-field-group { flex: 1; }
-  .text-field-group :global(svg) { flex: none; color: var(--color-text-muted); }
-  .clear { display: inline-flex; padding: 4px; border: 0; background: transparent; cursor: pointer; }
-</style>
+<form class="workspace-search-anchor" onsubmit={submit}>
+  <div class="search-input-wrap">
+    <span class="search-input-wrap__icon" aria-hidden="true"><Search size={13} strokeWidth={1.8} /></span>
+    <input bind:value bind:this={input} {oninput} {onpaste} class="search-input" type="text" placeholder={label} aria-label={label} autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+    {@render action?.()}
+    {#if value}
+      <button type="button" class="icon-btn-tiny" aria-label={$t("discover.clear")} onclick={onClear}><X size={12} strokeWidth={1.8} /></button>
+    {/if}
+  </div>
+</form>

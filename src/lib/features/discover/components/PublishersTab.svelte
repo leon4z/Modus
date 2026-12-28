@@ -36,6 +36,11 @@
     scroller?.scrollTo?.({ top: chosen ? 0 : listScroll });
   });
 
+  /** The search box, which the page puts in its toolbar. */
+  export function searchBox() {
+    return chosen ? null : search;
+  }
+
   export function focusSearch() {
     input?.focus();
   }
@@ -46,11 +51,14 @@
   }
 </script>
 
+{#snippet search()}
+  <SearchField bind:value={query} bind:input label={$t("discover.publisher.placeholder")} onClear={() => { query = ""; input?.focus(); }} />
+{/snippet}
+
 <div class="view-scroll-content" hidden={!active} bind:this={scroller}>
   {#if publisher}
     <PublisherPage {publisher} {skills} {servers} {plugins} {onLeave} {onBrowse} />
   {:else}
-    <div class="search"><SearchField bind:value={query} bind:input label={$t("discover.publisher.placeholder")} onClear={() => { query = ""; input?.focus(); }} /></div>
     <CategoryChips options={KINDS.map((id) => ({ id, label: $t(`discover.publisher.${id}`) }))} label={$t("discover.publisher.kind")} bind:value={kind} />
     {#each sections as section (section.id)}
       {#if !kind}<h4>{$t(`discover.publisher.${section.id}`)}</h4>{/if}
@@ -74,7 +82,6 @@
 </div>
 
 <style>
-  .search { display: flex; margin-bottom: 14px; }
   h4 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 0 0 22px; padding: 0; list-style: none; }
   li { position: relative; display: flex; gap: 12px; padding: 14px; border-radius: var(--radius-panel); background: var(--bg-group); }
