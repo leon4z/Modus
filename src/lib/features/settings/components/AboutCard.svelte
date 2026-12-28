@@ -113,8 +113,7 @@
       {#if showRuntimeMarker || showRuntimeDiagnostic}<span class="settings-runtime-badge">{runtimeMarkerLabel()}</span>{/if}
     </div>
     <div class="version">{appUpdateVersionLabel()} · {$t("settings.about.license")}</div>
-    <p class="tagline">{$t("settings.about.tagline")}</p>
-    <p>{$t("settings.about.intro")}</p>
+    <p>{$t("settings.about.tagline")}</p>
     {#if showRuntimeMarker || showRuntimeDiagnostic}
       <div class="settings-runtime-desc" data-testid="settings-runtime-marker">{runtimeMarkerDescription()}</div>
     {/if}
@@ -146,8 +145,7 @@
   .name { display: flex; align-items: center; gap: 8px; }
   h3 { margin: 0; font-size: 15px; font-weight: 600; }
   .version { font-size: 12px; color: var(--color-text-muted); }
-  p { margin: 0; font-size: 12px; line-height: 1.5; }
-  .tagline { margin-top: 6px; font-size: 13px; font-weight: 500; }
+  p { margin: 6px 0 0; font-size: 13px; line-height: 1.5; font-weight: 500; }
   .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .updates { display: flex; flex: none; gap: 8px; }
   .settings-runtime-badge { max-width: 140px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

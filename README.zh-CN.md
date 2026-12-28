@@ -4,7 +4,7 @@
 
 # Modus
 
-**让每个 Agent，都按你的方式工作**
+**让每个 Agent 都按你的方式工作**
 
 你的规则、技能和 MCP，在 Claude Code、Codex、Cursor 等 21 个工具里统一管理。
 
