@@ -16,7 +16,7 @@
   import { formatPath } from "$lib/shared/utils/utils.js";
   import { hookTitle, skillFolder } from "../domain/agentContext.js";
   import { openItem } from "../domain/editableItem.js";
-  import ContentSearch from "./ContentSearch.svelte";
+  import ContentSearch from "$lib/shared/components/ContentSearch.svelte";
 
   /** @type {{ kind: "rules" | "skills" | "mcp" | "hooks" | "config", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void, onRemovePlugin?: (() => void) | null, ownPlugin?: boolean }} */
   let { kind, item, agent, project, onClose, onManage, onSaved, onRemovePlugin = null, ownPlugin = false } = $props();

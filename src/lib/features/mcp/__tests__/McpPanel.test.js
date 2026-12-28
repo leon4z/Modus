@@ -78,6 +78,11 @@ async function replaceSourceEditorText(user, text) {
   await user.paste(text);
 }
 
+/** The name button of the card that says where its entry comes from. @param {RegExp} text */
+function openerOf(text) {
+  return within(/** @type {HTMLElement} */ (screen.getByText(text).closest("li"))).getAllByRole("button")[0];
+}
+
 describe("McpPanel opened from another page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -123,7 +128,7 @@ describe("McpPanel configuration sources", () => {
     render(McpPanel, { view: "tool" });
     expect(await screen.findByText(/opencode.json → opencode.jsonc/)).toBeInTheDocument();
     expect(screen.getAllByText("browser-tools")).toHaveLength(2);
-    await fireEvent.click(screen.getByText("Source: opencode.json"));
+    await fireEvent.click(openerOf(/^Source: opencode.json$/));
     expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith("opencode", "json-mcp", "browser-tools");
   });
 
@@ -161,14 +166,31 @@ describe("McpPanel configuration sources", () => {
       await replaceSourceEditorText(user, '{"from":"edited"}');
       const ask = vi.fn().mockResolvedValue(false);
       setDiscardPrompt(ask);
-      for (const name of ["Claude Code", "Agents", "Back to MCP entries"]) await user.click(screen.getByRole("button", { name }));
+      const dialog = within(screen.getByRole("dialog"));
+      for (const name of ["Claude Code", "Close (Esc)"]) await user.click(dialog.getByRole("button", { name }));
       setDiscardPrompt(null);
-      expect(ask).toHaveBeenCalledTimes(3);
+      expect(ask).toHaveBeenCalledTimes(2);
       expect(screen.getByRole("textbox")).toHaveTextContent("edited");
       await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(apiMocks.saveMcpServerConfigFragment)
         .toHaveBeenCalledWith("codex", "mcp-config", "kb", '{"from":"edited"}', "codex-1"));
       expect(get(activeToolId)).toBe("codex");
+      await user.click(screen.getByRole("button", { name: "Close (Esc)" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("button", { name: "kb" })).toBeInTheDocument();
+    });
+
+    it("says on the card where a server runs, which agents have it and which name shares its address", async () => {
+      apiMocks.listMcpConfigSources.mockImplementation(async (id) => id === "codex"
+        ? [source({ servers: [kb(), kb("kb-dev"), source().servers[0]] })] : files[id]());
+      render(McpPanel);
+      const card = (/** @type {string} */ name) => within(/** @type {HTMLElement} */ (screen.getByRole("button", { name }).closest("li")));
+      await screen.findByRole("button", { name: "kb" });
+      expect(card("kb").getByText("Online")).toBeInTheDocument();
+      expect(card("kb").getByText("Same address as kb-dev")).toBeInTheDocument();
+      expect(card("kb").getByRole("img", { name: /Codex · Claude Code|Claude Code · Codex/ })).toBeInTheDocument();
+      expect(card("browser-tools").getByText("Runs on this Mac")).toBeInTheDocument();
+      expect(card("browser-tools").queryByText(/Same address/)).toBeNull();
     });
 
     it("ignores a slow read after switching to another tool", async () => {
@@ -217,7 +239,7 @@ describe("McpPanel configuration sources", () => {
       activeToolId.set("codex");
       pendingSubTab.set("tool");
       render(McpPanel);
-      await screen.findByText(/Source: MCP configuration/);
+      await screen.findByRole("button", { name: "kb" });
       expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("aria-current", "page");
       expect(get(pendingSubTab)).toBeNull();
     });
@@ -235,10 +257,11 @@ describe("McpPanel configuration sources", () => {
       content: "command = \"npx\"\nenabled = false",
     });
 
-    const { container } = render(McpPanel, { view: "tool" });
+    render(McpPanel, { view: "tool" });
 
     await screen.findByText("browser-tools");
-    expect(screen.getByText(/Source: MCP configuration/)).toBeInTheDocument();
+    // One source needs no label.
+    expect(screen.queryByText(/Source:/)).not.toBeInTheDocument();
     expect(screen.queryByText("Enabled")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -249,9 +272,7 @@ describe("McpPanel configuration sources", () => {
     expect(editor).toHaveTextContent("enabled = false");
     expect(screen.queryByLabelText("Module performance diagnostics")).not.toBeInTheDocument();
     expect(get(modulePerformanceSummaries)).toEqual({});
-    expect(container.querySelector(".file-viewer-subtitle")?.textContent).toBe("~/.codex/config.toml");
-    expect(container.querySelector(".file-viewer-shell")).toHaveClass("variant-single-file");
-    expect(container.querySelector(".file-viewer-navigation")).toBeNull();
+    expect(within(screen.getByRole("dialog", { name: "browser-tools" })).getByText("~/.codex/config.toml")).toBeInTheDocument();
     expect(screen.queryByText(/May require tool restart/)).not.toBeInTheDocument();
     expect(apiMocks.listMcpConfigSources).toHaveBeenCalledWith("codex");
     expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith("codex", "mcp-config", "browser-tools");
@@ -321,7 +342,7 @@ describe("McpPanel configuration sources", () => {
 
     await user.click(await screen.findByRole("button", { name: /browser-tools/ }));
     await screen.findByRole("textbox");
-    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Search" }));
     await fireEvent.input(screen.getByPlaceholderText("Search current content"), {
       target: { value: "needle" },
     });
@@ -588,7 +609,8 @@ describe("McpPanel configuration sources", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     if (removed) {
       apiMocks.listMcpConfigSources.mockResolvedValue([source({ servers: [{ ...entry.server, name: "renamed" }] })]);
-      await user.click(await screen.findByRole("button", { name: "Back to MCP entries" }));
+      await screen.findByText("MCP configuration file is unreadable");
+      await user.click(screen.getByRole("button", { name: "Close (Esc)" }));
       await screen.findByRole("button", { name: /renamed/ });
       expect(screen.queryByRole("button", { name: /browser-tools/ })).not.toBeInTheDocument();
     } else {
@@ -612,12 +634,12 @@ describe("McpPanel configuration sources", () => {
     apiMocks.listMcpConfigSources.mockResolvedValue(files);
     apiMocks.readMcpServerConfigFragment.mockResolvedValue({ content: "{}" });
     render(McpPanel, { view: "tool" });
-    const item = await screen.findByText("Source: APP / CLI · settings.json");
+    await screen.findByText("Source: APP / CLI · settings.json");
     expect(screen.getAllByText("browser-tools")).toHaveLength(2);
     expect(screen.getByText("Source: IDE · mcp.json")).toBeVisible();
-    await fireEvent.click(item);
+    await fireEvent.click(openerOf(/^Source: APP \/ CLI/));
     expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith(id, app.id, "browser-tools");
-    expect(await screen.findByText(/APP \/ CLI · JSONC/i)).toBeVisible();
+    expect(within(await screen.findByRole("dialog")).getByText("Qoder CN · APP / CLI · settings.json")).toBeVisible();
   });
 
   it("keeps same-name TRAE entries distinct through the editor and save", async () => {
@@ -636,7 +658,7 @@ describe("McpPanel configuration sources", () => {
     render(McpPanel, { view: "tool" });
     await screen.findByText(/--add-mcp/);
     expect(screen.getAllByRole("button", { name: /browser-tools/ })).toHaveLength(2);
-    await user.click(screen.getByRole("button", { name: /browser-tools.*mcpServers/ }));
+    await user.click(openerOf(/^Source: mcpServers/));
     await screen.findByText("/test/mcp.json#mcpServers");
     await user.click(await screen.findByRole("button", { name: /Edit/ }));
     const draft = '{"command":"echo"}';
@@ -724,7 +746,7 @@ describe("McpPanel configuration sources", () => {
     render(McpPanel, { view: "tool" });
     expect(await screen.findByText(/Desktop profile contains unreadable/)).toBeVisible();
     expect(screen.getAllByRole("button", { name: /browser-tools/ })).toHaveLength(2);
-    await user.click(screen.getByRole("button", { name: /browser-tools.*User override/ }));
+    await user.click(openerOf(/^Source: User override/));
     await waitFor(() => expect(apiMocks.readMcpServerConfigFragment).toHaveBeenCalledWith(
       "deepseek-harness", overlay.id, "browser-tools",
     ));

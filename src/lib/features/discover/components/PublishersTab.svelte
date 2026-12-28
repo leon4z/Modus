@@ -3,7 +3,7 @@
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { locale, t } from "$lib/shared/i18n/index.js";
   import CategoryChips from "./CategoryChips.svelte";
-  import PublisherMark from "./PublisherMark.svelte";
+  import LetterMark from "$lib/shared/components/LetterMark.svelte";
   import PublisherPage from "./PublisherPage.svelte";
   import SearchField from "./SearchField.svelte";
   import { filterPublishers, publisherKinds, PUBLISHERS } from "../domain/publishers.js";
@@ -65,7 +65,7 @@
       <ul>
         {#each section.rows as one (one.id)}
           <li>
-            <PublisherMark publisher={one} />
+            <LetterMark name={one.name} seed={one.id} size={36} round={one.kind === "person"} />
             <div class="body">
               <button type="button" class="name" onclick={() => onChoose(one.id)}>{one.name}</button>
               <p>{$locale === "zh" ? one.zh : one.en}</p>

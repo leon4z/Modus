@@ -87,6 +87,14 @@
     transform: translateY(-4px);
   }
 
+  .tooltip-host:is([data-placement="top-start"], [data-placement="top-end"]) .tooltip-bubble {
+    bottom: calc(100% + 6px);
+    transform: translateY(4px);
+  }
+
+  .tooltip-host[data-placement="top-start"] .tooltip-bubble { left: 0; }
+  .tooltip-host[data-placement="top-end"] .tooltip-bubble { right: 0; }
+
   .tooltip-host[data-placement="left"] .tooltip-bubble {
     right: calc(100% + 6px);
     top: 50%;
@@ -119,6 +127,10 @@
     transform: translateY(0);
   }
 
+  .tooltip-host:is([data-placement="top-start"], [data-placement="top-end"]):is(:hover, :focus-within) .tooltip-bubble {
+    transform: translateY(0);
+  }
+
   .tooltip-host[data-placement="left"]:hover .tooltip-bubble,
   .tooltip-host[data-placement="left"]:focus-within .tooltip-bubble {
     transform: translateY(-50%) translateX(0);
@@ -139,7 +151,7 @@
     opacity: 0;
   }
   .tooltip-host.skill-tip:has(:focus-visible) .tooltip-bubble,
-  :global(.base-card:focus-visible .card-indicators) .tooltip-host.skill-tip .tooltip-bubble {
+  :global(.item-card:has(.name:focus-visible) .end) .tooltip-host.skill-tip .tooltip-bubble {
     opacity: 1;
     transition-delay: 0ms;
   }

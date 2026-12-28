@@ -82,6 +82,10 @@ function createDeferred() {
   return { promise, resolve, reject };
 }
 
+async function findCard(name) {
+  return (await screen.findByRole("button", { name })).closest("li");
+}
+
 describe("SkillsModule local-source behavior", () => {
   beforeEach(() => {
     locale.set("en");
@@ -128,7 +132,7 @@ describe("SkillsModule local-source behavior", () => {
     render(SkillsModule);
 
     expect(await screen.findAllByText("orca-computer-use")).toHaveLength(2);
-    expect(screen.getByText("Folder: computer-use")).toBeInTheDocument();
+    expect(screen.getByText("Folder: computer-use · Codex")).toBeInTheDocument();
     expect(screen.queryAllByText(/^Folder:/)).toHaveLength(1);
   });
 
@@ -142,7 +146,8 @@ describe("SkillsModule local-source behavior", () => {
     render(SkillsModule);
     await screen.findByRole("button", { name: /demo/ });
     await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
-    const card = await screen.findByRole("button", { name: /demo Installed separately · Reads shared folder/ });
+    await screen.findByRole("img", { name: "Installed separately · Reads shared folder" });
+    const card = await findCard("demo");
     expect([...card.querySelectorAll("[data-mode]")].map(node => node.dataset.mode)).toEqual(["local", "direct"]);
   });
 
@@ -159,13 +164,15 @@ describe("SkillsModule local-source behavior", () => {
     render(SkillsModule);
     await screen.findByRole("button", { name: /zebra/ });
     await fireEvent.click(screen.getByRole("button", { name: /^Shared/ }));
-    const unused = await screen.findByRole("button", { name: /apple.*Unused/ });
-    const used = screen.getByRole("button", { name: /zebra/ });
+    const unused = await findCard("apple");
+    const used = await findCard("zebra");
+    expect(unused).toHaveTextContent("Unused");
+    expect(used).not.toHaveTextContent("Unused");
     expect(unused.compareDocumentPosition(used)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(used.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^1 agents · 1 reading shared folder · 0 symlinked\n/);
   });
 
-  it("keeps differences next to the title and the description below the tool icons", async () => {
+  it("says at the bottom of a card that its sources differ, next to the tool icons", async () => {
     const sources = ["one", "two"].map(name => ({
       path: "/" + name, status: "variant_installed_copy", path_origin: "tool", content_hash: name,
     }));
@@ -174,12 +181,10 @@ describe("SkillsModule local-source behavior", () => {
       tool_statuses: [{ ...sources[0], tool_id: "codex", sources }],
     }] });
     render(SkillsModule);
-    const card = await screen.findByRole("button", { name: /compare-demo/ });
-    const heading = card.querySelector(".card-heading");
-    expect(heading.querySelector('[data-mode="different"]')).toBeInTheDocument();
-    expect(heading.querySelector(".card-indicators [data-mode]")).toBeNull();
-    expect(heading.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^2 sources · 1 agents\n/);
-    expect(heading.nextElementSibling).toHaveTextContent("Full width description");
+    const card = await findCard("compare-demo");
+    expect(card).toHaveTextContent("Full width description");
+    expect(card.querySelector(".foot")).toHaveTextContent("Different content");
+    expect(card.querySelector(".tool-icon-stack").getAttribute("aria-label")).toMatch(/^2 sources · 1 agents\n/);
   });
 
   it("shows retained single-skill flow without update or batch entry points", async () => {
@@ -334,8 +339,8 @@ describe("SkillsModule local-source behavior", () => {
       expect(screen.getByRole("button", { name: /Cursor Skill/ })).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: /Disabled Tool Only/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Cursor Skill/ })).toHaveTextContent("Cursor");
-    expect(screen.getByRole("button", { name: /Cursor Skill/ })).not.toHaveTextContent("Codex");
+    expect(await findCard(/Cursor Skill/)).toHaveTextContent("Cursor");
+    expect(await findCard(/Cursor Skill/)).not.toHaveTextContent("Codex");
   });
 
   it("uses the current managed source path for same-name stale inventory entries", async () => {
@@ -361,8 +366,7 @@ describe("SkillsModule local-source behavior", () => {
 
     render(SkillsModule);
 
-    const card = await screen.findByRole("button", { name: /Same Name Skill/ });
-    expect(card).toHaveAccessibleName(/1 source/);
+    const card = await findCard(/Same Name Skill/);
     expect(card.querySelector('[role="tooltip"]')).toHaveTextContent("1 source");
     expect(card).not.toHaveTextContent("Codex");
 
@@ -794,7 +798,7 @@ describe("SkillsModule local-source behavior", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     expect(await screen.findAllByRole("button", { name: "helper" })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "shell" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "generic Reads shared folder" })).toBeVisible();
+    expect(await findCard("generic")).toHaveTextContent("Shared");
   });
 
   it("collapses duplicate tool entries and surfaces same-name source warnings", async () => {

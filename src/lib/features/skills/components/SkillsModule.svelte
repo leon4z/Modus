@@ -7,7 +7,7 @@
   import SkillIndicators from "./SkillIndicators.svelte";
   import ToolIconStack from "$lib/shared/components/ToolIconStack.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
-  import BaseCard from "$lib/shared/components/BaseCard.svelte";
+  import ItemCard from "$lib/shared/components/ItemCard.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
   import SkillViewer from "$lib/features/skills/components/SkillViewer.svelte";
@@ -487,11 +487,14 @@
 
   /**
    * @param {any} targetSkill
-   * @param {string} title
+   * @param {string} text
+   * @param {string} hint
    */
-  function buildToolSkillWarningPayload(targetSkill, title) {
+  function skillWarning(targetSkill, text, hint) {
     return {
-      title,
+      text,
+      hint,
+      warning: true,
       onClick: () => openSkillViewer(targetSkill, "install"),
     };
   }
@@ -500,7 +503,7 @@
   function buildOverviewSkillWarning(skill) {
     const statuses = skill?.tool_statuses || skill?.toolStatuses || [];
     if ([...sharedEntries(skill), ...statuses.flatMap(skillEntries)].some(s => entryMode(s) === "broken")) {
-      return buildToolSkillWarningPayload(skill, $t("skills.card.warning_broken"));
+      return skillWarning(skill, $t("skills.ui.broken"), $t("skills.card.warning_broken"));
     }
     return null;
   }
@@ -518,14 +521,14 @@
     }
     const toolStatus = getOverviewToolStatus(skill, toolId);
     if (hasDuplicateSources(toolStatus)) {
-      return buildToolSkillWarningPayload(overview, $t("skills.card.warning_duplicate_sources"));
+      return skillWarning(overview, $t("skills.ui.multiple"), $t("skills.card.warning_duplicate_sources"));
     }
     const status = normalizeSkillStatus(toolStatus?.status);
     if (skillEntries(toolStatus).some((/** @type {any} */ s) => entryMode(s) === "broken")) {
-      return buildToolSkillWarningPayload(overview, $t("skills.card.warning_broken"));
+      return skillWarning(overview, $t("skills.ui.broken"), $t("skills.card.warning_broken"));
     }
     if (status === "variantDrifted") {
-      return buildToolSkillWarningPayload(overview, $t("skills.card.warning_drifted"));
+      return skillWarning(overview, $t("skills.ui.different"), $t("skills.card.warning_drifted"));
     }
     return null;
   }
@@ -658,11 +661,24 @@
     return repeated;
   });
 
-  /** @param {any} item */
-  function cardNote(item) {
+  /** Where a skill is, or how many it holds. @param {any} item @param {ReturnType<typeof skillSummary>} summary */
+  function cardSource(item, summary) {
     const title = item.display_name || item.name;
     const folder = title !== item.name && repeatedTitles.has(title) ? $t("skills.card.folder", { name: item.name }) : "";
-    return [folder, packageNote(item)].filter(Boolean).join(" · ");
+    const place = summary.shared || item.tool_id === "generic" ? $t("skills.view.common")
+      : skillsTab === "tool" ? currentTool?.name : overviewTools(summary.availableIds).map(tool => tool.name).join(" · ");
+    return [folder, packageNote(item) || place].filter(Boolean).join(" · ");
+  }
+
+  /** What needs attention, or nothing. @param {any} item @param {ReturnType<typeof skillSummary>} summary */
+  function cardNote(item, summary) {
+    const problem = skillsTab === "tool" ? buildToolSkillWarning(item, currentToolId) : skillsTab === "overview" ? buildOverviewSkillWarning(item) : null;
+    if (problem) return problem;
+    const issue = skillsTab === "tool" && ["broken", "unknown"].find(mode => summary.modes.has(mode));
+    if (issue) return skillWarning(item, $t("skills.ui." + issue), $t("skills.hint." + issue));
+    if (skillsTab !== "common" && summary.different) return { text: $t("skills.ui.different"), hint: $t("skills.hint.different"), warning: true };
+    if (skillsTab === "common" ? !summary.used : skillsTab === "overview" && !summary.available && !summary.issue) return { text: $t("skills.ui.unused") };
+    return null;
   }
 
   let skillListFilterQuery = $derived(searchOpen && !viewingSkill ? globalSearchQuery.trim().toLowerCase() : "");
@@ -730,6 +746,32 @@
   if (searchOpen) { searchOpen = false; globalSearchQuery = ""; return; }
 }} />
 
+{#snippet skillCard(/** @type {any} */ item)}
+  {@const summary = skillSummary(item, skillsTab === "tool" ? currentToolId || "" : "")}
+  {@const ids = skillsTab === "common" ? summary.usedIds : summary.availableIds}
+  {#snippet icons()}
+    {#if skillsTab === "tool"}
+      <SkillIndicators view="tool" shared={item.tool_id === "generic"} info={summary} />
+    {:else}
+      <ToolIconStack
+        tools={overviewTools(ids)}
+        hint={skillsTab === "common"
+          ? $t("skills.ui.usage", { count: summary.used, direct: summary.readers, links: summary.links })
+          : $t("skills.ui.summary", { sources: summary.count, count: summary.available })}
+      />
+    {/if}
+  {/snippet}
+  <ItemCard
+    name={item.display_name || item.name}
+    seed={item.name}
+    by={cardSource(item, summary)}
+    text={item.description || ""}
+    note={cardNote(item, summary)}
+    end={skillsTab === "tool" || ids.length ? icons : undefined}
+    onOpen={() => openSkillViewer(item)}
+  />
+{/snippet}
+
 <div class="view-panel skill-status-colors">
   <div class="view-fixed-header">
     <div
@@ -745,14 +787,14 @@
           class:active={skillsTab === "overview"}
           aria-current={skillsTab === "overview" ? "page" : undefined}
           onclick={() => { setSkillsTab("overview"); }}
-        >{$t("skills.view.all")}<span class="skill-count" aria-hidden="true">{skillsOverview.length}</span></button>
+        >{$t("skills.view.all")}</button>
         <button
           type="button"
           class="content-tab"
           class:active={skillsTab === "common"}
           aria-current={skillsTab === "common" ? "page" : undefined}
           onclick={() => { setSkillsTab("common"); }}
-        >{$t("skills.view.common")}<span class="skill-count" aria-hidden="true">{genericSkills.length}</span></button>
+        >{$t("skills.view.common")}</button>
         <button
           type="button"
           class="content-tab"
@@ -856,30 +898,9 @@
       {:else if filteredSkillsOverview.length === 0}
         <div class="empty">{$t("module_search.empty_scope", { scope: $t("module_search.scope_skill_list") })}</div>
       {:else}
-        <div class="item-list">
-          {#each filteredSkillsOverview as item}
-            {@const summary = skillSummary(item)}
-            <BaseCard compact
-              showIcon={false}
-              title={item.display_name || item.name}
-              description={item.description || ""}
-              note={cardNote(item)}
-              warning={buildOverviewSkillWarning(item)}
-              onclick={() => openSkillViewer(item)}
-            >
-              {#snippet titleMarker()}
-                {#if summary.different}<SkillIndicators view="marker" mode="different" />{/if}
-              {/snippet}
-              {#snippet indicators()}
-                <ToolIconStack
-                  tools={overviewTools(summary.availableIds)}
-                  hint={$t("skills.ui.summary", { sources: summary.count, count: summary.available })}
-                  empty={summary.issue ? "" : $t("skills.ui.unused")}
-                />
-              {/snippet}
-            </BaseCard>
-          {/each}
-        </div>
+        <ul class="card-grid">
+          {#each filteredSkillsOverview as item}{@render skillCard(item)}{/each}
+        </ul>
       {/if}
 
     {:else if skillsTab === "common"}
@@ -888,26 +909,9 @@
       {:else if filteredGenericSkills.length === 0}
         <div class="empty">{$t("module_search.empty_scope", { scope: $t("module_search.scope_skill_list") })}</div>
       {:else}
-        <div class="item-list">
-          {#each filteredGenericSkills as skill}
-            {@const summary = skillSummary(skill)}
-            <BaseCard compact
-              showIcon={false}
-              title={skill.display_name || skill.name}
-              description={skill.description || ""}
-              note={cardNote(skill)}
-              onclick={() => openSkillViewer(skill)}
-            >
-              {#snippet indicators()}
-                <ToolIconStack
-                  tools={overviewTools(summary.usedIds)}
-                  hint={summary.used ? $t("skills.ui.usage", { count: summary.used, direct: summary.readers, links: summary.links }) : ""}
-                  empty={$t("skills.ui.unused")}
-                />
-              {/snippet}
-            </BaseCard>
-          {/each}
-        </div>
+        <ul class="card-grid">
+          {#each filteredGenericSkills as item}{@render skillCard(item)}{/each}
+        </ul>
       {/if}
 
     {:else}
@@ -920,27 +924,9 @@
       {:else if filteredToolSkillsForDisplay.length === 0}
         <div class="empty">{$t("module_search.empty_scope", { scope: $t("module_search.scope_skill_list") })}</div>
       {:else}
-        <div class="item-list">
-          {#each filteredToolSkillsForDisplay as skill}
-            {@const summary = skillSummary(skill, currentToolId || "")}
-            {@const issue = summary.modes.has("broken") ? "broken" : summary.modes.has("unknown") ? "unknown" : null}
-            <BaseCard compact
-              showIcon={false}
-              title={skill.display_name || skill.name}
-              description={skill.description || ""}
-              note={cardNote(skill)}
-              warning={buildToolSkillWarning(skill, currentToolId) ?? (issue ? buildToolSkillWarningPayload(skill, $t("skills.hint." + issue)) : null)}
-              onclick={() => openSkillViewer(skill)}
-            >
-              {#snippet titleMarker()}
-                {#if summary.different}<SkillIndicators view="marker" mode="different" />{/if}
-              {/snippet}
-              {#snippet indicators()}
-                <SkillIndicators view="tool" shared={skill.tool_id === "generic"} info={summary} />
-              {/snippet}
-            </BaseCard>
-          {/each}
-        </div>
+        <ul class="card-grid">
+          {#each filteredToolSkillsForDisplay as item}{@render skillCard(item)}{/each}
+        </ul>
       {/if}
     {/if}
   </div>
@@ -990,16 +976,12 @@
 {/if}
 
 <style>
-  .skills-scroll-content :global(.card-warning) { color: var(--skill-red); }
-  .skills-scroll-content :global(.card-warning.clickable:hover) { background: color-mix(in srgb, var(--skill-red) 12%, transparent); }
-
   .add-overlay { position:fixed; inset:0; z-index:1100; background: var(--overlay-bg); display:grid; place-items:center }
   .add-overlay section { width:min(440px,90vw); max-height:70vh; overflow:auto; background: var(--bg-modal); padding:18px; border-radius: var(--radius-window); display:grid; gap:6px; font-size:13px; box-shadow: var(--shadow-modal); }
   .add-overlay header { display:flex; justify-content:space-between; align-items:center; font-weight:600 }
   .add-overlay button { background:none; text-align:left; border:none; color:inherit; border-radius:8px; padding:9px; cursor:pointer; font:inherit }
   .add-overlay button:hover { background:var(--bg-subtle) }
   .add-overlay small { display:block; color:var(--color-text-muted); margin-top:4px; overflow-wrap:anywhere }
-  .skill-count { font-size: 11px; opacity: .65; font-variant-numeric: tabular-nums; }
   .skill-actions { display: flex; position: relative; align-items: center; gap: 4px; }
   .skill-actions .refresh-btn.filtering,
   .skill-actions .refresh-btn.filtering:hover:not(:disabled) { border: 2px solid transparent; background: var(--accent) padding-box; color: var(--accent-contrast); opacity: 1; }

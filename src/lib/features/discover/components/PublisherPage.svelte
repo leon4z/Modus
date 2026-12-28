@@ -5,7 +5,7 @@
   import CatalogCards from "./CatalogCards.svelte";
   import KitDialog from "./KitDialog.svelte";
   import Notice from "./Notice.svelte";
-  import PublisherMark from "./PublisherMark.svelte";
+  import LetterMark from "$lib/shared/components/LetterMark.svelte";
   import { skillRow } from "../domain/catalog.js";
   import { openInBrowser } from "../domain/openInBrowser.js";
   import { publisherServers, publisherSkills } from "../domain/publishers.js";
@@ -33,7 +33,7 @@
 <button type="button" class="back" onclick={onLeave}><ArrowLeft size={14} strokeWidth={1.8} />{$t("discover.back")}</button>
 
 <header>
-  <PublisherMark {publisher} large />
+  <LetterMark name={publisher.name} seed={publisher.id} size={56} round={publisher.kind === "person"} />
   <div class="about">
     <h3>{publisher.name}</h3>
     <span class="muted">{$t(`discover.publisher.one_${publisher.kind}`)} · {publisher.handle}</span>

@@ -23,7 +23,7 @@
 </script>
 
 {#if hint}
-  <Tooltip class="skill-tip" label={hint} placement={view === "manage" || view === "marker" ? "right" : "left"} maxWidth="320px">
+  <Tooltip class="skill-tip" label={hint} placement={view === "manage" ? "right" : "top-end"} maxWidth={view === "manage" ? "320px" : "200px"}>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Standalone status tips need keyboard focus. Cards use their parent button.) -->
     <span class="indicators" class:tool={view === "tool"} role="img" aria-label={view === "tool" ? modes.map(key => $t("skills.ui." + key)).join(" · ") : hint} tabindex={view === "manage" ? 0 : undefined}>
       {#each modes as key}

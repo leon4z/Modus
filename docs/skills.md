@@ -6,6 +6,8 @@ Create and manage local Skills in the shared folder or in a supported tool’s o
 
 The shared Skill directory is `~/.agents/skills/`. This is a commonly used user-level Agent Skills directory for Skills that can be reused across compatible local AI coding tools.
 
+Each Skill is a card with its source, its description and the icons of the agents that can use it. Text at the bottom left points out something to check, such as a broken link or sources with different content.
+
 Hover over the icons on a Skill card or focus the card with the keyboard to see source counts, tool usage or installation details. In Manage, the eye opens a source and the folder reveals it in Finder.
 
 ## Product Functions

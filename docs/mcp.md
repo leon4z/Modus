@@ -8,8 +8,8 @@ The module is focused on configuration text. It shows what Modus can read from l
 
 - Shows user-level or global MCP configuration sources for supported tools.
 - Lists MCP server entries that can be parsed from those sources.
-- Displays source path, format, and availability state.
-- Opens a single MCP entry's configuration fragment.
+- Shows on each card whether a server is online or runs on this Mac, its host or program, and the agents that have it.
+- Opens a single MCP entry's configuration fragment in a window over the list, with its file path. Switch between the agents that have it at the top.
 - Supports search inside the opened fragment.
 - Saves writable MCP fragments with validation and backup while preserving unrelated configuration.
 - Removes an entry after confirmation, with a backup of the file.
@@ -26,7 +26,7 @@ The module is focused on configuration text. It shows what Modus can read from l
 
 ## What Modus Shows
 
-MCP entries are parsed from local configuration files. When clients use different files, look for the [client label](./settings.md#tool-management) beside the source. Servers with the same name in different files or sections have separate entries. Modus may show names, formats, transport fields, and other non-secret summary information.
+MCP entries are parsed from local configuration files. When clients use different files, look for the [client label](./settings.md#tool-management) with the source. Servers with the same name in different files or sections have separate entries. The card then names the source. Modus may show names, transport types, and other non-secret summary information.
 
 The detailed editor shows the selected configuration fragment so the user can inspect or change the text. Values that already exist in the user's local configuration can be visible in the editor because the user opened that file-backed fragment intentionally.
 

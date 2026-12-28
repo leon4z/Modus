@@ -1,9 +1,12 @@
 <script>
-  import { ArrowLeft, ChevronDown, ChevronUp, Pencil, RefreshCw, Search, Trash2, X } from "lucide-svelte";
+  import { Pencil, PlugZap, RefreshCw, Search, X } from "lucide-svelte";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import { requestedServer } from "$lib/features/mcp/stores/requestedServer.js";
-  import FileViewerShell from "$lib/shared/components/FileViewerShell.svelte";
+  import ContentSearch from "$lib/shared/components/ContentSearch.svelte";
+  import DetailDialog from "$lib/shared/components/DetailDialog.svelte";
+  import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
+  import ItemCard from "$lib/shared/components/ItemCard.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
   import { activeToolId, clientSourceLabels, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
@@ -14,7 +17,6 @@
     saveMcpServerConfigFragment,
   } from "$lib/features/mcp/api/mcp.js";
   import { buildMcpEntries, buildMcpOverview, mcpServerAddress, removalErrorKey } from "$lib/features/mcp/domain/mcpOverview.js";
-  import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ToolIconStack from "$lib/shared/components/ToolIconStack.svelte";
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
@@ -32,7 +34,6 @@
     trackModulePerformanceRequest,
     updateModulePerformanceSummary,
   } from "$lib/shared/diagnostics/modulePerformance.js";
-  import { countCurrentContentMatches, stepCurrentContentMatchIndex } from "$lib/shared/utils/currentContentSearch.js";
 
   let {
     searchOpen = $bindable(false),
@@ -49,6 +50,8 @@
   let loadingContent = $state(false);
   let saving = $state(false);
   let isRefreshing = $state(false);
+  let listError = $state("");
+  /** About the open entry. */
   let error = $state("");
   let success = $state("");
   let backupPath = $state("");
@@ -67,9 +70,9 @@
   /** @type {any} */
   let confirmDialog = $state();
   let mcpSearchInput = $state(/** @type {HTMLInputElement | undefined} */ (undefined));
-  let currentContentSearchMatchIndex = $state(0);
-  let currentContentSearchVersion = $state(0);
-  let currentContentSearchKey = $state("");
+  /** @type {any} */
+  let contentSearch = $state(null);
+  let found = $state({ query: "", index: 0, version: 0 });
 
   let overview = $derived(buildMcpOverview(overviewSources || []));
   let filteredServices = $derived(overview.services.filter((service) => !mcpListFilterQuery
@@ -99,23 +102,14 @@
     ["trae", "trae-cn"].includes(viewToolId)
       && sources.some((/** @type {any} */ source) => source.exists && ["mcpServers", "servers"].includes(source.label))
   );
+  let severalSources = $derived(new Set(entries.map(entrySourceName)).size > 1);
   let emptyState = $derived(emptyStateFromSources(sources));
   let isDirty = $derived(String(draftContent ?? "") !== String(openedContent ?? ""));
-  let lineCount = $derived(String(draftContent ?? "").split("\n").length);
-  let selectedEntryId = $derived(selectedEntry ? `${selectedEntry.toolId}:${selectedEntry.sourceId}:${selectedEntry.server?.name || selectedEntry.label || ""}` : "");
-  let mcpListFilterQuery = $derived(searchOpen && !selectedEntry ? globalSearchQuery.trim().toLowerCase() : "");
+  let mcpListFilterQuery = $derived(searchOpen ? globalSearchQuery.trim().toLowerCase() : "");
   let filteredEntries = $derived.by(() => {
     if (!mcpListFilterQuery) return entries;
     return entries.filter((/** @type {any} */ entry) => mcpEntrySearchText(entry).includes(mcpListFilterQuery));
   });
-  let activeMcpExternalSearchQuery = $derived(
-    searchOpen && selectedEntryId && Boolean(globalSearchQuery.trim()) ? globalSearchQuery.trim() : ""
-  );
-  let currentContentSearchMatchCount = $derived(
-    countCurrentContentMatches(draftContent, activeMcpExternalSearchQuery)
-  );
-  let showCurrentContentSearchControls = $derived(Boolean(activeMcpExternalSearchQuery && selectedEntryId));
-
   $effect(() => (isDirty ? holdUnsavedChanges() : undefined));
 
   $effect(() => {
@@ -153,19 +147,6 @@
     }
   });
 
-  $effect(() => {
-    const key = `${selectedEntryId}\u0000${activeMcpExternalSearchQuery}\u0000${String(draftContent ?? "")}`;
-    if (!activeMcpExternalSearchQuery) {
-      currentContentSearchKey = "";
-      currentContentSearchMatchIndex = 0;
-      return;
-    }
-    if (key === currentContentSearchKey) return;
-    currentContentSearchKey = key;
-    currentContentSearchMatchIndex = 0;
-    if (currentContentSearchMatchCount > 0) currentContentSearchVersion += 1;
-  });
-
   /** @param {any[]} sourceList @param {string} toolId */
   function entriesOf(sourceList, toolId) {
     return buildMcpEntries(sourceList, toolId, mcpTools.find((/** @type {any} */ tool) => tool.id === toolId)?.capabilities);
@@ -187,7 +168,7 @@
     const generation = ++overviewGeneration;
     const run = options.run || startMcpRun(options.reason || "entry");
     loadingList = true;
-    error = "";
+    listError = "";
     const next = await trackModulePerformanceRequest(run, "mcp-overview-list", () => Promise.all(
       mcpTools.map(async (/** @type {any} */ tool) => {
         try {
@@ -244,7 +225,7 @@
   async function loadSources(toolId, options = {}) {
     const run = options.run || startMcpRun(options.reason || "entry");
     loadingList = true;
-    error = "";
+    listError = "";
     success = "";
     backupPath = "";
     try {
@@ -257,7 +238,7 @@
       }
     } catch (/** @type {any} */ e) {
       toolSources = [];
-      error = String(e);
+      listError = String(e);
       if (options.run && run) run.status = "partial";
       markModulePerformance(run, "mcp-list-failed", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       if (!options.run) finishAndRecordModulePerformanceRun(run, "failed");
@@ -295,7 +276,6 @@
    */
   /** @param {any} entry @param {boolean} [editAfterOpen] @param {any} [runOverride] */
   async function openEntry(entry, editAfterOpen = false, runOverride = null) {
-    const openedFromList = !selectedEntry;
     const generation = ++openGeneration;
     const run = runOverride || startMcpRun("open-entry");
     selectedEntry = entry;
@@ -305,10 +285,6 @@
     error = "";
     success = "";
     backupPath = "";
-    if (openedFromList && searchOpen) {
-      searchOpen = false;
-      globalSearchQuery = "";
-    }
     if (!canOpenEntry(entry)) {
       markModulePerformance(run, "mcp-entry-unavailable", { role: MODULE_PERFORMANCE_ROLE_BACKGROUND_COMPLETE });
       if (!runOverride) finishAndRecordModulePerformanceRun(run, "partial");
@@ -365,13 +341,11 @@
     backupPath = "";
   }
 
-  async function backToList() {
-    if (await confirmDiscard(isDirty)) closeEntry();
-  }
-
-  /** @param {"overview" | "tool"} next */
-  async function switchView(next) {
-    if (next !== view && await confirmDiscard(isDirty)) setView(next);
+  async function leaveEntry() {
+    if (saving || !(await confirmDiscard(isDirty))) return;
+    // An entry that could not be read may be gone from the file.
+    if (selectedEntry?.readError || !selectedEntry?.exists) void handleRefresh();
+    else closeEntry();
   }
 
   function startEdit() {
@@ -474,44 +448,9 @@
     }
   }
 
-  /** @param {string} format */
-  function formatLabel(format) {
-    const key = `config.panel.format_${format || "unknown"}`;
-    const label = $t(key);
-    return label === key ? String(format || "unknown").toUpperCase() : label;
-  }
-
-  /** @param {any} source */
-  function sourceStatusLabel(source) {
-    if ((source.state === "loaded" || source.state === "empty") && source.server_count === 0) return $t("mcp.panel.status_empty");
-    if (source.state === "loaded") return $t("mcp.panel.status_loaded");
-    if (source.state === "empty") return $t("mcp.panel.status_empty");
-    if (source.state === "missing") return $t("mcp.panel.status_missing");
-    if (source.state === "unreadable") return $t("mcp.panel.status_unreadable");
-    if (source.state === "malformed") return $t("mcp.panel.status_malformed");
-    if (source.state === "unknown") return $t("mcp.panel.status_unknown");
-    if (source.state === "unsupported") return $t("mcp.panel.status_unsupported");
-    return $t("mcp.panel.status_error");
-  }
-
-  /** @param {any} entry */
-  function entryDescription(entry) {
-    if (entry.kind !== "server") {
-      return sourceStatusLabel(entry);
-    }
-    const parts = [...new Set([entry.server.server_type || "stdio", mcpServerAddress(entry.server)])];
-    if (entry.server.env_keys?.length) {
-      parts.push($t("mcp.panel.env_count", { count: entry.server.env_keys.length }));
-    }
-    return parts.join(" · ");
-  }
-
-  /** @param {any} entry */
-  function entryMeta(entry) {
-    if (entry.kind !== "server") {
-      return [sourceStatusLabel(entry)].filter(Boolean).join(" · ");
-    }
-    return $t("mcp.panel.entry_source", { label: entrySourceName(entry) });
+  /** Whether the server is reached over the network or started here. @param {any[]} items */
+  function entryKind(items) {
+    return [...new Set(items.map((entry) => $t(entry.server.url ? "discover.server.tag.online" : "discover.server.tag.local")))].join(" · ");
   }
 
   /** @param {any} entry */
@@ -569,33 +508,22 @@
   }
 
   /** @param {string} toolId */
-  async function selectTool(toolId) {
-    if (toolId === currentToolId || !(await confirmDiscard(isDirty))) return;
+  function selectTool(toolId) {
     $activeToolId = toolId;
   }
 
   export function focusModuleSearch() {
+    if (selectedEntry) return contentSearch?.focus();
     searchOpen = true;
     setTimeout(() => mcpSearchInput?.focus(), 0);
-  }
-
-  /** @param {"next" | "previous"} direction */
-  function moveCurrentContentSearch(direction) {
-    if (currentContentSearchMatchCount <= 0) return;
-    currentContentSearchMatchIndex = stepCurrentContentMatchIndex(
-      currentContentSearchMatchIndex,
-      currentContentSearchMatchCount,
-      direction,
-    );
-    currentContentSearchVersion += 1;
   }
 
   /** @param {any} entry */
   function mcpEntrySearchText(entry) {
     return [
       entry.label,
-      entryDescription(entry),
-      entryMeta(entry),
+      entryKind([entry]),
+      entrySourceName(entry),
       entry.path,
       entry.format,
       entry.server?.server_type,
@@ -608,7 +536,7 @@
 </script>
 
 <svelte:window onkeydown={(e) => {
-  if (e.key !== "Escape") return;
+  if (e.key !== "Escape" || selectedEntry) return;
   if (searchOpen) { searchOpen = false; globalSearchQuery = ""; }
 }} />
 
@@ -628,7 +556,7 @@
             class:active={view === tab}
             aria-current={view === tab ? "page" : undefined}
             disabled={saving}
-            onclick={() => switchView(/** @type {"overview" | "tool"} */ (tab))}
+            onclick={() => setView(/** @type {"overview" | "tool"} */ (tab))}
           >{$t(tab === "overview" ? "skills.view.all" : "rules.tab.tool")}</button>
         {/each}
       </div>
@@ -641,30 +569,9 @@
                 bind:this={mcpSearchInput}
                 class="search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                 type="text"
-                placeholder={selectedEntryId ? $t("file_workspace_search.placeholder_current_content") : $t("module_search.placeholder_mcp")}
+                placeholder={$t("module_search.placeholder_mcp")}
                 bind:value={globalSearchQuery}
               />
-              {#if showCurrentContentSearchControls}
-                <span class="search-match-count">
-                  {currentContentSearchMatchCount > 0 ? `${currentContentSearchMatchIndex + 1}/${currentContentSearchMatchCount}` : "0/0"}
-                </span>
-                <button
-                  class="icon-btn-tiny search-nav-btn"
-                  onclick={() => moveCurrentContentSearch("previous")}
-                  disabled={currentContentSearchMatchCount <= 0}
-                  aria-label={$t("editor.search.previous")}
-                >
-                  <ChevronUp size={13} strokeWidth={1.8} />
-                </button>
-                <button
-                  class="icon-btn-tiny search-nav-btn"
-                  onclick={() => moveCurrentContentSearch("next")}
-                  disabled={currentContentSearchMatchCount <= 0}
-                  aria-label={$t("editor.search.next")}
-                >
-                  <ChevronDown size={13} strokeWidth={1.8} />
-                </button>
-              {/if}
               <button class="icon-btn-tiny" onclick={() => { searchOpen = false; globalSearchQuery = ""; }} aria-label={$t("global.search.close")}>
                 <X size={13} />
               </button>
@@ -693,17 +600,7 @@
     </div>
   </div>
 
-  {#if view === "overview" && serviceOptions.length > 0}
-    <div class="view-pinned-toolbar">
-      <ProtectedToolSelector
-        tools={serviceOptions}
-        activeToolId={selectedEntry?.id}
-        ariaLabel={$t("mcp.overview.configured")}
-        disabled={saving}
-        onSelect={selectServiceEntry}
-      />
-    </div>
-  {:else if view === "tool" && mcpTools.length > 0}
+  {#if view === "tool" && mcpTools.length > 0}
     <div class="view-pinned-toolbar">
       <ProtectedToolSelector
         tools={mcpTools}
@@ -715,7 +612,7 @@
     </div>
   {/if}
 
-  <div class="view-scroll-content mcp-scroll" class:mcp-overview={view === "overview" && !selectedEntry}>
+  <div class="view-scroll-content">
     <ModulePerformanceBar moduleId="mcp" />
 
     {#if view === "tool" && currentToolId === "opencode" && sources.filter((/** @type {any} */ item) => item.exists).length > 1}
@@ -724,104 +621,10 @@
     {#if traeSections && entries.length}
       <div class="backup-note">{$t("mcp.panel.trae_sections")}</div>
     {/if}
-    {#if selectedEntry && error}<div class="error">{error}</div>{/if}
-    {#if success}<div class="success">{success}</div>{/if}
-    {#if backupPath}<div class="backup-note">{$t("mcp.panel.backup_saved")}: {backupPath}</div>{/if}
+    {#if !selectedEntry}{@render outcome()}{/if}
 
     {#if mcpTools.length === 0}
       <PrimaryState message={$t("mcp.panel.no_managed_tools")} />
-    {:else if selectedEntry}
-      <div class="entry-detail">
-        {#if !selectedEntry.exists || selectedEntry.readError}
-          <button type="button" class="file-viewer-btn" onclick={handleRefresh} disabled={isRefreshing}>
-            <ArrowLeft size={16} strokeWidth={1.8} />
-            {$t("mcp.panel.back_to_list")}
-          </button>
-        {/if}
-        {#if !selectedEntry.exists}
-          <PrimaryState message={$t("mcp.panel.missing")} detail={selectedEntry.message || ""} />
-        {:else if selectedEntry.readError}
-          <PrimaryState message={$t("mcp.panel.unreadable")} />
-        {:else if loadingContent}
-          <PrimaryState message={$t("mcp.panel.loading")} />
-        {:else}
-          <FileViewerShell
-            title={selectedEntry.label}
-            subtitle={traeSections && selectedEntry.sourceId !== "trae-cli-mcp" ? `${selectedEntry.path}#${selectedEntry.sourceLabel}` : selectedEntry.path}
-            filePath={editing || !selectedEntry.exists ? "" : selectedEntry.path}
-            badge={[clientLabels.get(selectedEntry.path), formatLabel(selectedEntry.format)].filter(Boolean).join(" · ")}
-            modeLabel={editing ? $t("mcp.panel.editing") : ""}
-          >
-            {#snippet leading()}
-              <button type="button" class="mcp-viewer-back-btn" aria-label={$t("mcp.panel.back_to_list")} onclick={backToList} disabled={saving}>
-                <ArrowLeft size={16} strokeWidth={1.8} />
-              </button>
-            {/snippet}
-
-            {#snippet actions()}
-              {#if editing && selectedEntry.editable}
-                <span class="file-viewer-inline-status">
-                  {#if isDirty}{$t("mcp.panel.unsaved")} · {/if}{$t("config.panel.lines", { count: lineCount })}
-                </span>
-                <button type="button" class="file-viewer-btn" onclick={cancelEdit} disabled={saving}>
-                  {$t("mcp.panel.cancel")}
-                </button>
-                <button type="button" class="file-viewer-primary-btn" onclick={() => saveEntry(draftContent)} disabled={saving || !isDirty}>
-                  {saving ? $t("mcp.panel.saving") : $t("mcp.panel.save")}
-                </button>
-              {:else}
-                {#if selectedEntry.editable}
-                  <button type="button" class="settings-action-btn" onclick={removeEntry} disabled={saving}>
-                    <Trash2 size={14} strokeWidth={1.8} /> {$t("mcp.panel.remove")}
-                  </button>
-                  <button type="button" class="settings-action-btn" onclick={startEdit} disabled={saving}>
-                    <Pencil size={14} strokeWidth={1.8} /> {$t("mcp.panel.edit")}
-                  </button>
-                {/if}
-              {/if}
-            {/snippet}
-
-            <ContentEditor
-              bind:value={draftContent}
-              originalValue={openedContent}
-              editing={editing && selectedEntry.editable}
-              filename={selectedEntry.path}
-              fill={true}
-              minHeight="0"
-              showModeToggle={false}
-              showActions={false}
-              showFooter={false}
-              framed={false}
-              editLabel={$t("mcp.panel.edit")}
-              cancelLabel={$t("mcp.panel.cancel")}
-              saveLabel={$t("mcp.panel.save")}
-              savingLabel={$t("mcp.panel.saving")}
-              unsavedLabel={$t("mcp.panel.unsaved")}
-              saving={saving}
-              formatLineLabel={(/** @type {number} */ count) => $t("config.panel.lines", { count })}
-              onEdit={startEdit}
-              onCancel={cancelEdit}
-              onSave={saveEntry}
-              externalSearchQuery={activeMcpExternalSearchQuery}
-              externalSearchMatchIndex={currentContentSearchMatchIndex}
-              externalSearchVersion={currentContentSearchVersion}
-            />
-          </FileViewerShell>
-        {/if}
-        {#if selectedService && (selectedService.renamed.length || selectedService.unclear.length)}
-          <dl class="service-gaps">
-            {#if selectedService.renamed.length}
-              <dt>{$t("mcp.overview.renamed")}</dt>
-              <dd>{selectedService.renamed.map(({ tool, alias }) =>
-                $t("mcp.overview.renamed_tool", { tool: tool.name, name: alias })).join(" · ")}</dd>
-            {/if}
-            {#if selectedService.unclear.length}
-              <dt>{$t("mcp.overview.unclear")}</dt>
-              <dd class="unclear">{selectedService.unclear.map((tool) => tool.name).join(" · ")}</dd>
-            {/if}
-          </dl>
-        {/if}
-      </div>
     {:else if view === "overview"}
       {#if !overviewSources}
         <PrimaryState message={$t("mcp.panel.loading")} />
@@ -836,32 +639,23 @@
         {:else if filteredServices.length === 0}
           <PrimaryState message={$t("module_search.empty_scope", { scope: $t("module_search.scope_mcp") })} />
         {:else}
-          <div class="item-list entry-list">
+          <ul class="card-grid">
             {#each filteredServices as service (service.name)}
-              <BaseCard compact
-                showIcon={false}
-                title={service.name}
-                description={service.address}
-                onclick={() => openService(service)}
+              <ItemCard
+                name={service.name}
+                by={entryKind(service.entries)}
+                text={service.address}
+                note={service.sameAddress.length ? { text: $t("mcp.overview.same_address", { names: service.sameAddress.join(" · ") }) } : null}
+                onOpen={() => openService(service)}
               >
-                {#snippet titleMarker()}
-                  {#if service.sameAddress.length}
-                    <span class="same-address">{$t("mcp.overview.same_address", { names: service.sameAddress.join(" · ") })}</span>
-                  {/if}
-                {/snippet}
-                {#snippet indicators()}
-                  <ToolIconStack
-                    tools={service.tools}
-                    hint={$t("mcp.overview.configured")}
-                  />
-                {/snippet}
-              </BaseCard>
+                {#snippet end()}<ToolIconStack tools={service.tools} hint={$t("mcp.overview.configured")} />{/snippet}
+              </ItemCard>
             {/each}
-          </div>
+          </ul>
         {/if}
       {/if}
-    {:else if error}
-      <PrimaryState message={error} tone="error" />
+    {:else if listError}
+      <PrimaryState message={listError} tone="error" />
     {:else if loadingList}
       <PrimaryState message={$t("mcp.panel.loading")} />
     {:else if entries.length === 0}
@@ -872,42 +666,117 @@
       {#each sources.filter((/** @type {any} */ source) => source.has_warnings || (["trae", "trae-cn", "deepseek-harness", "opencode", "pi-agent", "cursor", "qoder", "qoder-cn"].includes(currentToolId || "") && ["malformed", "unreadable", "error"].includes(source.state))) as source (source.id)}
         <div class="backup-note" data-locate={source.path}>{$t("mcp.panel.source_warning", { source: source.label })}</div>
       {/each}
-      <div class="item-list entry-list">
-        {#each filteredEntries as entry}
-          <div class="entry-card" class:disabled={!canOpenEntry(entry)}>
-            <button
-              type="button"
-              class="entry-card-main"
-              onclick={() => openEntry(entry)}
-              disabled={!canOpenEntry(entry)}
-            >
-              <div class="entry-card-body">
-                <div class="entry-card-top">
-                  <span class="entry-card-title">{entry.label}</span>
-                  <span class="entry-chip">{formatLabel(entry.format)}</span>
-                </div>
-                <div class="entry-card-desc">{entryDescription(entry)}</div>
-                <div class="entry-card-meta">{entryMeta(entry)}</div>
-              </div>
-            </button>
-          </div>
+      <ul class="card-grid">
+        {#each filteredEntries as entry (entry.id)}
+          <ItemCard
+            name={entry.label}
+            by={entryKind([entry])}
+            text={mcpServerAddress(entry.server)}
+            note={severalSources ? { text: $t("mcp.panel.entry_source", { label: entrySourceName(entry) }) } : null}
+            disabled={!canOpenEntry(entry)}
+            onOpen={() => openEntry(entry)}
+          />
         {/each}
-      </div>
+      </ul>
     {/if}
   </div>
 </div>
 
-<ConfirmDialog bind:this={confirmDialog} />
+{#snippet outcome()}
+  {#if error}<div class="error" role="alert">{error}</div>{/if}
+  {#if success}<div class="success" role="status">{success}</div>{/if}
+  {#if backupPath}<div class="backup-note">{$t("mcp.panel.backup_saved")}: {backupPath}</div>{/if}
+{/snippet}
+
+{#if selectedEntry}
+  {@const path = traeSections && selectedEntry.sourceId !== "trae-cli-mcp" ? `${selectedEntry.path}#${selectedEntry.sourceLabel}` : selectedEntry.path}
+  {@const readable = selectedEntry.exists && !selectedEntry.readError && !loadingContent}
+  <DetailDialog
+    title={selectedEntry.label}
+    subtitle={[mcpTools.find((/** @type {any} */ tool) => tool.id === selectedEntry.toolId)?.name || selectedEntry.toolId, severalSources ? entrySourceName(selectedEntry) : clientLabels.get(selectedEntry.path)].filter(Boolean).join(" · ")}
+    onClose={leaveEntry}
+  >
+    {#snippet icon()}<PlugZap size={18} strokeWidth={1.8} />{/snippet}
+    {#snippet actions()}
+      {#if readable}
+        <ContentSearch bind:this={contentSearch} bind:target={found} content={draftContent} />
+        {#if editing}
+          {#if isDirty}<span class="unsaved">{$t("mcp.panel.unsaved")}</span>{/if}
+          <button type="button" class="file-viewer-btn" onclick={cancelEdit} disabled={saving}>{$t("mcp.panel.cancel")}</button>
+          <button type="button" class="file-viewer-primary-btn" onclick={() => saveEntry(draftContent)} disabled={saving || !isDirty}>
+            {saving ? $t("mcp.panel.saving") : $t("mcp.panel.save")}
+          </button>
+        {:else}
+          {#if selectedEntry.editable}
+            <button type="button" class="file-viewer-btn" onclick={startEdit} disabled={saving}><Pencil size={14} strokeWidth={1.8} />{$t("mcp.panel.edit")}</button>
+            <button type="button" class="file-viewer-btn" onclick={removeEntry} disabled={saving}>{$t("mcp.panel.remove")}</button>
+          {/if}
+          <FileLocationMenu path={selectedEntry.path} />
+        {/if}
+      {/if}
+    {/snippet}
+    {#if serviceOptions.length > 1}
+      <div class="switch">
+        <ProtectedToolSelector
+          tools={serviceOptions}
+          activeToolId={selectedEntry.id}
+          ariaLabel={$t("mcp.overview.configured")}
+          disabled={saving}
+          onSelect={selectServiceEntry}
+        />
+      </div>
+    {/if}
+    <div class="messages">{@render outcome()}</div>
+    {#if !selectedEntry.exists}
+      <PrimaryState message={$t("mcp.panel.missing")} detail={selectedEntry.message || ""} />
+    {:else if selectedEntry.readError}
+      <PrimaryState message={$t("mcp.panel.unreadable")} />
+    {:else if loadingContent}
+      <PrimaryState message={$t("mcp.panel.loading")} />
+    {:else}
+      <p class="path" title={formatPath(path)}>{formatPath(path)}</p>
+      <div class="content">
+        <ContentEditor
+          bind:value={draftContent}
+          originalValue={openedContent}
+          editing={editing && selectedEntry.editable}
+          filename={selectedEntry.path}
+          ariaLabel={selectedEntry.label}
+          fill={true}
+          minHeight="0"
+          framed={false}
+          showModeToggle={false}
+          showActions={false}
+          showFooter={false}
+          {saving}
+          onSave={saveEntry}
+          externalSearchQuery={found.query}
+          externalSearchMatchIndex={found.index}
+          externalSearchVersion={found.version}
+        />
+      </div>
+    {/if}
+    {#if selectedService && (selectedService.renamed.length || selectedService.unclear.length)}
+      <dl class="service-gaps">
+        {#if selectedService.renamed.length}
+          <dt>{$t("mcp.overview.renamed")}</dt>
+          <dd>{selectedService.renamed.map(({ tool, alias }) =>
+            $t("mcp.overview.renamed_tool", { tool: tool.name, name: alias })).join(" · ")}</dd>
+        {/if}
+        {#if selectedService.unclear.length}
+          <dt>{$t("mcp.overview.unclear")}</dt>
+          <dd class="unclear">{selectedService.unclear.map((tool) => tool.name).join(" · ")}</dd>
+        {/if}
+      </dl>
+    {/if}
+  </DetailDialog>
+{/if}
+
+<ConfirmDialog bind:this={confirmDialog} layer="nested" />
 
 <style>
   .mcp-panel {
     height: 100%;
-  }
-  .mcp-scroll {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
   }
   .error,
   .success,
@@ -931,154 +800,24 @@
     background: var(--bg-group);
     overflow-wrap: anywhere;
   }
-  .entry-list {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  /* The page scrolls here, so tooltips can reach past the list edge. */
-  .mcp-overview {
-    overflow-y: auto;
-  }
-  .mcp-overview .entry-list {
-    flex-shrink: 0;
-    overflow: visible;
-  }
-  .entry-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    width: 100%;
-    padding: 10px 12px;
-    text-align: left;
-    color: var(--color-text-main);
-  }
-  .entry-card-main {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    min-width: 0;
-    flex: 1;
-    padding: 0;
-    text-align: left;
-    color: inherit;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-  }
-  .entry-card:hover:not(.disabled) {
-    background: var(--bg-hover);
-  }
-  .entry-card.disabled {
-    cursor: default;
-    opacity: 0.65;
-  }
-  .entry-card-main:disabled {
-    cursor: default;
-  }
-  .entry-card-body {
-    min-width: 0;
-    flex: 1;
-  }
-  .entry-card-top {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .entry-card-title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--color-text-main);
-  }
-  .entry-chip {
-    flex-shrink: 0;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    color: var(--color-text-muted);
-    background: var(--bg-subtle);
-  }
-  .entry-card-desc {
-    margin-top: 4px;
-    font-size: 11px;
-    color: var(--color-text-muted);
-    overflow-wrap: anywhere;
-  }
-  .entry-card-meta {
-    margin-top: 4px;
-    font-size: 11px;
-    color: var(--color-text-muted);
-    overflow-wrap: anywhere;
-  }
-  .entry-detail {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    flex: 1 1 0;
-  }
-  .same-address {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 11px;
-    color: var(--color-text-muted);
-  }
+  .switch { flex: none; padding: 12px 20px 0; }
+  .messages { flex: none; padding: 12px 20px 0; }
+  .messages:not(:has(*)) { display: none; }
+  .path { flex: none; margin: 0; padding: 12px 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--color-text-muted); }
+  .content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .unsaved { font-size: 12px; color: var(--color-warning); white-space: nowrap; }
   .service-gaps {
     display: grid;
     grid-template-columns: max-content 1fr;
     gap: 6px 14px;
     flex-shrink: 0;
-    margin: 12px 0 0;
-    padding: 0 2px;
+    margin: 0;
+    padding: 12px 20px;
+    border-top: 1px solid var(--border-color);
     font-size: 12px;
     line-height: 1.6;
     color: var(--color-text-muted);
   }
-  .service-gaps dd {
-    margin: 0;
-  }
-  .service-gaps .unclear {
-    color: var(--color-warning);
-  }
-  .entry-detail :global(.file-viewer-titlebar) {
-    padding-left: calc((var(--file-viewer-header-height) - 30px) / 2);
-  }
-  .mcp-viewer-back-btn {
-    width: 30px;
-    height: 30px;
-    flex: 0 0 30px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border: none;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-    box-sizing: border-box;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .mcp-viewer-back-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--color-text-main);
-  }
-  .mcp-viewer-back-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .mcp-viewer-back-btn:disabled {
-    cursor: default;
-    opacity: 0.45;
-  }
-  .file-viewer-inline-status {
-    font-size: 11px;
-    color: var(--color-text-muted);
-    white-space: nowrap;
-  }
+  .service-gaps dd { margin: 0; }
+  .service-gaps .unclear { color: var(--color-warning); }
 </style>

@@ -3,6 +3,7 @@
   import {
     AppWindow, Blocks, BookOpen, Cloud, Code, Database, FileText, ListChecks, Palette, Rocket, Search, ShieldCheck, Users,
   } from "lucide-svelte";
+  import ItemCard from "$lib/shared/components/ItemCard.svelte";
   import { t } from "$lib/shared/i18n/index.js";
 
   /**
@@ -25,38 +26,23 @@
   });
 </script>
 
-<ul>
+<ul class="card-grid">
   {#each rows as row (row.id)}
     {@const Icon = ICONS[row.category] || Blocks}
-    {@const tag = tagOf(row)}
     {@const action = actionOf(row)}
-    <li>
-      <div class="head">
-        <span class="mark" data-category={row.category}><Icon size={17} strokeWidth={1.8} /></span>
-        <div class="titles">
-          <button type="button" class="name" onclick={() => onView(row)}>{row.name}</button>
-          {#if row.publisher && onPublisher}
-            <button type="button" class="by publisher" title={row.by} onclick={() => onPublisher(row.publisher.id)}>{row.publisher.name}</button>
-          {:else}
-            <span class="by">{row.by}</span>
-          {/if}
-        </div>
-      </div>
-      <p>{row.text}</p>
-      <div class="foot">
-        <span class="tag">{tag}</span>
-        {#if action}<button type="button" class="file-viewer-btn" aria-label={action.title} onclick={() => onAction(row)}>{action.label}</button>{/if}
-      </div>
-    </li>
+    <ItemCard name={row.name} by={row.by} text={row.text} note={{ text: tagOf(row) }} onOpen={() => onView(row)} byline={row.publisher && onPublisher ? publisher : undefined} end={action ? button : undefined}>
+      {#snippet mark()}<span class="mark" data-category={row.category}><Icon size={17} strokeWidth={1.8} /></span>{/snippet}
+    </ItemCard>
+    {#snippet publisher()}
+      <button type="button" class="publisher" onclick={() => onPublisher?.(row.publisher.id)}>{row.publisher.name}</button>
+    {/snippet}
+    {#snippet button()}
+      <button type="button" class="file-viewer-btn" aria-label={action?.title} onclick={() => onAction(row)}>{action?.label}</button>
+    {/snippet}
   {/each}
 </ul>
 
 <style>
-  ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-  li { position: relative; display: flex; flex-direction: column; padding: 14px 14px 10px; border-radius: var(--radius-panel); background: var(--bg-group); }
-  li::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--bg-hover); opacity: 0; transition: opacity 0.12s ease; pointer-events: none; }
-  li:hover::before { opacity: 1; }
-  .head { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .mark {
     --tint: #3b82f6; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 9px;
     background: color-mix(in srgb, var(--tint) 15%, transparent); color: color-mix(in srgb, var(--tint) 78%, var(--color-text-main));
@@ -67,18 +53,6 @@
   .mark:is([data-category="deploy"], [data-category="cloud"]) { --tint: #ea7317; }
   .mark:is([data-category="data"], [data-category="database"]) { --tint: #0d9aa8; }
   .mark:is([data-category="workflow"], [data-category="teamwork"], [data-category="work"]) { --tint: #b98500; }
-  .titles { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-  .name, .by { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .name { padding: 0; border: 0; background: transparent; color: var(--color-text-main); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
-  .name::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-panel); }
-  .name:focus-visible { outline: none; }
-  .name:focus-visible::after { box-shadow: var(--focus-ring); }
-  .by, .tag { font-size: 11px; color: var(--color-text-muted); }
-  .publisher { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
+  .publisher { position: relative; z-index: 1; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
   .publisher:hover, .publisher:focus-visible { color: var(--color-text-main); text-decoration: underline; }
-  p { flex: 1; min-height: 38px; margin: 10px 0 8px; font-size: 12px; line-height: 1.6; color: var(--color-text-main);
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
-  .foot button { position: relative; z-index: 1; flex: none; }
-  @media (prefers-reduced-motion: reduce) { li::before { transition: none; } }
 </style>
