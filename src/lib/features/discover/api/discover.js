@@ -74,3 +74,13 @@ export async function getPluginCommand(agent, id, add) {
 export async function changePlugin(agent, id, add, line) {
   return invoke("discover_plugin_change", { agent, id, add, line });
 }
+
+/** The command that installs the agent's command line, or null without Homebrew. @param {string} agent */
+export async function getCliCommand(agent) {
+  return invoke("discover_cli_command", { agent });
+}
+
+/** Another command than `line` does not run. @param {string} agent @param {string} line */
+export async function installCli(agent, line) {
+  return invoke("discover_cli_install", { agent, line });
+}

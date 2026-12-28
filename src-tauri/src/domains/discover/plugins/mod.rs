@@ -4,7 +4,7 @@ mod agents;
 mod content;
 mod markets;
 
-use agents::{Agent, State, LONGEST_RUN};
+use agents::{Agent, State, LONGEST_RUN, LONGEST_SETUP};
 use content::{Content, Files};
 use markets::{List, Market};
 use serde::Serialize;
@@ -513,6 +513,43 @@ pub async fn discover_plugin_change(
     .await
 }
 
+fn setup_line(agent: Agent) -> Option<String> {
+    Some(format!("brew {}", agent.setup()?.join(" ")))
+}
+
+/// The command that installs the agent's command line. `None` without Homebrew.
+#[tauri::command]
+pub async fn discover_cli_command(agent: String) -> Result<Option<String>, String> {
+    let agent = Agent::parse(&agent)?;
+    blocking(move || Ok(agents::homebrew().and_then(|_| setup_line(agent)))).await
+}
+
+#[derive(Serialize)]
+pub struct Setup {
+    ok: bool,
+    output: String,
+}
+
+/// `line` is the command the user agreed to.
+#[tauri::command]
+pub async fn discover_cli_install(agent: String, line: String) -> Result<Setup, String> {
+    let agent = Agent::parse(&agent)?;
+    blocking(move || {
+        let args = agent.setup().ok_or("not_found")?;
+        if setup_line(agent).as_ref() != Some(&line) {
+            return Err("command_changed".into());
+        }
+        if agent.program().is_some() {
+            return Ok(Setup { ok: true, output: String::new() });
+        }
+        let homebrew = agents::homebrew().ok_or("no_program")?;
+        let answer = agents::run(&homebrew, &args, None, LONGEST_SETUP)?;
+        // What counts is that Modus can use it now.
+        Ok(Setup { ok: agent.program().is_some(), output: answer.all })
+    })
+    .await
+}
+
 /// Tells by its id whether Modus can remove a plugin of the agent.
 pub fn removable_plugins(agent: &str) -> impl Fn(&str) -> bool {
     let agent = Agent::parse(agent).ok().filter(|agent| agent.dir().is_ok());
@@ -528,6 +565,17 @@ mod tests {
     fn listed(files: &[(&str, &str)]) -> Files {
         let own = |(path, text): &(&str, &str)| (path.to_string(), text.as_bytes().to_vec());
         files.iter().map(own).collect()
+    }
+
+    #[test]
+    fn only_kiro_gets_its_command_line_from_homebrew() {
+        assert_eq!(setup_line(Agent::Kiro).unwrap(), "brew install --cask kiro-cli");
+        assert_eq!(setup_line(Agent::Grok), None);
+        let run = |agent: &str, line: &str| {
+            tauri::async_runtime::block_on(discover_cli_install(agent.into(), line.into())).err()
+        };
+        assert_eq!(run("kiro", "brew install --cask other").unwrap(), "command_changed");
+        assert_eq!(run("cursor", "brew install --cask grok-build").unwrap(), "not_found");
     }
 
     #[test]

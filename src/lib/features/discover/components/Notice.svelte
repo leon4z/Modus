@@ -1,13 +1,13 @@
 <script>
   // Purpose: One line about a result or a problem inside a window.
-  import { AlertTriangle, CheckCircle2 } from "lucide-svelte";
+  import { AlertTriangle, CheckCircle2, Info } from "lucide-svelte";
 
-  /** @type {{ done?: boolean, children: import("svelte").Snippet, action?: import("svelte").Snippet }} */
-  let { done = false, children, action = undefined } = $props();
+  /** `info` is for what is not a problem. @type {{ done?: boolean, info?: boolean, children: import("svelte").Snippet, action?: import("svelte").Snippet }} */
+  let { done = false, info = false, children, action = undefined } = $props();
 </script>
 
-<div class="notice" class:done role={done ? "status" : "alert"}>
-  {#if done}<CheckCircle2 size={14} strokeWidth={1.8} />{:else}<AlertTriangle size={14} strokeWidth={1.8} />{/if}
+<div class="notice" class:done class:info role={done || info ? "status" : "alert"}>
+  {#if done}<CheckCircle2 size={14} strokeWidth={1.8} />{:else if info}<Info size={14} strokeWidth={1.8} />{:else}<AlertTriangle size={14} strokeWidth={1.8} />{/if}
   <span>{@render children()}</span>
   {@render action?.()}
 </div>
@@ -17,4 +17,5 @@
   span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .notice > :global(svg) { flex: none; color: var(--color-warning); }
   .notice.done > :global(svg) { color: var(--color-success); }
+  .notice.info > :global(svg) { color: var(--color-text-muted); }
 </style>

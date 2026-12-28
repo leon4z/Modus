@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const discover = vi.hoisted(() => ({ searchServers: vi.fn(), cancelOpening: vi.fn(), listPlugins: vi.fn(), getPluginTargets: vi.fn(), inspectPlugin: vi.fn(), getPluginCommand: vi.fn(), readPluginFile: vi.fn(), changePlugin: vi.fn() }));
+const discover = vi.hoisted(() => ({ searchServers: vi.fn(), cancelOpening: vi.fn(), listPlugins: vi.fn(), getPluginTargets: vi.fn(), inspectPlugin: vi.fn(), getPluginCommand: vi.fn(), readPluginFile: vi.fn(), changePlugin: vi.fn(), getCliCommand: vi.fn(), installCli: vi.fn() }));
 const translate = vi.hoisted(() => vi.fn());
 const mcp = vi.hoisted(() => ({ listMcpAddPlaces: vi.fn(), previewMcpServer: vi.fn(), addMcpServer: vi.fn(), isMcpProgramFound: vi.fn() }));
 
@@ -383,8 +383,45 @@ describe("plugins", () => {
     discover.listPlugins.mockResolvedValue({ program: false, plugins: [plugin] });
     render(DiscoverModule);
     await click("Plugins");
-    await screen.findByText(/command line was not found/);
+    await screen.findByText(/which was not found on this Mac/);
     expect(screen.queryByRole("button", { name: "Install guard" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Install command line" })).toBeNull();
+  });
+
+  it("offers the command line only where the desktop app gains from it, and then the plugins", async () => {
+    managedToolIds.set(["cursor", "kiro"]);
+    tools.set([{ id: "cursor", name: "Grok Build", detected: true }, { id: "kiro", name: "Kiro", detected: true }]);
+    discover.listPlugins.mockResolvedValue({ program: false, plugins: [plugin] });
+    discover.getCliCommand.mockResolvedValue("brew install --cask kiro-cli");
+    discover.installCli.mockResolvedValueOnce({ ok: false, output: "curl: (6)" }).mockResolvedValueOnce({ ok: true, output: "" });
+    render(DiscoverModule);
+    await click("Plugins");
+    await screen.findByText(/desktop app does not use them/);
+    expect(screen.queryByRole("button", { name: "Install command line" })).toBeNull();
+    await click("Kiro");
+    await fireEvent.click(await screen.findByRole("button", { name: "Install command line" }));
+    await screen.findByText("brew install --cask kiro-cli");
+    expect(discover.installCli).not.toHaveBeenCalled();
+    await click("Install");
+    await screen.findByText("curl: (6)");
+    discover.listPlugins.mockRejectedValue("offline");
+    await click("Try again");
+    await screen.findByText(/You can install plugins now/);
+    expect(discover.installCli).toHaveBeenLastCalledWith("kiro", "brew install --cask kiro-cli");
+    await click("Done");
+    expect(await screen.findByRole("button", { name: "Install guard" })).toBeInTheDocument();
+  });
+
+  it("points to the website without Homebrew", async () => {
+    managedToolIds.set(["kiro"]);
+    tools.set([{ id: "kiro", name: "Kiro", detected: true }]);
+    discover.listPlugins.mockResolvedValue({ program: false, plugins: [plugin] });
+    discover.getCliCommand.mockResolvedValue(null);
+    render(DiscoverModule);
+    await click("Plugins");
+    await fireEvent.click(await screen.findByRole("button", { name: "Install command line" }));
+    expect(await screen.findByRole("button", { name: "Open instructions" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Install" })).toBeNull();
   });
 
   it("groups the words of all makers and finds by several words", () => {

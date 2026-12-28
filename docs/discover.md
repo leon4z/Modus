@@ -72,7 +72,12 @@ Choose **Install** there or in the list, then:
 2. Check what the plugin contains and the exact commands Modus will run. Hooks run commands by themselves, and installing a plugin that has them means you agree to that.
 3. Install. If one agent fails, Modus shows its answer and you can try that one again.
 
-The agent's own command line does the work, so it has to be installed. To use it in all projects, start a new session.
+The agent's own command line does the work, so it has to be installed. To use the plugin in all projects, start a new session.
+
+If the command line is missing, you can still browse:
+
+- **Kiro**: Its desktop app and command line share their plugins. **Install command line** shows the Homebrew command and runs it after you confirm. Without Homebrew, Modus opens the instructions of Kiro. If a password is needed, the installation stops and you can run the command in a terminal.
+- **Grok Build**: These plugins are only for the command line, `grok`. The desktop app does not use them, so Modus does not offer to install it.
 
 **Uninstall** is in the same places, and on the [Agents](./agents.md) page. Plugins of MiniMax Code can only be uninstalled here, and those of Grok Build, Antigravity and Kiro only on the Agents page. Claude Code and Grok Build keep the data a plugin saved.
 
@@ -80,6 +85,6 @@ Recent versions of Codex install plugins into your ChatGPT account. Modus shows 
 
 ## Privacy
 
-Skill searches are sent to skills.sh, and MCP searches to GitHub. Opening a repository downloads it from GitHub. Opening the Plugins tab or the page of a publisher may download the lists of Claude Code and Codex from GitHub. The other lists and plugins are downloaded from GitHub or from the company behind the agent when you open them. Installing a plugin lets the agent download it. Links you paste are not sent to skills.sh or the MCP directory. Keys you enter are written only to the files you confirm. No account is needed.
+Skill searches are sent to skills.sh, and MCP searches to GitHub. Opening a repository downloads it from GitHub. Opening the Plugins tab or the page of a publisher may download the lists of Claude Code and Codex from GitHub. The other lists and plugins are downloaded from GitHub or from the company behind the agent when you open them. Installing a plugin lets the agent download it, and installing a command line lets Homebrew do so. Links you paste are not sent to skills.sh or the MCP directory. Keys you enter are written only to the files you confirm. No account is needed.
 
 Modus keeps downloaded repositories on your Mac, up to 200 MB, so they open at once next time. It then asks GitHub whether there is a newer version.

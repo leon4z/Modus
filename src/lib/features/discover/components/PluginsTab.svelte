@@ -7,13 +7,14 @@
   import { locale, t } from "$lib/shared/i18n/index.js";
   import CatalogCards from "./CatalogCards.svelte";
   import CategoryChips from "./CategoryChips.svelte";
+  import InstallCliDialog from "./InstallCliDialog.svelte";
   import InstallPluginDialog from "./InstallPluginDialog.svelte";
   import Notice from "./Notice.svelte";
   import PluginDetail from "./PluginDetail.svelte";
   import RemovePluginDialog from "./RemovePluginDialog.svelte";
   import SearchField from "./SearchField.svelte";
   import { listPlugins } from "../api/discover.js";
-  import { filterPlugins, PLUGIN_AGENTS, pluginAgents, pluginErrorKey, pluginGroup, pluginGroups, pluginRow } from "../domain/plugins.js";
+  import { CLI_ONLY, CLI_SETUP, filterPlugins, PLUGIN_AGENTS, pluginAgents, pluginErrorKey, pluginGroup, pluginGroups, pluginRow } from "../domain/plugins.js";
 
   /** @type {{ active: boolean }} */
   let { active } = $props();
@@ -28,6 +29,8 @@
   let errors = $state.raw(/** @type {Record<string, string>} */ ({}));
   /** @type {{ step: "read" | "install" | "remove", agent: string, plugin: any } | null} */
   let opened = $state.raw(null);
+  /** The agent whose command line is about to be installed. */
+  let settingUp = $state("");
   /** @type {HTMLInputElement | undefined} */
   let input = $state();
 
@@ -152,7 +155,14 @@
   </div>
   {#if list}
     {#if list.read_only}<p class="hint">{$t("discover.plugin.read_only", { agent: nameOf(agent) })}</p>
-    {:else if !list.program}<Notice>{$t("discover.plugin.error.no_program", { agent: nameOf(agent) })}</Notice>{/if}
+    {:else if !list.program}
+      <Notice info>
+        {$t(CLI_SETUP[agent] ? "discover.cli.shared" : CLI_ONLY.has(agent) ? "discover.cli.only" : "discover.cli.needed", { agent: nameOf(agent) })}
+        {#snippet action()}
+          {#if CLI_SETUP[agent]}<button type="button" class="file-viewer-btn" onclick={() => (settingUp = agent)}>{$t("discover.cli.install")}</button>{/if}
+        {/snippet}
+      </Notice>
+    {/if}
     <div class="search"><SearchField bind:value={query} bind:input label={$t("discover.plugin.placeholder")} onClear={() => { query = ""; input?.focus(); }} /></div>
     {#if groups.length > 1}<CategoryChips options={groups.map((id) => ({ id, label: $t(`discover.plugin.group.${id}`) }))} bind:value={group} />{/if}
     {#if shown.length}
@@ -168,6 +178,10 @@
   {/if}
   <p class="footnote">{$t("discover.plugin.footnote")}</p>
 </div>
+
+{#if settingUp}
+  <InstallCliDialog agent={settingUp} agentName={nameOf(settingUp)} onClose={() => (settingUp = "")} onInstalled={() => (lists = { ...lists, [settingUp]: { ...lists[settingUp], program: true } })} />
+{/if}
 
 {#if opened}
   {@const { step, agent: id, plugin } = opened}

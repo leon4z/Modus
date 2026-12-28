@@ -1,5 +1,9 @@
 # Modus Changelog
 
+## 1.0.20 - Unreleased
+
+- When the command line of an agent is missing, the Plugins tab in Discover now says what it is needed for. For Kiro, Modus can install it with Homebrew after you confirm, and the desktop app uses the plugins too. For Grok Build, it says that these plugins are only for the command line.
+
 ## 1.0.19 - 2026-12-27
 
 - Discover opens with **Publishers**, 45 people and organizations chosen by Modus. Each has a page with a short introduction, links, and their Skills, MCP servers and plugins, which you can view and install there. On the Skills and MCP tabs, select a publisher's name to open the page.

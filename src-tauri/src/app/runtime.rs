@@ -132,6 +132,8 @@ pub fn run() {
             commands::discover::discover_plugin_read,
             commands::discover::discover_plugin_command,
             commands::discover::discover_plugin_change,
+            commands::discover::discover_cli_command,
+            commands::discover::discover_cli_install,
             commands::discover::discover_refresh,
             commands::discover::discover_skill,
             commands::discover::discover_read,

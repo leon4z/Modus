@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 const CODEX_ACCOUNT: &str = "openai-curated-remote";
 /// The command downloads whole repositories.
 pub const LONGEST_RUN: Duration = Duration::from_secs(300);
+/// Homebrew downloads hundreds of megabytes, and may update itself first.
+pub const LONGEST_SETUP: Duration = Duration::from_secs(1800);
 pub const LONGEST_QUESTION: Duration = Duration::from_secs(15);
 const MOST_OUTPUT: usize = 4000;
 
@@ -143,6 +145,18 @@ impl Agent {
                 .find_map(|folder| zcode_app(&folder.join("ZCode.app/Contents"))),
             _ => None,
         })
+    }
+
+    /// The Homebrew package of the command line, for agents whose app shares its plugins with it.
+    /// The app of Grok Build does not read them, so a download would be of no use there.
+    fn package(self) -> Option<&'static str> {
+        (self == Self::Kiro).then_some("kiro-cli")
+    }
+
+    /// How Homebrew installs the command line.
+    pub fn setup(self) -> Option<Vec<String>> {
+        let package = self.package()?;
+        Some(["install", "--cask", package].map(String::from).into())
     }
 
     /// The lists shown for the agent.
@@ -274,6 +288,16 @@ impl Agent {
         let known = ids.into_iter().map(|id| (id, State::Yes)).collect();
         Ok(Installed { agent: self, known })
     }
+}
+
+/// It gives up instead of asking for a password.
+pub fn homebrew() -> Option<Program> {
+    programs::find("brew").map(|path| Program {
+        path,
+        name: "brew".into(),
+        before: Vec::new(),
+        variable: Some(("NONINTERACTIVE", "1")),
+    })
 }
 
 /// The app runs its own command line without Node.js on this Mac.
@@ -436,6 +460,7 @@ pub fn run(
         .env("PATH", programs::search_path())
         // Nobody could answer a question about a password.
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("SUDO_ASKPASS")
         .env("NO_COLOR", "1")
         // Modus reads the folder chosen in Settings, whatever it was started with.
         .env_remove("CLAUDE_CONFIG_DIR")

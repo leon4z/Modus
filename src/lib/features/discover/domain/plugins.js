@@ -8,6 +8,11 @@ export const PLUGIN_AGENTS = /** @type {Record<string, string>} */ ({
 /** Shown while none of the agents above is in use. */
 const COMMON = ["claude-code", "codex"];
 
+/** Their app has no command line of its own but uses the plugins it installs. `size` is in MB. */
+export const CLI_SETUP = /** @type {Record<string, { size: number, page: string }>} */ ({ kiro: { size: 500, page: "https://kiro.dev/docs/cli/installation/" } });
+/** Their app does not use what their command line installs. */
+export const CLI_ONLY = new Set(["cursor"]);
+
 /** Their command can keep what a plugin saved. */
 export const KEEPS_DATA = new Set(["claude-code", "cursor", "codebuddy", "qoder", "qoder-cn"]);
 

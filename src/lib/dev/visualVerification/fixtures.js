@@ -1356,6 +1356,8 @@ const commandFixtures = {
     zcode: `zcode plugins ${add ? "install" : "uninstall"} ${id}${add ? "" : " --force"}`,
     cursor: `grok plugin ${add ? "install" : "uninstall"} ${id}`,
   }))[agent] || `claude plugin ${add ? "install" : "uninstall"} ${id}${add ? "" : " --keep-data"}`,
+  discover_cli_command: () => "brew install --cask kiro-cli",
+  discover_cli_install: () => ({ ok: true, output: "" }),
   discover_plugin_change: ({ agent, add } = {}) => (add && agent === "zcode" ? { ok: false, output: "Error: could not reach github.com", state: "no" } : { ok: true, output: "", state: add ? "yes" : "no" }),
 	  get_dashboard: () => dashboardFixture(),
 	  list_default_rules: () => clone(defaultRules),
