@@ -6,7 +6,7 @@
 
 **Make every agent work your way**
 
-Manage your rules, Skills and MCP in one place, across Claude Code, Codex, Cursor and 18 more tools.
+Install a Skill once. Write a rule once. All your agents keep up. Works with Claude Code, Codex, Cursor and 18 more tools.
 
 [![version](https://img.shields.io/github/v/release/leon4z/Modus?label=version&color=blue)](https://github.com/leon4z/Modus/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
@@ -17,29 +17,31 @@ Manage your rules, Skills and MCP in one place, across Claude Code, Codex, Curso
 
 </div>
 
-![Add a rule in Modus and sync it to 18 agents](docs/assets/demo_en.gif)
+## Installed doesn't mean every agent has it
 
-## Write a rule once, use it everywhere
+Ask an agent to install a Skill and it often lands in that agent's own folder. Switch to another agent and there is no error and no warning. The results are just never quite right. Only when you ask “Why didn't you use that skill?” do you learn that it cannot see it.
 
-Keep one set of global rules and sync it to the tools you choose. Review the changes for each tool first. Nothing is written until you confirm. Modus only updates the section it manages and leaves the rest of your file alone.
+## See who can use what
 
-![Rule changes for each tool](docs/assets/rules_en.png)
-
-## Stop reinstalling the same Skill
-
-Every Skill shows which tools can use it. Link a shared Skill to other tools and maintain a single copy, or copy a Skill you refined in one tool to another. You can also translate Skill documents between English and Simplified Chinese.
+Every Skill card shows which agents can use it.
 
 ![Skills and the tools that can use them](docs/assets/skills_en.png)
-
-## See what each agent can really use
 
 Pick an agent to see the rules, Skills, MCP servers, hooks and plugins it can use, where each one comes from and why others are not available. Choose a project to include what it adds. Problems such as broken links and missing scripts are listed first, and you can edit rules, MCP servers and config files right there.
 
 ![What Claude Code can use](docs/assets/agents_en.png)
 
-## Find and install Skills, MCP servers and plugins
+## Install a Skill once. Write a rule once.
 
-Search for a Skill or paste a GitHub link, read every file, then install it for the agents you choose. You can also start from 45 people and organizations and see what each has published. Install an MCP server to several agents at once, and see which agents already have it. Browse the official plugins of eight agents, install one in several agents where they support it, and uninstall it again.
+Install a Skill for every agent you choose in one go. Or keep a single copy in the shared folder and link it to the tools that do not read it. You can also copy a Skill you refined in one tool to another.
+
+Keep one set of rules and sync it to the tools you choose. Review the changes for each tool first. Nothing is written until you confirm. Modus only updates the section it manages and leaves the rest of your file alone.
+
+![Add a rule in Modus and sync it to 21 agents](docs/assets/demo_en.gif)
+
+## Find it, and understand it
+
+Search and install Skills, MCP servers and plugins in Discover, start from the people and organizations behind them, or paste a GitHub link. Read every file before you install it, and translate documents between English and Simplified Chinese. Install an MCP server to several agents at once, and see which agents already have it. Plugins come from the official list of each agent. Look inside, install or uninstall them, and install one in several agents where they support it.
 
 <table>
   <tr>
@@ -90,7 +92,7 @@ Search for a Skill or paste a GitHub link, read every file, then install it for 
 \* Based on official documentation or files that ship with the app, not yet confirmed by running the agent.
 
 - **Rules** means the tool can receive your global rules. **MCP** and **Configs** mean you can view and edit existing entries or files. For DeepSeek Harness, this covers the static MCP entries Modus can locate. WorkBuddy and WorkBuddy AI store rules per account, so choose a file in Settings if Modus cannot identify the current one.
-- You can add other tools by path in Settings. Windsurf and Devin Desktop are not supported at the moment.
+- To add another tool, enter its name and config folder in Settings. Windsurf and Devin Desktop are not supported at the moment.
 
 Support is based on each tool's official documentation and testing on macOS.
 
@@ -113,6 +115,9 @@ If you used an old pre-release copy, quit it and install `Modus Preview.app` sep
 </details>
 
 ## FAQ
+
+**Why can't some agents see a Skill I installed?**<br>
+Each agent only reads the folders it knows. When you ask an agent to install a Skill, it often puts it in its own folder, where other agents do not look. `~/.agents/skills` is a folder many tools share, but not every tool reads it. Modus shows who can use each Skill, and can install or link it to the tools you choose.
 
 **Can Modus break my files?**<br>
 When you sync rules, Modus only updates the section it manages. It backs up existing rule, MCP and config files before changing them.
