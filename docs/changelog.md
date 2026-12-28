@@ -1,6 +1,6 @@
 # Modus Changelog
 
-## 1.0.19 - Unreleased
+## 1.0.19 - 2026-12-27
 
 - Discover opens with **Publishers**, 45 people and organizations chosen by Modus. Each has a page with a short introduction, links, and their Skills, MCP servers and plugins, which you can view and install there. On the Skills and MCP tabs, select a publisher's name to open the page.
 - The Skills in Discover grew from 51 to 199, with new groups for writing, images and video, and product and marketing.

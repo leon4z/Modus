@@ -39,7 +39,7 @@ Pick an agent to see the rules, Skills, MCP servers, hooks and plugins it can us
 
 ## Find and install Skills, MCP servers and plugins
 
-Search for a Skill or paste a GitHub link, read every file, then install it for the agents you choose. Install an MCP server to several agents at once, and see which agents already have it. Browse the official plugins of eight agents, install one in several agents where they support it, and uninstall it again.
+Search for a Skill or paste a GitHub link, read every file, then install it for the agents you choose. You can also start from 45 people and organizations and see what each has published. Install an MCP server to several agents at once, and see which agents already have it. Browse the official plugins of eight agents, install one in several agents where they support it, and uninstall it again.
 
 <table>
   <tr>

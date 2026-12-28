@@ -79,6 +79,6 @@
   p { flex: 1; min-height: 38px; margin: 10px 0 8px; font-size: 12px; line-height: 1.6; color: var(--color-text-main);
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
-  .foot button { position: relative; z-index: 1; }
+  .foot button { position: relative; z-index: 1; flex: none; }
   @media (prefers-reduced-motion: reduce) { li::before { transition: none; } }
 </style>
