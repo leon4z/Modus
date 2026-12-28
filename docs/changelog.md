@@ -1,6 +1,6 @@
 # Modus Changelog
 
-## 1.0.20 - Unreleased
+## 1.0.20 - 2026-12-28
 
 - When the command line of an agent is missing, the Plugins tab in Discover now says what it is needed for. For Kiro, Modus can install it with Homebrew after you confirm, and the desktop app uses the plugins too. For Grok Build, it says that these plugins are only for the command line.
 - The search in Discover is now at the top right, where the other pages have theirs. It is always open there and stays in view while you scroll.
