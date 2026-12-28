@@ -277,6 +277,7 @@ impl Plugin {
             path: self.root.to_string_lossy().to_string(),
             enabled: Some(enabled),
             apps: apps.unwrap_or(0),
+            own: false,
         }
     }
 }

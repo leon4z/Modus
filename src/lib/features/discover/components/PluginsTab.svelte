@@ -147,7 +147,6 @@
     {#each agents as id (id)}
       <button type="button" class:active={agent === id} aria-pressed={agent === id} onclick={() => choose(id)}>
         <ToolIcon toolId={id} size={16} />{nameOf(id)}
-        {#if lists[id]}<span>{lists[id].plugins.length}</span>{/if}
       </button>
     {/each}
   </div>
@@ -189,7 +188,6 @@
   .agents button { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--bg-subtle); color: var(--color-text-muted); font: inherit; font-size: 13px; cursor: pointer; }
   .agents button:hover { color: var(--color-text-main); }
   .agents button.active { background: var(--bg-active); color: var(--color-text-main); font-weight: 500; }
-  .agents span { font-size: 11px; font-weight: 400; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
   .hint { margin: 0 2px 14px; font-size: 12px; line-height: 1.6; color: var(--color-text-muted); }
   .search { display: flex; margin-bottom: 14px; }
   .retry { display: flex; justify-content: center; margin: 0 0 24px; }

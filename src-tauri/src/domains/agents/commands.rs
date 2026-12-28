@@ -180,6 +180,26 @@ pub(crate) fn installed_plugins(id: &str) -> Result<Vec<String>, String> {
     Ok(found.into_iter().filter_map(|plugin| plugin.summary.id).collect())
 }
 
+/// Moves a plugin the user put there by hand to the Trash.
+#[tauri::command(async)]
+pub fn trash_agent_plugin(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    tool_id: String,
+    path: String,
+) -> Result<(), String> {
+    let config = crate::platform::config::load_config();
+    let tool = {
+        let registry = registry.lock().unwrap();
+        crate::domains::tools::canonical_active_tool_id(&registry, &config, &tool_id)?
+    };
+    let plugins = inspect(&registry, &tool, None)?.plugins;
+    let own = plugins.iter().flatten().any(|plugin| plugin.own && plugin.path == path);
+    if !own {
+        return Err("item_gone".into());
+    }
+    crate::domains::skills::repositories::trash_entry(Path::new(&path)).map(|_| ())
+}
+
 fn context(
     id: &str,
     project: Option<&projects::Project>,

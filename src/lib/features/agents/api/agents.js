@@ -33,6 +33,11 @@ export async function saveAgentItem(toolId, project, kind, item, content, revisi
   return invoke("save_agent_item", { toolId, project, item: itemRef(kind, item), content, revision });
 }
 
+/** Only for a plugin the user put there by hand. @param {string} toolId @param {string} path @returns {Promise<void>} */
+export async function trashAgentPlugin(toolId, path) {
+  return invoke("trash_agent_plugin", { toolId, path });
+}
+
 /** Fails when the entry has changed since it was listed. @param {string} toolId @param {string | null} project @param {any} hook @returns {Promise<string>} */
 export async function readAgentHook(toolId, project, hook) {
   return invoke("read_agent_hook", { toolId, project, id: hook.id });

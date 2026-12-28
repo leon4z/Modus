@@ -10,6 +10,7 @@
 - Plugins of Grok Build, Antigravity, GitHub Copilot, Kiro, ZCode and MiniMax Code are now in Discover, next to Claude Code and Codex. A Claude Code plugin can be installed in Grok Build and ZCode at the same time.
 - Uninstall a plugin from the Agents page. Unfold it, or open anything it brings. This also works for CodeBuddy, Qoder, OpenClaw, Hermes Agent, Pi Agent and DeepSeek Harness, whose plugins are not in Discover.
 - Uninstall your own MCP servers from the Agents page, without going to the MCP page.
+- Plugins you made yourself can be removed from the Agents page too. For Hermes Agent and Antigravity, Modus says that the folder is deleted for good. Those of Grok Build, OpenCode and Pi Agent go to the Trash.
 - Delete your own hooks from the Agents page. Modus lists when they run, backs up the file first and changes nothing else in it.
 - Installing a Skill, an MCP server or a plugin now takes one window with the same steps: choose where, see what will change, install. Reading about an MCP server has the same large window as the others.
 - Discover stays as you left it when you go to another page and come back, including the tab, the search and the place in the list.
@@ -27,6 +28,7 @@
 - To choose the global rule file of an agent, right-click a file on the Rules page. The same menu now brings back the default. The file you choose is also listed on the Agents page, wherever it is.
 - Agents that share a logo, such as Qoder and Qoder CN, now carry a small mark on the icon.
 - Logs in Settings are easier to read, with local time and the newest entry first. Exported files are unchanged.
+- The MCP page now shows the program that an MCP server of OpenCode runs, instead of the word “local”.
 - An MCP server opens with even indentation, and saving keeps the indentation of the file.
 - The Global Rules page says so when there are no rules yet. The Skills page no longer shows the number of the selected agent next to the total.
 

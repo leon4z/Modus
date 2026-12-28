@@ -1,5 +1,5 @@
 <script>
-  // Purpose: List the agent's plugins, unfold what each one brings, and uninstall one as a whole.
+  // Purpose: List the agent's plugins, unfold what each one brings, and uninstall or delete one as a whole.
   import { ChevronRight } from "lucide-svelte";
   import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
@@ -13,7 +13,7 @@
 
   /**
    * @type {{
-   *   plugins: { id: string | null, name: string, path: string, enabled: boolean | null, apps: number }[], unknown: any[], agent: string,
+   *   plugins: { id: string | null, name: string, path: string, enabled: boolean | null, apps: number, own?: boolean }[], unknown: any[], agent: string,
    *   contentOf: (plugin: any) => { skills: any[], mcp: any[], hooks: any[] },
    *   onOpen: (kind: string, item: any) => (() => void) | null, onRemove: (plugin: any) => void,
    * }}
@@ -57,8 +57,8 @@
 {/snippet}
 
 {#snippet plugin(/** @type {any} */ row, nested = false)}
-  <div class="row" class:nested class:openable={row.groups.length || row.id}>
-    {#if row.groups.length || row.id}
+  <div class="row" class:nested class:openable={row.groups.length || row.id || row.own}>
+    {#if row.groups.length || row.id || row.own}
       <button type="button" class="body" aria-expanded={isOpen(row)} onclick={() => (expanded[`${row.name}:${row.path}`] = !isOpen(row))}>
         <ChevronRight size={14} strokeWidth={1.8} />{@render text(row)}
       </button>
@@ -70,7 +70,7 @@
     <span class="tokens">{row.tokens ? $t("agents.tokens_short", { count: formatTokens(row.tokens) }) : ""}</span>
     <span class="end"><FileLocationMenu path={row.path} /></span>
   </div>
-  {#if (row.groups.length || row.id) && isOpen(row)}
+  {#if (row.groups.length || row.id || row.own) && isOpen(row)}
     {#each row.groups as group (group.kind)}
       {#if row.groups.length > 1}<div class="kind">{$t(`agents.${group.kind}.title`)}</div>{/if}
       {#each group.items as item, position (position)}
@@ -81,10 +81,10 @@
         {/if}
       {/each}
     {/each}
-    {#if row.id}
+    {#if row.id || row.own}
       <div class="whole">
         <span>{$t(row.groups.length ? "agents.plugins.whole" : "agents.plugins.empty")}</span>
-        <button type="button" class="file-viewer-btn" aria-label={$t("agents.plugins.remove_named", { name: row.name })} onclick={() => onRemove(row)}>{$t("agents.plugins.remove")}</button>
+        <button type="button" class="file-viewer-btn" aria-label={$t(row.own ? "agents.plugins.delete_named" : "agents.plugins.remove_named", { name: row.name })} onclick={() => onRemove(row)}>{$t(row.own ? "agents.plugins.delete" : "agents.plugins.remove")}</button>
       </div>
     {/if}
   {/if}

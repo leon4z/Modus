@@ -852,8 +852,6 @@ fn each_plugin_format_is_understood() {
         .write(".gemini/config/plugins/demo/plugin.json", "{}")
         .write(".gemini/config/config.json", r#"{"plugins":{"demo":{"enabled":false}}}"#)
         .write(".hermes/plugins/demo/plugin.yaml", "name: demo")
-        .write(".hermes/plugins/demo/.git/shallow", "x")
-        .write(".hermes/plugins/other/.git/config", "[remote \"origin\"]\n\turl = https://example.com/other\n")
         .write(".hermes/plugins/other/plugin.yaml", "name: other")
         .write(".hermes/config.yaml", "plugins:\n  enabled: [demo]\n")
         .write(".grok/config.toml", "[plugins]\nenabled = [\"demo\"]\n")
@@ -902,11 +900,11 @@ fn each_plugin_format_is_understood() {
     ] {
         assert_eq!(plugins(&home.agent(id, None)), expected, "{id}");
     }
-    // Only what the agent's own command installed can be uninstalled.
+    // What the agent's own command can uninstall.
     let kit = home.root.join("tools/kit").to_string_lossy().to_string();
     for (id, expected) in [
         ("openclaw", vec!["demo"]),
-        ("hermes-agent", vec!["demo"]),
+        ("hermes-agent", vec!["demo", "other"]),
         ("pi-agent", vec!["npm:demo", &kit]),
         ("deepseek-harness", vec!["tui/@me/demo"]),
         ("opencode", vec![]),
@@ -916,6 +914,27 @@ fn each_plugin_format_is_understood() {
         assert_eq!(ids, expected, "{id}");
     }
     assert!(home.agent("trae", None).plugins.is_none());
+}
+
+#[test]
+fn plugins_no_command_knows_go_to_the_trash() {
+    let home = Home::new();
+    home.write(".grok/plugins/mine/plugin.json", "{}")
+        .write("app/.grok/plugins/team/plugin.json", "{}")
+        .write(".config/opencode/plugins/mine.ts", "")
+        .write("app/.opencode/plugins/team.ts", "")
+        .write(".pi/agent/extensions/mine.ts", "")
+        .write("work/index.ts", "")
+        .link("work", ".pi/agent/extensions/linked")
+        .repository("app");
+    let own = |id: &str, project| {
+        let found = home.agent(id, project).plugins.unwrap().into_iter();
+        found.map(|plugin| (plugin.name, plugin.own)).collect::<Vec<_>>()
+    };
+    let row = |name: &str, own| (name.to_string(), own);
+    assert_eq!(own("cursor", None), [row("mine", true)]);
+    assert_eq!(own("opencode", Some("app")), [row("mine.ts", true), row("team.ts", false)]);
+    assert_eq!(own("pi-agent", None), [row("linked", false), row("mine.ts", true)]);
 }
 
 #[test]
@@ -1712,22 +1731,6 @@ fn hooks_behind_a_link_are_only_for_reading() {
         let hooks = home.agent(id, None).hooks.unwrap();
         assert_eq!((hooks.len(), hooks[0].removable), (1, None), "{id}");
     }
-}
-
-#[test]
-fn a_replaced_hook_folder_is_not_the_one_that_was_opened() {
-    let home = Home::new();
-    home.write(".hermes/hooks/log/HOOK.yaml", "events: [\"agent:start\"]")
-        .write(".hermes/hooks/log/handler.py", "old");
-    let id = || home.agent("hermes-agent", None).hooks.unwrap().remove(0).id;
-    let opened = id();
-    assert_eq!(id(), opened);
-    home.write(".hermes/hooks/log/handler.py", "newer");
-    assert_ne!(id(), opened);
-    home.write(".hermes/hooks/log/lib/a.py", "old");
-    let opened = id();
-    home.write(".hermes/hooks/log/lib/a.py", "newer");
-    assert_ne!(id(), opened);
 }
 
 #[test]

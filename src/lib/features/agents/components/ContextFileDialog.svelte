@@ -18,8 +18,8 @@
   import { openItem } from "../domain/editableItem.js";
   import ContentSearch from "./ContentSearch.svelte";
 
-  /** @type {{ kind: "rules" | "skills" | "mcp" | "hooks" | "config", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void, onRemovePlugin?: (() => void) | null }} */
-  let { kind, item, agent, project, onClose, onManage, onSaved, onRemovePlugin = null } = $props();
+  /** @type {{ kind: "rules" | "skills" | "mcp" | "hooks" | "config", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void, onRemovePlugin?: (() => void) | null, ownPlugin?: boolean }} */
+  let { kind, item, agent, project, onClose, onManage, onSaved, onRemovePlugin = null, ownPlugin = false } = $props();
 
   const ICONS = { rules: ScrollText, skills: Blocks, mcp: PlugZap, hooks: Webhook, config: Settings2 };
   let Icon = $derived(ICONS[kind]);
@@ -197,7 +197,7 @@
         {#if opened?.save}
           <button type="button" class="file-viewer-btn" onclick={edit}><Pencil size={14} strokeWidth={1.8} />{$t("rules.editor.edit")}</button>
         {/if}
-        {#if onRemovePlugin}<button type="button" class="file-viewer-btn" onclick={onRemovePlugin}>{$t("agents.plugins.remove_whole")}</button>{/if}
+        {#if onRemovePlugin}<button type="button" class="file-viewer-btn" onclick={onRemovePlugin}>{$t(ownPlugin ? "agents.plugins.delete_whole" : "agents.plugins.remove_whole")}</button>{/if}
         {#if opened?.remove}<button type="button" class="file-viewer-btn" onclick={remove} disabled={saving}>{removal().label}</button>{/if}
         <FileLocationMenu path={item.path} page={managed ? { label: $t(`agents.detail.page_${kind}`), open: onManage } : null} />
       {/if}

@@ -14,6 +14,7 @@
   import ConfigSection from "./ConfigSection.svelte";
   import ContextFileDialog from "./ContextFileDialog.svelte";
   import ContextSection from "./ContextSection.svelte";
+  import DeletePluginDialog from "./DeletePluginDialog.svelte";
   import HookSection from "./HookSection.svelte";
   import PluginSection from "./PluginSection.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
@@ -48,7 +49,7 @@
   let showing = $state.raw(null);
   /** @type {any} */
   let dialog = $state(null);
-  /** The plugin somebody may uninstall. @type {{ id: string, name: string } | null} */
+  /** The plugin somebody may uninstall. @type {{ id: string, name: string, path: string, own?: boolean } | null} */
   let removing = $state.raw(null);
 
   let managedKey = $derived($managedToolIds.join("|"));
@@ -170,7 +171,7 @@
   function pluginOf(item) {
     const same = item.plugin ? (context?.plugins || []).filter((/** @type {any} */ plugin) => plugin.name === item.plugin) : [];
     const own = same.length === 1 ? same[0] : same.find((/** @type {any} */ plugin) => item.path === plugin.path || item.path.startsWith(`${plugin.path}/`));
-    return own?.id ? own : null;
+    return own?.id || own?.own ? own : null;
   }
 
   /** @param {any} plugin */
@@ -341,12 +342,14 @@
 {#if showing}
   {@const plugin = pluginOf(showing.item)}
   <ContextFileDialog
-    bind:this={dialog} kind={showing.kind} item={showing.item} {agent} project={$agentProject} onRemovePlugin={plugin && (() => startRemoving(plugin))}
+    bind:this={dialog} kind={showing.kind} item={showing.item} {agent} project={$agentProject} onRemovePlugin={plugin && (() => startRemoving(plugin))} ownPlugin={Boolean(plugin?.own)}
     onClose={() => (showing = null)} onManage={manageShown} onSaved={afterSave}
   />
 {/if}
 
-{#if removing}
+{#if removing?.own}
+  <DeletePluginDialog agent={agentId} agentName={agent.name} plugin={removing} onClose={() => (removing = null)} onChanged={afterRemoving} />
+{:else if removing}
   <RemovePluginDialog agent={agentId} agentName={agent.name} id={removing.id} name={removing.name} onClose={() => (removing = null)} onChanged={afterRemoving} />
 {/if}
 

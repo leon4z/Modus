@@ -108,27 +108,33 @@ fn parse_mcp_server(name: &str, value: &JsonValue) -> McpServerInfo {
     let server_type = value
         .get("type")
         .and_then(|value| value.as_str())
+        .map(|kind| match kind {
+            // What OpenCode and GitHub Copilot call them.
+            "local" => "stdio",
+            "remote" => "http",
+            other => other,
+        })
         .unwrap_or_else(|| {
             // Most tools leave the type out and tell the two apart by `url`.
             if value.get("url").is_some() { "http" } else { "stdio" }
         })
         .to_string();
+    let words = |field: &str| -> Vec<String> {
+        let items = value.get(field).and_then(|value| value.as_array());
+        let items = items.into_iter().flatten().filter_map(|item| item.as_str());
+        items.map(String::from).collect()
+    };
+    // OpenCode keeps the program and its arguments in one list.
+    let mut listed = words("command").into_iter();
     let command = value
         .get("command")
         .and_then(|value| value.as_str())
-        .map(|value| value.to_string());
-    let args = value
-        .get("args")
-        .and_then(|value| value.as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(|value| value.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
+        .map(|value| value.to_string())
+        .or_else(|| listed.next());
+    let args = listed.chain(words("args")).collect();
     let mut env_keys: Vec<String> = value
         .get("env")
+        .or_else(|| value.get("environment"))
         .and_then(|value| value.as_object())
         .map(|env| env.keys().cloned().collect())
         .unwrap_or_default();
@@ -910,6 +916,7 @@ mod tests {
         let single = r#"{"mcp":{"servers":{"enabled":false,"type":"local","command":["test"]}}}"#;
         let server = &parse_mcp_source_content(&cap, single).unwrap().servers[0];
         assert_eq!(server.name, "servers");
+        assert_eq!((server.server_type.as_str(), server.command.as_deref()), ("stdio", Some("test")));
         assert!(!server.enabled);
         assert!(!uses_nested_mcp(&cap, single));
         let nested =

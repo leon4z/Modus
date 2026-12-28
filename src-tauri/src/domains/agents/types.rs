@@ -152,6 +152,8 @@ pub struct PluginSummary {
     pub enabled: Option<bool>,
     /// App connections, which live in the user's account rather than in files.
     pub apps: usize,
+    /// The user put it there and no command knows it, so it can go to the Trash.
+    pub own: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

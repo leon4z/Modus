@@ -460,6 +460,7 @@ fn plugins(
                 path: root.to_string(),
                 enabled: Some(enabled),
                 apps: 0,
+                own: false,
             });
             let root = PathBuf::from(root);
             // Reading a folder macOS guards would raise a permission prompt.

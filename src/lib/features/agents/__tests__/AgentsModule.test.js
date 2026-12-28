@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn(), readAgentItem: vi.fn(), saveAgentItem: vi.fn(), readAgentHook: vi.fn(), removeAgentHook: vi.fn() }));
+const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn(), readAgentItem: vi.fn(), saveAgentItem: vi.fn(), readAgentHook: vi.fn(), removeAgentHook: vi.fn(), trashAgentPlugin: vi.fn() }));
 const skillsApi = vi.hoisted(() => ({ listSkillFiles: vi.fn(), readSkillFile: vi.fn() }));
 const overviewApi = vi.hoisted(() => ({ getDashboard: vi.fn(), scanProblemSources: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
@@ -443,35 +443,49 @@ describe("AgentsModule", () => {
     expect(within(opened).queryByRole("button", { name: /Edit/ })).toBeNull();
   });
 
-  it("deletes the user's own hook after a question, and says how to get it back", async () => {
+  describe("deleting a hook", () => {
     const hook = { id: "h1", path: "/home/.claude/settings.json", origin: "personal", events: ["Stop", "SessionStart"], source: "notify.sh", command: "notify", state: "active", removable: "entry" };
     const folder = { id: "h2", path: "/home/.hermes/hooks/log/HOOK.yaml", origin: "personal", events: ["agent:start"], source: "log", command: "log", state: "active", removable: "folder" };
-    api.getAgentContext.mockResolvedValue(context({ hooks: [hook, folder, { ...hook, id: "h3", source: "team.sh", removable: undefined }] }));
-    api.readAgentHook.mockResolvedValue("{}");
-    api.removeAgentHook.mockRejectedValueOnce("mcp_not_preserved").mockResolvedValueOnce("/backups/settings.json").mockResolvedValueOnce(null);
-    render(AgentsModule);
+
+    beforeEach(() => {
+      api.getAgentContext.mockResolvedValue(context({ hooks: [hook, folder, { ...hook, id: "h3", source: "team.sh", removable: undefined }] }));
+      api.readAgentHook.mockResolvedValue("{}");
+    });
+
     /** @param {string} name @param {RegExp} says */
-    const remove = async (name, says) => {
-      await fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    async function remove(name, says) {
+      await fireEvent.click(await screen.findByText("Delete"));
       await screen.findByText(`Delete “${name}” from Claude Code?`);
       expect(screen.getByText(says)).toBeInTheDocument();
-      await fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
-    };
-    await fireEvent.click(await screen.findByRole("button", { name: /^notify\.sh/ }));
-    await remove("notify.sh", /that app may write it again/);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Not deleted");
-    await remove("notify.sh", /deleted from ~\/settings\.json/);
-    expect(await screen.findByText(/\/backups\/settings\.json/)).toBeInTheDocument();
-    expect(api.removeAgentHook).toHaveBeenLastCalledWith("claude-code", null, expect.objectContaining({ id: "h1" }));
-    await waitFor(() => expect(api.getAgentContext.mock.calls.length).toBeGreaterThan(1));
-    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await fireEvent.click(await screen.findByRole("button", { name: /^log/ }));
-    await remove("log", /folder ~\/hooks\/log will be moved to the Trash/);
-    expect(await screen.findByText("You can find it in the Trash")).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await fireEvent.click(await screen.findByRole("button", { name: /^team\.sh/ }));
-    await waitFor(() => expect(api.readAgentHook).toHaveBeenLastCalledWith("claude-code", null, expect.objectContaining({ id: "h3" })));
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+      await fireEvent.click(screen.getAllByText("Delete")[1]);
+    }
+
+    it("asks first and says where the backup is", async () => {
+      api.removeAgentHook.mockRejectedValueOnce("mcp_not_preserved").mockResolvedValueOnce("/backups/settings.json");
+      render(AgentsModule);
+      await fireEvent.click(await screen.findByText("notify.sh"));
+      await remove("notify.sh", /that app may write it again/);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Not deleted");
+      await remove("notify.sh", /deleted from ~\/settings\.json/);
+      expect(await screen.findByText(/\/backups\/settings\.json/)).toBeInTheDocument();
+      expect(api.removeAgentHook).toHaveBeenLastCalledWith("claude-code", null, expect.objectContaining({ id: "h1" }));
+      await waitFor(() => expect(api.getAgentContext.mock.calls.length).toBeGreaterThan(1));
+    });
+
+    it("moves one kept as a folder to the Trash", async () => {
+      api.removeAgentHook.mockResolvedValueOnce(null);
+      render(AgentsModule);
+      await fireEvent.click(await screen.findByText("log"));
+      await remove("log", /folder ~\/hooks\/log will be moved to the Trash/);
+      expect(await screen.findByText("You can find it in the Trash")).toBeInTheDocument();
+    });
+
+    it("is not offered for one that is only for reading", async () => {
+      render(AgentsModule);
+      await fireEvent.click(await screen.findByText("team.sh"));
+      await waitFor(() => expect(api.readAgentHook).toHaveBeenLastCalledWith("claude-code", null, expect.objectContaining({ id: "h3" })));
+      expect(screen.queryByText("Delete")).toBeNull();
+    });
   });
 
   it("opens what is not available, except broken links", async () => {
@@ -489,6 +503,21 @@ describe("AgentsModule", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^notes/ }));
     expect(await screen.findByRole("dialog", { name: "notes" })).toBeVisible();
     expect(await screen.findByText("This item is no longer in the file")).toBeVisible();
+  });
+
+  it("moves a plugin put there by hand to the Trash instead of running a command", async () => {
+    api.getAgentContext.mockResolvedValue(context({ plugins: [{ id: null, name: "mine", path: "/work/plugins/mine", enabled: true, apps: 0, own: true }] }));
+    api.trashAgentPlugin.mockRejectedValueOnce("item_gone").mockResolvedValueOnce(undefined);
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: "mine" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete plugin mine" }));
+    expect(await screen.findByText(/^\/work\/plugins\/mine will be moved to the Trash/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/This plugin has changed/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("You can find it in the Trash")).toBeInTheDocument();
+    expect(api.trashAgentPlugin).toHaveBeenLastCalledWith("claude-code", "/work/plugins/mine");
+    expect(discoverApi.getPluginCommand).not.toHaveBeenCalled();
   });
 
   it("uninstalls a plugin from its row and from anything it brings", async () => {

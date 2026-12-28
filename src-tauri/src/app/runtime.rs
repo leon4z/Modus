@@ -121,6 +121,7 @@ pub fn run() {
             commands::agents::save_agent_item,
             commands::agents::read_agent_hook,
             commands::agents::remove_agent_hook,
+            commands::agents::trash_agent_plugin,
             commands::discover::discover_search,
             commands::discover::discover_open,
             commands::discover::discover_cancel,

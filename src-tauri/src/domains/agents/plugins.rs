@@ -1,6 +1,7 @@
 // Purpose: Find the plugins an agent has, whether each one is on, and what it brings.
 
 use super::general::{at, config, listed_servers, skill, skills_in, strings, Scene};
+use crate::platform::config_writeback::Snapshot;
 use super::hooks::{Shape, Source};
 use super::profiles::Plugins;
 use super::projects::{tidy, Project};
@@ -55,6 +56,7 @@ impl Plugin {
                 path: path.to_string_lossy().to_string(),
                 enabled,
                 apps: 0,
+                own: false,
             },
             manifest: Value::Null,
             named_hooks: false,
@@ -62,9 +64,17 @@ impl Plugin {
         }
     }
 
+
     /// What the agent's command calls it.
     fn known_as(mut self, id: impl Into<String>) -> Self {
         self.summary.id = Some(id.into());
+        self
+    }
+
+    /// No command knows it, so Modus moves it to the Trash.
+    fn put_by_hand(mut self) -> Self {
+        // Behind a link, it may belong to a project or another agent.
+        self.summary.own = Snapshot::is_direct(self.root());
         self
     }
 
@@ -265,11 +275,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                 .filter(|(_, path)| path.join("plugin.yaml").is_file())
                 .map(|(name, path)| {
                     let enabled = on.contains(&name) && !off.contains(&name);
-                    // Its command deletes the folder for good, so only what it downloaded may go.
-                    // It makes shallow clones, which no repository started here can be.
-                    let copy = !path.is_symlink() && path.join(".git/shallow").is_file();
-                    let plugin = Plugin::new(&name, &path, Some(enabled));
-                    if copy { plugin.known_as(name) } else { plugin }
+                    Plugin::new(&name, &path, Some(enabled)).known_as(name)
                 })
                 .collect()
         }
@@ -324,7 +330,9 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                     }
                 }
                 if has_folder {
-                    found.extend(programs(&dir.join("plugins"), &[]));
+                    let files = programs(&dir.join("plugins"), &[]).into_iter();
+                    let own = dir == scene.own(".config/opencode");
+                    found.extend(files.map(|plugin| if own { plugin.put_by_hand() } else { plugin }));
                 }
             }
             found
@@ -352,7 +360,9 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                     };
                     found.push(if removable { plugin.known_as(id) } else { plugin });
                 }
-                found.extend(programs(&dir.join("extensions"), &["index.ts", "index.js"]));
+                let files = programs(&dir.join("extensions"), &["index.ts", "index.js"]).into_iter();
+                let own = dir == scene.own(".pi/agent");
+                found.extend(files.map(|plugin| if own { plugin.put_by_hand() } else { plugin }));
             }
             found
         }
@@ -517,7 +527,9 @@ fn grok(scene: &Scene, registry: &Value, settings: &Value) -> Vec<Plugin> {
     }
     for (name, path) in dirs.iter().flat_map(|dir| folders(dir)) {
         let on = enabled(&name, &name);
-        found.push(Plugin::folder(scene, name, &path, on));
+        let plugin = Plugin::folder(scene, name, &path, on);
+        let own = path.starts_with(&dirs[0]);
+        found.push(if own { plugin.put_by_hand() } else { plugin });
     }
     found
 }

@@ -7,7 +7,7 @@ use crate::platform::config_writeback::Snapshot;
 use crate::platform::tool_capabilities::mcp_sources::entries::Step;
 use serde_json::{Map, Value};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 /// One place in a file that runs a command.
@@ -163,22 +163,6 @@ fn joined(entries: &[Entry]) -> Value {
     }
 }
 
-/// Changes when a folder is replaced or a file in it is, even under the same names.
-fn folder_state(description: &str) -> Vec<(PathBuf, u64, u64, i64, i64)> {
-    use std::os::unix::fs::MetadataExt;
-    let folder = Path::new(description).parent().unwrap_or(Path::new(""));
-    let mut found: Vec<_> = sources::files_below(folder, 4, &|_| true)
-        .into_iter()
-        .chain([folder.to_path_buf()])
-        .filter_map(|path| {
-            let file = path.symlink_metadata().ok()?;
-            Some((path, file.ino(), file.size(), file.mtime(), file.mtime_nsec()))
-        })
-        .collect();
-    found.sort();
-    found
-}
-
 impl Hook {
     /// Only an entry of the user whose place is known can go on its own.
     pub(super) fn settle_removal(&mut self) {
@@ -204,8 +188,7 @@ impl Hook {
             })
             .collect();
         let state = format!("{:?} {:?}", self.state, self.reason);
-        let folder = (self.removable == Some(Removable::Folder)).then(|| folder_state(&self.path));
-        let parts = (&self.path, &self.plugin, &self.events, self.exact, entries, state, folder);
+        let parts = (&self.path, &self.plugin, &self.events, self.exact, entries, state);
         format!("{:016x}", seal(parts))
     }
 
