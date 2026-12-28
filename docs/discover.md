@@ -1,6 +1,6 @@
 # Discover
 
-Discover helps you find new Skills, MCP servers and plugins, and check them before you install them. Each has its own tab, and a fourth shows who publishes them.
+Discover helps you find new Skills, MCP servers and plugins, and check them before you install them. Each has its own tab, and a fourth shows who publishes them. When you go to another page and come back, Discover is as you left it.
 
 ## Publishers
 
@@ -43,6 +43,8 @@ Choose **Install** in the list or while reading a Skill, then where to put it:
 - **Shared folder** puts one copy in `~/.agents/skills/` for every agent that reads it. For other agents, link it afterwards on the [Skills](./skills.md) page.
 - **Selected agents** puts a separate copy in the folder of each agent you select.
 
+The window lists the folders it will create.
+
 Modus installs the version you just viewed once GitHub confirms it is current. If there is a newer one, the window says so and lets you view it first. The same notes about scripts and matching names appear before you confirm. It never replaces a Skill with the same name. To use a newer version, delete the old one on the Skills page and install it again.
 
 ## MCP servers
@@ -53,7 +55,7 @@ Select a server to read about it. If its description is in another language, you
 
 1. Select the agents. An agent is unavailable if it already has a server with that name, cannot use this kind of server, or has a file Modus cannot read.
 2. Check the name and enter any keys. You can leave keys empty and fill them in later on the [MCP](./mcp.md) page.
-3. Review what will be written to each file. Keys are covered.
+3. Review what will be written to each file, shown below in the same window. It follows your changes, and keys are covered.
 4. Install. If one agent fails, the others are kept and you can try that one again.
 
 Modus writes keys as plain text into the agent's own configuration file, because that is where the agent reads them. Existing files are backed up first. Servers that run on your Mac need Node.js or uv, and Modus tells you if they are missing. Some servers ask you to sign in the next time you use them in the agent.

@@ -3,8 +3,9 @@
 //! be a password. The entry as written is for the one hook the user opens.
 
 use super::projects::{guarded, tidy, Project};
-use super::written::{Around, Entry, Set};
-use super::{hook_source, Hook, LoadState, Origin, Reason};
+use super::written::{Around, Entry, Place, Set};
+use super::{hook_source, Hook, LoadState, Origin, Reason, Removable};
+use crate::platform::config_writeback::Snapshot;
 use crate::platform::tool_adapters::is_executable_file;
 use regex::{Captures, Regex};
 use serde_json::Value;
@@ -58,6 +59,8 @@ pub(super) struct Source<'a> {
     pub plugin: Option<(&'a str, &'a Path)>,
     /// Applies to every hook in the file, such as an untrusted project.
     pub state: (LoadState, Option<Reason>),
+    /// The section with the hooks, when they may be deleted from this file.
+    pub section: Option<Place>,
 }
 
 impl<'a> Source<'a> {
@@ -74,7 +77,14 @@ impl<'a> Source<'a> {
             project,
             plugin: None,
             state: (LoadState::Active, None),
+            section: None,
         }
+    }
+
+    /// For a file that is the user's and this agent's own. `keys` are written with dots.
+    pub fn owned(mut self, keys: &str) -> Self {
+        self.section = Some(Place::section(keys));
+        self
     }
 
     pub fn plugin(mut self, name: &'a str, root: &'a Path) -> Self {
@@ -116,6 +126,7 @@ impl<'a> Source<'a> {
                 hasher.finish()
             },
             written: Vec::new(),
+            removable: None,
         };
         if hook.state != LoadState::Blocked {
             if let Some((reason, path)) = words.and_then(|words| self.problem(&words)) {
@@ -127,10 +138,12 @@ impl<'a> Source<'a> {
         hook
     }
 
-    /// A hook the agent runs by name, such as a folder with its own program.
+    /// A hook the agent runs by name, kept as a folder with its own program.
     pub fn named(&self, event: &str, name: &str) -> Hook {
+        let direct = Snapshot::is_direct(self.path);
         Hook {
             source: Some(masked(name)),
+            removable: direct.then_some(Removable::Folder),
             ..self.hook(event, "", name, None)
         }
     }
@@ -289,25 +302,27 @@ pub(super) fn is_assignment(word: &str) -> bool {
 pub(super) fn collect(value: &Value, shape: Shape, source: &Source) -> Vec<Hook> {
     let mut found = Vec::new();
     match shape {
-        Shape::Events => events(value, None, source, &mut found),
+        Shape::Events => events(value, None, source.section.as_ref(), source, &mut found),
         Shape::Named => {
             for (name, set) in value.as_object().into_iter().flatten() {
                 let before = found.len();
-                events(set, Some(&Set::new(name, set)), source, &mut found);
+                let place = source.section.as_ref().map(|place| place.key(name));
+                events(set, Some(&Set::new(name, set)), place.as_ref(), source, &mut found);
                 if set.get("enabled") == Some(&Value::Bool(false)) {
                     found[before..].iter_mut().for_each(turn_off);
                 }
             }
         }
         Shape::List => {
-            for entry in value.as_array().into_iter().flatten() {
+            for (index, entry) in value.as_array().into_iter().flatten().enumerate() {
                 let event = text(entry, "event").or_else(|| text(entry, "trigger"));
                 let handler = entry.get("action").unwrap_or(entry);
                 if let Some(event) = event {
                     let before = found.len();
                     add(event, entry, handler, source, &mut found);
                     for hook in &mut found[before..] {
-                        hook.written.push(Entry::listed(entry));
+                        let place = source.section.as_ref().map(|place| place.index(index));
+                        hook.written.push(Entry::listed(entry, place));
                     }
                     if entry.get("enabled") == Some(&Value::Bool(false)) {
                         found[before..].iter_mut().for_each(turn_off);
@@ -325,26 +340,34 @@ pub(super) fn turn_off(hook: &mut Hook) {
     hook.missing = None;
 }
 
-fn events(value: &Value, set: Option<&Arc<Set>>, source: &Source, found: &mut Vec<Hook>) {
+fn events(
+    value: &Value,
+    set: Option<&Arc<Set>>,
+    place: Option<&Place>,
+    source: &Source,
+    found: &mut Vec<Hook>,
+) {
     for (event, groups) in value.as_object().into_iter().flatten() {
         let name: Arc<str> = event.as_str().into();
-        for group in groups.as_array().into_iter().flatten() {
+        for (index, group) in groups.as_array().into_iter().flatten().enumerate() {
             if found.len() >= MOST {
                 return;
             }
             let around = Around::new(set, &name, group);
-            let mut put = |handler: &Value, own: Option<&Value>| {
+            let place = place.map(|place| place.key(event).index(index));
+            let mut put = |handler: &Value, own: Option<&Value>, place: Option<Place>| {
                 let before = found.len();
                 add(event, group, handler, source, found);
                 for hook in &mut found[before..] {
-                    hook.written.push(Entry::within(&around, own));
+                    hook.written.push(Entry::within(&around, own, place.clone()));
                 }
             };
             match group.get("hooks").and_then(Value::as_array) {
-                Some(handlers) => handlers
-                    .iter()
-                    .for_each(|handler| put(handler, Some(handler))),
-                None => put(group, None),
+                Some(handlers) => handlers.iter().enumerate().for_each(|(index, handler)| {
+                    let place = place.as_ref().map(|place| place.key("hooks").index(index));
+                    put(handler, Some(handler), place);
+                }),
+                None => put(group, None, place),
             }
         }
     }
@@ -444,6 +467,7 @@ pub(super) fn arranged(hooks: Vec<Hook>) -> Vec<Hook> {
     }
     for row in &mut rows {
         row.id = row.fingerprint();
+        row.settle_removal();
     }
     rows
 }

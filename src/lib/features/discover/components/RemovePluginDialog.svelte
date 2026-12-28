@@ -5,7 +5,7 @@
   import Notice from "./Notice.svelte";
   import StepDialog from "./StepDialog.svelte";
   import { changePlugin, getPluginCommand } from "../api/discover.js";
-  import { KEEPS_DATA, pluginErrorKey } from "../domain/plugins.js";
+  import { KEEPS_DATA, pluginErrorKey, REMOVE_CAUTIONS } from "../domain/plugins.js";
 
   /** `id` is what the agent calls the plugin. @type {{ agent: string, agentName: string, id: string, name: string, onClose: () => void, onChanged: (state: string) => void }} */
   let { agent, agentName, id, name, onClose, onChanged } = $props();
@@ -58,6 +58,7 @@
       <pre>{outcome.output || $t("discover.plugin.no_output")}</pre>
     {:else}
       <p>{$t("discover.plugin.remove_hint")}{#if KEEPS_DATA.has(agent)}{$t("discover.plugin.remove_keeps")}{/if}</p>
+      {#if REMOVE_CAUTIONS[agent]}<Notice>{$t(REMOVE_CAUTIONS[agent])}</Notice>{/if}
     {/if}
     {#if command}
       <h4>{$t("discover.plugin.will_run")}</h4>

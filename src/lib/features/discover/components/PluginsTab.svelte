@@ -130,6 +130,11 @@
     input?.focus();
   }
 
+  /** Looks again at what is installed, in every list that was opened. */
+  export function recheck() {
+    new Set([...Object.keys(lists), ...Object.keys(errors)]).forEach((id) => void load(id));
+  }
+
   export function refresh() {
     // Shows that something happens when the last try failed.
     errors = { ...errors, [agent]: "" };

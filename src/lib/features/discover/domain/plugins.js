@@ -11,6 +11,9 @@ const COMMON = ["claude-code", "codex"];
 /** Their command can keep what a plugin saved. */
 export const KEEPS_DATA = new Set(["claude-code", "cursor", "codebuddy", "qoder", "qoder-cn"]);
 
+/** What their commands delete beyond what somebody would expect. @type {Record<string, string>} */
+export const REMOVE_CAUTIONS = { openclaw: "discover.plugin.remove_openclaw", "hermes-agent": "discover.plugin.remove_folder" };
+
 /** @param {{ id: string }[]} managed */
 export function pluginAgents(managed) {
   const found = Object.keys(PLUGIN_AGENTS).filter((id) => managed.some((tool) => tool.id === id));

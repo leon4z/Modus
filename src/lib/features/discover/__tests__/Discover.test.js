@@ -307,6 +307,7 @@ describe("Discover", () => {
     const add = await openAdd();
     expect(screen.getByText(/Claude Code cannot read it/)).toBeInTheDocument();
     expect(screen.getByText("Scripts or programs: 1")).toBeInTheDocument();
+    expect(screen.getByText("~/skills/pdf")).toBeInTheDocument();
     skillsApi.scanSkillInventory.mockResolvedValue({ skills: [{ name: "pdf" }] });
     await fireEvent.click(add);
     expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "generic", root: shared.root }]);

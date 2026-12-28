@@ -1,7 +1,7 @@
 <script>
   import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import { Telescope, Check, PanelLeft } from "lucide-svelte";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Sidebar from "$lib/app/components/Sidebar.svelte";
   import RulesModule from "$lib/features/rules/components/RulesModule.svelte";
   import AppContextMenu from "$lib/shared/components/AppContextMenu.svelte";
@@ -48,6 +48,7 @@
   let mcpModuleRef = $state(null);
   /** @type {any} */
   let discoverModuleRef = $state(null);
+  let discoverOpened = $state(false);
   /** @type {any} */
   let skillDialogRef = $state(null);
   let skillDialogOpen = $state(false);
@@ -461,6 +462,11 @@
 
   let currentView = $derived($activeView);
   let lastSearchView = $state("");
+  $effect.pre(() => { if (currentView === "discover") discoverOpened = true; });
+  // The keyboard reaches the sidebar behind an open window. That window goes, together with its page.
+  $effect(() => {
+    if (currentView !== "discover" && untrack(() => discoverModuleRef)?.hasWindow()) discoverOpened = false;
+  });
 
   /** @param {KeyboardEvent} event */
   function isPlatformFindShortcut(event) {
@@ -717,10 +723,6 @@
           bind:globalSearchQuery
         />
 
-      <!-- Discover View -->
-      {:else if currentView === "discover"}
-        <DiscoverModule bind:this={discoverModuleRef} />
-
       <!-- ==================== Debug / Design Preview ==================== -->
       {:else if currentView === "debug"}
         <DesignPreview />
@@ -728,6 +730,11 @@
       <!-- ==================== Settings View ==================== -->
       {:else if currentView === "settings"}
         <SettingsModule />
+      {/if}
+
+      <!-- Discover stays once it was opened, so leaving for another page does not lose the place. -->
+      {#if discoverOpened}
+        <DiscoverModule bind:this={discoverModuleRef} shown={currentView === "discover"} />
       {/if}
     </div>
   </main>

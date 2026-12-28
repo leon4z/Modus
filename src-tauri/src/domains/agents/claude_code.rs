@@ -505,7 +505,7 @@ fn hooks(
     };
     read(
         &settings.user,
-        hooks::Source::new(home, &settings.user_path, Origin::Personal, project),
+        hooks::Source::new(home, &settings.user_path, Origin::Personal, project).owned("hooks"),
     );
     if let Some(project) = project {
         let layers = [

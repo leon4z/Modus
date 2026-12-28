@@ -81,6 +81,7 @@ pub(super) enum Plugins {
     },
     Antigravity,
     Copilot,
+    DeepSeek,
     Grok,
     Hermes,
     Kimi,
@@ -348,6 +349,7 @@ pub(super) fn profile(id: &str) -> Option<&'static Profile> {
         ],
         drops_equal_rules: true,
         skills: &[(Root, ".dsh/skills"), (Root, ".agents/skills")],
+        plugins: Plugins::DeepSeek,
         ..NONE
     };
     static GROK: Profile = Profile {

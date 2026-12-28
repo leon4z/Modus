@@ -1,8 +1,7 @@
 <script>
-  // Purpose: Choose where a skill goes, then add it.
+  // Purpose: Install a skill: choose where it goes, see which folders are created, then copy it.
   import { onMount } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
-  import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import { invalidateSkillInventory, listSkillFiles, readSkillFile, SkillCompare } from "$lib/features/skills/index.js";
   import { tools } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
@@ -10,6 +9,7 @@
   import Notice from "./Notice.svelte";
   import SkillNotes from "./SkillNotes.svelte";
   import StepDialog from "./StepDialog.svelte";
+  import TargetOption from "./TargetOption.svelte";
   import { addSkill, inspectSkill, readRemoteFile } from "../api/discover.js";
   import { errorKey } from "../domain/discover.js";
 
@@ -119,6 +119,7 @@
   {#if detail && !added.length}
     <!-- Above the places, so a long list of agents cannot push the notes out of sight. -->
     <SkillNotes {detail} updated={opened?.updated} placeName={name} {onView} onCompare={(path) => (comparing = path)} />
+    <h4>{$t("discover.add_to")}</h4>
     <div class="item-list" role="radiogroup" aria-label={$t("discover.add_to")}>
       {#if sharedPlace}
         <label class="option">
@@ -137,16 +138,15 @@
         </label>
         {#if !shared}
           {#each agentPlaces as place (`${place.id}:${place.root}`)}
-            <label class="option nested" class:taken={place.existing.length}>
-              <input type="checkbox" class="check-field" value={place.root} bind:group={picked} disabled={place.existing.length > 0} />
-              <ToolIcon toolId={place.id} size={16} />
-              <span class="body">{placeLabel(place)}</span>
-              {#if placeState(place)}<span class="tag">{placeState(place)}</span>{/if}
-            </label>
+            <TargetOption toolId={place.id} name={placeLabel(place)} value={place.root} bind:group={picked} busy={adding} taken={place.existing.length > 0} tag={placeState(place)} nested />
           {/each}
         {/if}
       {/if}
     </div>
+    {#if targets.length}
+      <h4 class="changes">{$t("discover.will_create")}</h4>
+      <pre>{targets.map((/** @type {any} */ place) => formatPath(`${place.root}/${opened?.skill.name}`)).join("\n")}</pre>
+    {/if}
   {:else if !detail && !error}
     <div class="waiting"><PrimaryState message={$t("discover.preparing")} /></div>
   {/if}
@@ -179,11 +179,11 @@
 {/if}
 
 <style>
+  h4 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
+  .changes { margin-top: 18px; }
+  pre { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg-group); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .option { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
   .option:hover { background: var(--bg-hover); }
-  .option.nested { min-height: 36px; padding-left: 38px; }
-  .option.taken { cursor: default; }
-  .option.taken .body { color: var(--color-text-muted); }
   .option input[type="radio"] { flex: none; margin: 0; accent-color: var(--accent); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
   .muted { font-size: 12px; color: var(--color-text-muted); }

@@ -582,7 +582,11 @@ fn hooks(scene: &Scene, plugins: &[Plugin], context: &mut AgentContext) -> Optio
                 // A project the agent ignores cannot switch off the user's own hooks.
                 all_off |= gate != Some(Reason::Untrusted)
                     && value.get("disableAllHooks") == Some(&Value::Bool(true));
-                let source = Source::new(scene.home, &path, origin, scene.project).gate(gate);
+                let mut source = Source::new(scene.home, &path, origin, scene.project).gate(gate);
+                // What another agent keeps for itself is deleted there.
+                if personal && !file.path.starts_with(".claude/") {
+                    source = source.owned(file.key);
+                }
                 let listed = at(&value, file.key).unwrap_or(&Value::Null);
                 let mut rows = hooks::collect(listed, file.shape, &source);
                 if switched_off(file.key, &value) {

@@ -32,7 +32,7 @@ The detailed editor shows the selected configuration fragment so the user can in
 
 ## Add or Remove a Server
 
-Install new servers from [Discover](./discover.md#mcp-servers). To uninstall one, open its entry and choose **Uninstall**. Modus deletes only that entry and shows where the backup is. Programs, accounts and sign-ins of the server are not touched.
+Install new servers from [Discover](./discover.md#mcp-servers). To uninstall one, open its entry here or on the [Agents](./agents.md) page and choose **Uninstall**. Modus deletes only that entry and shows where the backup is. Programs, accounts and sign-ins of the server are not touched.
 
 ## File Safety
 

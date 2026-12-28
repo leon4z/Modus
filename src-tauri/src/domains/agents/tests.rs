@@ -4,8 +4,8 @@ use super::general::{self, Personal, Scene};
 use super::places::Places;
 use super::projects::{recorded, Project};
 use super::{
-    claude_code, codex, editing, profiles, AgentContext, ContextItem, LoadState, Origin, Reason,
-    UnknownReason,
+    claude_code, codex, editing, profiles, removal, AgentContext, ContextItem, Hook, LoadState,
+    Origin, Reason, Removable, UnknownReason,
 };
 use crate::adapters::{claude_code::ClaudeCodeAdapter, codex::CodexAdapter, ToolRegistry};
 use crate::platform::config::{default_config, ToolCapabilityOverrides};
@@ -852,6 +852,8 @@ fn each_plugin_format_is_understood() {
         .write(".gemini/config/plugins/demo/plugin.json", "{}")
         .write(".gemini/config/config.json", r#"{"plugins":{"demo":{"enabled":false}}}"#)
         .write(".hermes/plugins/demo/plugin.yaml", "name: demo")
+        .write(".hermes/plugins/demo/.git/shallow", "x")
+        .write(".hermes/plugins/other/.git/config", "[remote \"origin\"]\n\turl = https://example.com/other\n")
         .write(".hermes/plugins/other/plugin.yaml", "name: other")
         .write(".hermes/config.yaml", "plugins:\n  enabled: [demo]\n")
         .write(".grok/config.toml", "[plugins]\nenabled = [\"demo\"]\n")
@@ -859,9 +861,10 @@ fn each_plugin_format_is_understood() {
         .write(".kiro/powers/installed/demo/POWER.md", "x")
         .write(".copilot/installed-plugins/m/demo/plugin.json", "{}")
         .write(".copilot/settings.json", r#"{"enabledPlugins":{"demo@m":true}}"#)
-        .write(".config/opencode/opencode.json", r#"{"plugins":["@me/demo","-gone","*"]}"#)
+        .write(".config/opencode/opencode.json", r#"{"plugin":["older",["with",{}]],"plugins":["@me/demo","-gone","*"]}"#)
         .write(".config/opencode/plugins/file.ts", "")
-        .write(".pi/agent/settings.json", r#"{"packages":["npm:demo"]}"#)
+        .write(".pi/agent/settings.json", r#"{"packages":["npm:demo","../../tools/kit"]}"#)
+        .write(".dsh/profiles/tui/package.json", r#"{"dependencies":{"@me/demo":"1","plain":"1"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@me/demo"]}}}"#)
         .write(".pi/agent/extensions/tool/index.ts", "")
         .write(".zcode/cli/plugins/cache/zcode-plugins-official/pdf/1.0/x", "")
         .write(".zcode/cli/plugins/cache/zcode-plugins-official/design/1.0/x", "")
@@ -890,12 +893,27 @@ fn each_plugin_format_is_understood() {
                 ("@me/demo", true, 0),
                 ("file.ts", true, 0),
                 ("gone", false, 0),
+                ("older", true, 0),
+                ("with", true, 0),
             ],
         ),
-        ("pi-agent", vec![on, ("tool", true, 0)]),
+        ("pi-agent", vec![on, ("kit", true, 0), ("tool", true, 0)]),
         ("zcode", vec![("pdf", true, 0)]),
     ] {
         assert_eq!(plugins(&home.agent(id, None)), expected, "{id}");
+    }
+    // Only what the agent's own command installed can be uninstalled.
+    let kit = home.root.join("tools/kit").to_string_lossy().to_string();
+    for (id, expected) in [
+        ("openclaw", vec!["demo"]),
+        ("hermes-agent", vec!["demo"]),
+        ("pi-agent", vec!["npm:demo", &kit]),
+        ("deepseek-harness", vec!["tui/@me/demo"]),
+        ("opencode", vec![]),
+    ] {
+        let found = home.agent(id, None).plugins.unwrap();
+        let ids: Vec<_> = found.iter().filter_map(|plugin| plugin.id.as_deref()).collect();
+        assert_eq!(ids, expected, "{id}");
     }
     assert!(home.agent("trae", None).plugins.is_none());
 }
@@ -1501,4 +1519,223 @@ fn hooks_follow_the_folder_the_user_chose() {
     let shared = home.root.join(".agents/skills");
     let context = general::inspect(&scene, &shared, Personal::default());
     assert_eq!(hooks(&context), [runs("Stop", "new", ON)]);
+}
+
+fn delete(home: &Home, id: &str, command: &str) -> Result<Option<PathBuf>, String> {
+    let read = || {
+        let context = match id {
+            "claude-code" => home.claude(None),
+            "codex" => home.codex(None),
+            id => home.agent(id, None),
+        };
+        let mut hooks = context.hooks.unwrap().into_iter();
+        let found: Option<Hook> = hooks.find(|hook| hook.command.contains(command));
+        found.ok_or_else(|| "hook_gone".to_string())
+    };
+    let trashed = home.root.join("trashed");
+    let trash = |path: &Path| fs::rename(path, &trashed).map_err(|error| error.to_string());
+    removal::remove(read, id == "codex", &home.root.join("backups"), trash)
+}
+
+#[test]
+fn a_deleted_hook_leaves_every_other_byte() {
+    for (id, path, before, after) in [
+        // The only one takes its group and its event along. Its neighbors keep their form.
+        (
+            "claude-code",
+            ".claude/settings.json",
+            "{\n  \"model\": \"x\",\n  \"hooks\": {\n    \"Stop\": [{ \"hooks\": [{ \"command\": \"gone a\" }] }],\n    \"PreToolUse\": [\n      { \"hooks\": [{\"command\":\"keep\"}] }\n    ]\n  },\n  \"n\": 1.50\n}\n",
+            "{\n  \"model\": \"x\",\n  \"hooks\": {\n    \"PreToolUse\": [\n      { \"hooks\": [{\"command\":\"keep\"}] }\n    ]\n  },\n  \"n\": 1.50\n}\n",
+        ),
+        // Commands of one script are one row, wherever they are.
+        (
+            "claude-code",
+            ".claude/settings.json",
+            r#"{"hooks":{"Stop":[{"hooks":[{"command":"/a/gone one"},{"command":"keep"}]},{"hooks":[{"command":"/a/gone two"}]}],"Notification":[{"hooks":[{"command":"/a/gone three"}]}]}}"#,
+            r#"{"hooks":{"Stop":[{"hooks":[{"command":"keep"}]}]}}"#,
+        ),
+        (
+            "antigravity-2",
+            ".gemini/config/hooks.json",
+            r#"{"a":{"enabled":true,"Stop":[{"command":"gone"}]},"b":{"Stop":[{"command":"keep"}]}}"#,
+            r#"{"b":{"Stop":[{"command":"keep"}]}}"#,
+        ),
+        (
+            "kiro",
+            ".kiro/hooks/a.json",
+            r#"{"hooks":[{"trigger":"Stop","action":{"type":"command","command":"gone"}}],"v":1}"#,
+            r#"{"hooks":[],"v":1}"#,
+        ),
+        (
+            "kimi-code",
+            ".kimi-code/config.toml",
+            "a = 1 # one\n\n[[hooks]]\nevent = \"Stop\"\ncommand = \"gone\"\n\n# Kept\n[[hooks]]\nevent = \"Stop\"\ncommand = \"keep\"\n",
+            "a = 1 # one\n\n# Kept\n[[hooks]]\nevent = \"Stop\"\ncommand = \"keep\"\n",
+        ),
+        (
+            "hermes-agent",
+            ".hermes/config.yaml",
+            "model: x # one\nhooks:\n  pre_tool_call:\n    - command: gone\n      timeout: 5\n    # Kept\n    - command: keep\nafter: 1\n",
+            "model: x # one\nhooks:\n  pre_tool_call:\n    # Kept\n    - command: keep\nafter: 1\n",
+        ),
+        (
+            "hermes-agent",
+            ".hermes/config.yaml",
+            "hooks:\n  a:\n    - command: keep\n  b:\n    - command: gone\n\n# Kept\nafter: 1\n",
+            "hooks:\n  a:\n    - command: keep\n\n# Kept\nafter: 1\n",
+        ),
+    ] {
+        let home = Home::new();
+        home.write(path, before);
+        let backup = delete(&home, id, "gone").unwrap().unwrap();
+        assert_eq!(fs::read_to_string(home.root.join(path)).unwrap(), after, "{id}");
+        assert_eq!(fs::read_to_string(backup).unwrap(), before);
+        assert_eq!(delete(&home, id, "gone"), Err("hook_gone".into()));
+    }
+}
+
+#[test]
+fn deleting_a_codex_hook_never_moves_what_the_user_approved() {
+    let group = |command: &str| format!("[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"{command}\"\n");
+    let home = Home::new();
+    let text = [group("gone"), group("keep")].concat();
+    home.write(".codex/config.toml", &format!("model = \"x\"\n{text}"));
+    delete(&home, "codex", "gone").unwrap();
+    let left = fs::read_to_string(home.root.join(".codex/config.toml")).unwrap();
+    let left: toml::Value = left.parse().unwrap();
+    let groups = left["hooks"]["Stop"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[1]["hooks"][0]["command"].as_str(), Some("keep"));
+    // With nothing behind it, no place needs to be held.
+    delete(&home, "codex", "keep").unwrap();
+    let left = fs::read_to_string(home.root.join(".codex/config.toml")).unwrap();
+    assert!(!left.contains("keep"), "{left}");
+
+    let one = r#"{"hooks":{"Stop":[{"hooks":[{"command":"gone"},{"command":"keep"}]}]}}"#;
+    let home = Home::new();
+    home.write(".codex/hooks.json", one);
+    assert!(delete(&home, "codex", "gone").is_err());
+    let left = fs::read_to_string(home.root.join(".codex/hooks.json")).unwrap();
+    assert_eq!(left, one);
+}
+
+#[test]
+fn only_the_users_own_hooks_can_be_deleted() {
+    let home = Home::new();
+    home.repository("app")
+        .write(".claude/settings.json", &hook("own"))
+        .write("app/.claude/settings.json", &hook("team"))
+        .write(".grok/hooks/a.json", &hook("grok"))
+        .write(".hermes/hooks/log/HOOK.yaml", "events: [\"agent:start\"]")
+        .write(".hermes/hooks/log/handler.py", "")
+        .write("elsewhere/HOOK.yaml", "events: [\"agent:start\"]")
+        .write("elsewhere/handler.py", "")
+        .link("elsewhere", ".hermes/hooks/linked");
+    let removable = |context: AgentContext| {
+        let hooks = context.hooks.unwrap().into_iter();
+        let mut found: Vec<_> = hooks.map(|hook| (hook.command, hook.removable)).collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    };
+    let row = |name: &str, removable| (name.to_string(), removable);
+    let entry = Some(Removable::Entry);
+    assert_eq!(
+        removable(home.claude(Some("app"))),
+        [row("own", entry), row("team", None)]
+    );
+    // Grok also runs what Claude Code lists.
+    assert_eq!(
+        removable(home.agent("cursor", None)),
+        [row("grok", entry), row("own", None)]
+    );
+    assert_eq!(
+        removable(home.agent("hermes-agent", None)),
+        [row("linked", None), row("log", Some(Removable::Folder))]
+    );
+    assert_eq!(delete(&home, "hermes-agent", "log"), Ok(None));
+    assert!(home.root.join("trashed/handler.py").exists());
+    assert!(delete(&home, "cursor", "own").is_err());
+}
+
+#[test]
+fn a_file_that_changes_while_a_hook_is_deleted_stays_as_it_is() {
+    let home = Home::new();
+    home.write(".claude/settings.json", &hook("gone"));
+    let reads = std::cell::Cell::new(0);
+    let read = || {
+        reads.set(reads.get() + 1);
+        if reads.get() == 2 {
+            let more = hook("gone").replacen('{', "{\"new\":1,", 1);
+            home.write(".claude/settings.json", &more);
+        }
+        Ok(home.claude(None).hooks.unwrap().remove(0))
+    };
+    let result = removal::remove(read, false, &home.root.join("backups"), |_| Ok(()));
+    assert_eq!(result, Err("configuration_changed".into()));
+    let left = fs::read_to_string(home.root.join(".claude/settings.json")).unwrap();
+    assert!(left.contains("\"new\":1") && left.contains("gone"));
+}
+
+#[test]
+fn equal_commands_in_different_states_are_told_apart() {
+    let home = Home::new();
+    let path = home.root.join(".codex/hooks.json");
+    let same = r#"{"hooks":[{"command":"same"}]}"#;
+    home.write(".codex/hooks.json", &format!(r#"{{"hooks":{{"Stop":[{same},{same}]}}}}"#));
+    let state = |index: usize, rest: &str| {
+        let place = format!("{}:stop:{index}:0", path.display());
+        format!("[hooks.state.\"{place}\"]\ntrusted_hash = \"x\"\n{rest}")
+    };
+    let config = [state(0, ""), state(1, "enabled = false\n")].concat();
+    home.write(".codex/config.toml", &config);
+    let rows = home.codex(None).hooks.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].id, rows[1].id);
+    let read = || {
+        let mut hooks = home.codex(None).hooks.unwrap().into_iter();
+        hooks.find(|hook| hook.id == rows[1].id).ok_or("hook_gone".to_string())
+    };
+    removal::remove(read, true, &home.root.join("backups"), |_| Ok(())).unwrap();
+    let left = home.codex(None).hooks.unwrap();
+    assert_eq!((left.len(), left[0].state), (1, LoadState::Active));
+}
+
+#[test]
+fn hooks_behind_a_link_are_only_for_reading() {
+    let home = Home::new();
+    home.write(".codex/hooks.json", &hook("codex"))
+        .link(".codex/hooks.json", ".grok/hooks/shared.json")
+        .write("app/hooks/log/HOOK.yaml", "events: [\"agent:start\"]")
+        .write("app/hooks/log/handler.py", "")
+        .link("app/hooks", ".hermes/hooks");
+    for id in ["cursor", "hermes-agent"] {
+        let hooks = home.agent(id, None).hooks.unwrap();
+        assert_eq!((hooks.len(), hooks[0].removable), (1, None), "{id}");
+    }
+}
+
+#[test]
+fn a_replaced_hook_folder_is_not_the_one_that_was_opened() {
+    let home = Home::new();
+    home.write(".hermes/hooks/log/HOOK.yaml", "events: [\"agent:start\"]")
+        .write(".hermes/hooks/log/handler.py", "old");
+    let id = || home.agent("hermes-agent", None).hooks.unwrap().remove(0).id;
+    let opened = id();
+    assert_eq!(id(), opened);
+    home.write(".hermes/hooks/log/handler.py", "newer");
+    assert_ne!(id(), opened);
+    home.write(".hermes/hooks/log/lib/a.py", "old");
+    let opened = id();
+    home.write(".hermes/hooks/log/lib/a.py", "newer");
+    assert_ne!(id(), opened);
+}
+
+#[test]
+fn a_file_from_windows_keeps_its_line_breaks() {
+    let home = Home::new();
+    let text = "a = 1 # one\n\n[[hooks]]\nevent = \"Stop\"\ncommand = \"gone\"\n\n[b]\nc = 2\n";
+    home.write(".kimi-code/config.toml", &text.replace('\n', "\r\n"));
+    delete(&home, "kimi-code", "gone").unwrap();
+    let left = fs::read_to_string(home.root.join(".kimi-code/config.toml")).unwrap();
+    assert_eq!(left, "a = 1 # one\r\n\r\n[b]\r\nc = 2\r\n");
 }

@@ -57,8 +57,8 @@ describe("adding an MCP server", () => {
     const key = /** @type {HTMLInputElement} */ (screen.getByLabelText(/^Authorization/));
     expect(key.type).toBe("password");
     await fireEvent.input(key, { target: { value: "Bearer abc" } });
-    await click("Next");
     await screen.findAllByText("covered ••••••");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install" })).toBeEnabled());
     expect(mcp.addMcpServer).not.toHaveBeenCalled();
     await click("Install");
     await screen.findByText(/Another program just changed/);
@@ -82,25 +82,48 @@ describe("adding an MCP server", () => {
   });
 
   it("writes only what the preview showed, under the name that was typed", async () => {
-    /** @type {(value: any) => void} */
-    let answer = () => {};
-    mcp.previewMcpServer.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    /** @type {((value: any) => void)[]} */
+    const answers = [];
+    const preview = (/** @type {string} */ content) => [{ ...target(claude), path: claude.path, content, creates: false }];
+    mcp.previewMcpServer.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
     mcp.addMcpServer.mockResolvedValue([{ ...target(claude), path: claude.path, error: null }]);
     render(DiscoverModule);
     await click("MCP");
     await click("Install DeepWiki");
     const boxes = await screen.findAllByRole("checkbox");
-    await fireEvent.input(screen.getByLabelText(/^Name/), { target: { value: "wiki2" } });
-    await waitFor(() => expect(mcp.listMcpAddPlaces).toHaveBeenLastCalledWith(expect.objectContaining({ name: "wiki2" })));
+    const install = screen.getByRole("button", { name: "Install" });
+    expect(install).toBeDisabled();
     await fireEvent.click(boxes[0]);
-    await click("Next");
-    expect(boxes[1]).toBeDisabled();
-    expect(screen.getByLabelText(/^Name/)).toBeDisabled();
-    answer([{ ...target(claude), path: claude.path, content: "covered", creates: false }]);
-    await screen.findByText("covered");
+    await waitFor(() => expect(answers).toHaveLength(1));
+    answers[0](preview("first"));
+    await screen.findByText("first");
+    expect(install).toBeEnabled();
+    await fireEvent.input(screen.getByLabelText(/^Name/), { target: { value: "wiki2" } });
+    // What is on screen still shows the other name.
+    expect(install).toBeDisabled();
+    await waitFor(() => expect(mcp.listMcpAddPlaces).toHaveBeenLastCalledWith(expect.objectContaining({ name: "wiki2" })));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1](preview("second"));
+    await screen.findByText("second");
+    expect(install).toBeEnabled();
     await click("Install");
     await screen.findByRole("button", { name: "View on the MCP page" });
     expect(mcp.addMcpServer).toHaveBeenCalledWith(expect.objectContaining({ name: "wiki2" }), [target(claude)]);
+  });
+
+  it("says why nothing can be written, and installs once that has changed", async () => {
+    mcp.previewMcpServer.mockRejectedValueOnce("mcp_unreadable");
+    render(DiscoverModule);
+    await click("MCP");
+    await click("Install DeepWiki");
+    const boxes = await screen.findAllByRole("checkbox");
+    await fireEvent.click(boxes[0]);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install" })).toBeDisabled();
+    await fireEvent.click(boxes[1]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install" })).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mcp.previewMcpServer).toHaveBeenCalledTimes(2);
   });
 
   it("says when the program a server needs is missing", async () => {
@@ -135,6 +158,28 @@ describe("adding an MCP server", () => {
     await click("MCP");
     expect(screen.queryByText("Context7")).toBeNull();
     expect(screen.getByText("Playwright")).toBeVisible();
+  });
+});
+
+describe("leaving the page", () => {
+  it("stays as it was and looks again at what is installed", async () => {
+    discover.listPlugins.mockResolvedValue({ program: true, plugins: [] });
+    const { rerender, component } = render(DiscoverModule, { shown: true });
+    await click("MCP");
+    await click("Browser");
+    await click("Plugins");
+    await waitFor(() => expect(discover.listPlugins).toHaveBeenCalledTimes(2));
+    await click("MCP");
+    await click("Install Playwright");
+    expect(component.hasWindow()).toBe(true);
+    await click("Cancel");
+    expect(component.hasWindow()).toBe(false);
+    await rerender({ shown: false });
+    expect(screen.getByText("Playwright")).not.toBeVisible();
+    await rerender({ shown: true });
+    expect(screen.getByText("Playwright")).toBeVisible();
+    expect(screen.queryByText("Context7")).toBeNull();
+    await waitFor(() => expect(discover.listPlugins).toHaveBeenCalledTimes(4));
   });
 });
 

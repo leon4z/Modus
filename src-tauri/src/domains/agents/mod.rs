@@ -11,6 +11,7 @@ mod places;
 mod plugins;
 mod profiles;
 mod projects;
+mod removal;
 mod sources;
 mod types;
 mod written;

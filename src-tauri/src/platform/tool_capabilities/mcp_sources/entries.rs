@@ -15,6 +15,39 @@ pub(crate) const EXISTS: &str = "mcp_exists";
 pub(crate) const NOT_PRESERVED: &str = "mcp_not_preserved";
 const UNREADABLE: &str = "mcp_unreadable";
 
+/// One step from the root of a file to something in it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Step {
+    Key(String),
+    Index(usize),
+}
+
+impl Step {
+    pub fn of<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        match self {
+            Step::Key(key) => value.get(key),
+            Step::Index(index) => value.get(index),
+        }
+    }
+
+    fn of_mut<'a>(&self, value: &'a mut Value) -> Option<&'a mut Value> {
+        match self {
+            Step::Key(key) => value.get_mut(key),
+            Step::Index(index) => value.get_mut(index),
+        }
+    }
+
+    fn remove_from(&self, value: &mut Value) -> Option<Value> {
+        match (self, value) {
+            (Step::Key(key), Value::Object(map)) => map.remove(key),
+            (Step::Index(index), Value::Array(list)) if *index < list.len() => {
+                Some(list.remove(*index))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Where the entries live. A file without any gets the section its tool reads.
 fn section(capability: &ToolCapability, content: &str) -> Result<Vec<String>, String> {
     let raw = &capability.source_path;
@@ -34,7 +67,7 @@ fn section(capability: &ToolCapability, content: &str) -> Result<Vec<String>, St
     Ok(path)
 }
 
-fn value(format: &ToolCapabilityFormat, content: &str) -> Result<Value, String> {
+pub(crate) fn value(format: &ToolCapabilityFormat, content: &str) -> Result<Value, String> {
     let empty = content.trim().is_empty();
     match format {
         _ if empty => Ok(Value::Object(Default::default())),
@@ -111,7 +144,9 @@ pub(crate) fn remove(
         .ok_or("MCP server configuration was not found")?;
     let saved = match capability.format {
         ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => {
-            remove_json(content, &path, name)?
+            let mut steps: Vec<_> = path.iter().cloned().map(Step::Key).collect();
+            steps.push(Step::Key(name.to_string()));
+            remove_json(content, &steps)?
         }
         ToolCapabilityFormat::Toml => source_text::remove_toml(content, &path, name)?,
         ToolCapabilityFormat::Yaml => source_text::remove_yaml(content, &path, name)?,
@@ -119,6 +154,47 @@ pub(crate) fn remove(
     };
     unchanged_otherwise(capability, &saved, &expected)?;
     Ok(saved)
+}
+
+/// Removes whatever `path` leads to, in any file, and proves that nothing else changed.
+pub(crate) fn remove_at(
+    format: &ToolCapabilityFormat,
+    content: &str,
+    path: &[Step],
+) -> Result<String, String> {
+    // What held only this entry can read as empty, as null or as missing.
+    fn trimmed(mut value: Value, mut holders: &[Step]) -> Value {
+        while let Some((step @ Step::Key(_), above)) = holders.split_last() {
+            let holder = above.iter().try_fold(&mut value, |value, step| step.of_mut(value));
+            let Some(holder) = holder else { break };
+            match step.of(holder) {
+                Some(Value::Array(list)) if !list.is_empty() => break,
+                Some(Value::Object(map)) if !map.is_empty() => break,
+                _ => step.remove_from(holder),
+            };
+            holders = above;
+        }
+        value
+    }
+    let (last, holders) = path.split_last().ok_or(NOT_PRESERVED)?;
+    let mut expected = value(format, content)?;
+    holders
+        .iter()
+        .try_fold(&mut expected, |value, step| step.of_mut(value))
+        .and_then(|holder| last.remove_from(holder))
+        .ok_or(NOT_PRESERVED)?;
+    let saved = match format {
+        ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc => remove_json(content, path)?,
+        ToolCapabilityFormat::Toml => source_text::remove_toml_at(content, path)?,
+        ToolCapabilityFormat::Yaml => source_text::remove_yaml_at(content, path)?,
+        _ => return Err(NOT_PRESERVED.into()),
+    };
+    let after = value(format, &saved).map_err(|_| NOT_PRESERVED)?;
+    if trimmed(after, holders) == trimmed(expected, holders) {
+        Ok(saved)
+    } else {
+        Err(NOT_PRESERVED.into())
+    }
 }
 
 fn unchanged_otherwise(
@@ -155,11 +231,12 @@ fn unchanged_otherwise(
 // ── JSON ───────────────────────────────────────────────────────────
 
 struct Member {
+    /// Empty for an item of a list.
     key: Range<usize>,
     value: Range<usize>,
 }
 
-/// The members of the object that starts at `at`, and where its closing brace is.
+/// The members of the object or list that starts at `at`, and where it closes.
 /// `text` has comments blanked and is known to be valid.
 fn members(text: &str, at: usize) -> Option<(Vec<Member>, usize)> {
     let bytes = text.as_bytes();
@@ -180,13 +257,15 @@ fn members(text: &str, at: usize) -> Option<(Vec<Member>, usize)> {
         Some(i + 1)
     };
     let mut found = Vec::new();
-    if *bytes.get(at)? != b'{' {
-        return None;
-    }
+    let close = match *bytes.get(at)? {
+        b'{' => b'}',
+        b'[' => b']',
+        _ => return None,
+    };
     let mut i = skip(at + 1, b",");
-    while *bytes.get(i)? != b'}' {
-        let key = i..string(i)?;
-        let start = skip(key.end, b":");
+    while *bytes.get(i)? != close {
+        let key = if close == b'}' { i..string(i)? } else { i..i };
+        let start = skip(key.end, if close == b'}' { b":" } else { b"" });
         let mut depth = 0usize;
         let mut end = start;
         loop {
@@ -224,6 +303,15 @@ fn members(text: &str, at: usize) -> Option<(Vec<Member>, usize)> {
 
 fn key_of(text: &str, member: &Member) -> Option<String> {
     serde_json::from_str(&text[member.key.clone()]).ok()
+}
+
+fn position(text: &str, inside: &[Member], step: &Step) -> Option<usize> {
+    match step {
+        Step::Key(name) => inside
+            .iter()
+            .position(|member| key_of(text, member).as_ref() == Some(name)),
+        Step::Index(index) => (*index < inside.len()).then_some(*index),
+    }
 }
 
 fn line_start(text: &str, at: usize) -> usize {
@@ -392,23 +480,19 @@ fn pretty(value: &Value, unit: &str) -> Result<String, String> {
     String::from_utf8(out).map_err(|_| UNREADABLE.into())
 }
 
-fn remove_json(content: &str, path: &[String], name: &str) -> Result<String, String> {
+fn remove_json(content: &str, path: &[Step]) -> Result<String, String> {
+    let (last, path) = path.split_last().ok_or(NOT_PRESERVED)?;
     // Trailing commas are blanked here, so an entry is followed by at most one that counts.
     normalize_jsonc(content).map_err(|_| UNREADABLE)?;
     let blank = strip_jsonc_comments(content).map_err(|_| UNREADABLE)?;
-    let mut object = blank.find('{').ok_or(UNREADABLE)?;
-    for key in path {
+    let mut object = blank.find(['{', '[']).ok_or(UNREADABLE)?;
+    for step in path {
         let (inside, _) = members(&blank, object).ok_or(UNREADABLE)?;
-        let next = inside
-            .iter()
-            .find(|member| key_of(&blank, member).as_deref() == Some(key));
-        object = next.ok_or(NOT_PRESERVED)?.value.start;
+        let next = position(&blank, &inside, step).ok_or(NOT_PRESERVED)?;
+        object = inside[next].value.start;
     }
     let (inside, close) = members(&blank, object).ok_or(UNREADABLE)?;
-    let at = inside
-        .iter()
-        .position(|member| key_of(&blank, member).as_deref() == Some(name))
-        .ok_or(NOT_PRESERVED)?;
+    let at = position(&blank, &inside, last).ok_or(NOT_PRESERVED)?;
     let member = &inside[at];
     let comma = |from: usize| {
         let rest = &blank[from..close];

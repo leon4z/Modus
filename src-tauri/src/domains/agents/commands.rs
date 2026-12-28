@@ -4,7 +4,7 @@ use super::editing::{self, OpenedItem};
 use super::general::{self, Personal, Scene};
 use super::places::Places;
 use super::{
-    claude_code, codex, plugins, profiles, projects, AgentContext, ContextItem, Hook, LoadState, Origin,
+    claude_code, codex, plugins, profiles, projects, removal, AgentContext, ContextItem, Hook, LoadState, Origin,
     Section,
 };
 use crate::adapters::{DetectedTool, RuleFormat, ToolRegistry};
@@ -110,6 +110,32 @@ pub fn read_agent_hook(
         .ok_or_else(|| "hook_gone".into())
 }
 
+/// Deletes one hook of the user. Returns where the file was backed up, or nothing for a folder,
+/// which goes to the Trash.
+#[tauri::command(async)]
+pub fn remove_agent_hook(
+    registry: State<'_, Mutex<ToolRegistry>>,
+    tool_id: String,
+    project: Option<String>,
+    id: String,
+) -> Result<Option<PathBuf>, String> {
+    let config = crate::platform::config::load_config();
+    let tool = {
+        let registry = registry.lock().unwrap();
+        crate::domains::tools::canonical_active_tool_id(&registry, &config, &tool_id)?
+    };
+    let project = opened(project)?;
+    let read = || {
+        let hooks = inspect(&registry, &tool, project.as_ref())?.hooks;
+        let mut hooks = hooks.into_iter().flatten();
+        hooks.find(|hook| hook.id == id).ok_or_else(|| "hook_gone".to_string())
+    };
+    let trash = |path: &Path| crate::domains::skills::repositories::trash_entry(path).map(|_| ());
+    let backups = env::backups_dir().join("hooks").join(&tool);
+    // Codex keeps what the user approved under the position of each command.
+    removal::remove(read, tool == "codex", &backups, trash)
+}
+
 fn opened(project: Option<String>) -> Result<Option<projects::Project>, String> {
     project
         .map(|path| projects::Project::open(Path::new(&path)))
@@ -133,8 +159,9 @@ fn inspect(
     };
     let mut found =
         context(id, project, personal, &places).ok_or_else(|| "unsupported_agent".to_string())?;
-    if !crate::domains::discover::removes_plugins(id) {
-        found.plugins.iter_mut().flatten().for_each(|plugin| plugin.id = None);
+    let removable = crate::domains::discover::removable_plugins(id);
+    for plugin in found.plugins.iter_mut().flatten() {
+        plugin.id = plugin.id.take().filter(|id| removable(id));
     }
     Ok(found)
 }

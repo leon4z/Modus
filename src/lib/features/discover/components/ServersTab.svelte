@@ -3,7 +3,7 @@
   import { onDestroy } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { locale, t } from "$lib/shared/i18n/index.js";
-  import AddServerDialog from "./AddServerDialog.svelte";
+  import InstallServerDialog from "./InstallServerDialog.svelte";
   import CatalogCards from "./CatalogCards.svelte";
   import CategoryChips from "./CategoryChips.svelte";
   import ResultRows from "./ResultRows.svelte";
@@ -151,9 +151,9 @@
 </div>
 
 {#if viewing}
-  <ServerDetail server={viewing} onClose={() => (viewing = null)} onAdd={addViewed} />
+  <ServerDetail server={viewing} onClose={() => (viewing = null)} onInstall={addViewed} />
 {:else if adding}
-  <AddServerDialog server={adding} onClose={() => (adding = null)} />
+  <InstallServerDialog server={adding} onClose={() => (adding = null)} />
 {/if}
 
 <style>

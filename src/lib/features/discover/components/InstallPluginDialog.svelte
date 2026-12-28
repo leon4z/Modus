@@ -2,10 +2,10 @@
   // Purpose: Install a plugin: choose the agents, see what will run, then let each agent's own command do it.
   import { onMount, untrack } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
-  import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import { t } from "$lib/shared/i18n/index.js";
   import Notice from "./Notice.svelte";
   import StepDialog from "./StepDialog.svelte";
+  import TargetOption from "./TargetOption.svelte";
   import { changePlugin, getPluginCommand, getPluginTargets, inspectPlugin } from "../api/discover.js";
   import { madeForAnother, pluginErrorKey, pluginParts } from "../domain/plugins.js";
 
@@ -125,16 +125,11 @@
     <h4>{$t("discover.add_to")}</h4>
     <div class="item-list group">
       {#each targets as target (target.agent)}
-        <label class="option" class:taken={!isFree(target)}>
-          <input type="checkbox" class="check-field" value={target.agent} bind:group={picked} disabled={Boolean(running) || !isFree(target)} />
-          <ToolIcon toolId={target.agent} size={16} />
-          <span class="body">
-            <span>{nameOf(target.agent)}</span>
-            {#if target.problem}<span class="muted">{message(target.problem, target.agent)}</span>
-            {:else if looks[target.agent]?.problem}<span class="muted">{looks[target.agent].problem}</span>{/if}
-          </span>
-          {#if target.state === "yes" || target.state === "account"}<span class="tag">{$t("discover.copy.same")}</span>{/if}
-        </label>
+        <TargetOption
+          toolId={target.agent} name={nameOf(target.agent)} value={target.agent} bind:group={picked} busy={Boolean(running)} taken={!isFree(target)}
+          hint={target.problem ? message(target.problem, target.agent) : looks[target.agent]?.problem || ""}
+          tag={target.state === "yes" || target.state === "account" ? $t("discover.copy.same") : ""}
+        />
       {/each}
     </div>
     {#if madeForAnother(plugin.id, picked)}<p class="muted note">{$t("discover.plugin.other_agent", { agent: nameOf("claude-code") })}</p>{/if}
@@ -176,11 +171,5 @@
   .note { margin-bottom: 16px; }
   .muted { font-size: 12px; line-height: 1.6; color: var(--color-text-muted); }
   .group { margin-bottom: 16px; }
-  .option { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
-  .option:hover { background: var(--bg-hover); }
-  .option.taken { cursor: default; }
-  .option.taken .body { color: var(--color-text-muted); }
-  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-  .tag { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--bg-subtle); color: var(--color-text-muted); font-size: 11px; white-space: nowrap; }
   pre { max-height: 220px; overflow: auto; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--bg-group); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 </style>

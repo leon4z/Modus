@@ -37,3 +37,8 @@ export async function saveAgentItem(toolId, project, kind, item, content, revisi
 export async function readAgentHook(toolId, project, hook) {
   return invoke("read_agent_hook", { toolId, project, id: hook.id });
 }
+
+/** Resolves to the backup of the file, or to nothing when a folder went to the Trash. @param {string} toolId @param {string | null} project @param {any} hook @returns {Promise<string | null>} */
+export async function removeAgentHook(toolId, project, hook) {
+  return invoke("remove_agent_hook", { toolId, project, id: hook.id });
+}

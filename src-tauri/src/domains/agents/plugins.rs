@@ -232,6 +232,25 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             let settings = read(&scene.own(".copilot/settings.json"));
             copilot(scene, &settings)
         }
+        Plugins::DeepSeek => {
+            let mut found = Vec::new();
+            for (profile, dir) in folders(&scene.own(".dsh/profiles")) {
+                let path = dir.join("package.json");
+                let file = read(&path);
+                let added = at(&file, "dependencies").and_then(Value::as_object);
+                // The rest of the bundles come with the app.
+                for name in strings(at(&file, "dsh.profile.bundles")) {
+                    if added.is_some_and(|added| added.contains_key(&name)) {
+                        let shown = format!("{name} · {profile}");
+                        let mut plugin = Plugin::new(shown, &path, Some(true)).known_as(format!("{profile}/{name}"));
+                        // A program that says at run time what it adds.
+                        plugin.closed = true;
+                        found.push(plugin);
+                    }
+                }
+            }
+            found
+        }
         Plugins::Grok => {
             let registry = read(&scene.own(".grok/installed-plugins/registry.json"));
             let settings = read(&scene.own(".grok/config.toml"));
@@ -246,7 +265,11 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                 .filter(|(_, path)| path.join("plugin.yaml").is_file())
                 .map(|(name, path)| {
                     let enabled = on.contains(&name) && !off.contains(&name);
-                    Plugin::new(name, &path, Some(enabled))
+                    // Its command deletes the folder for good, so only what it downloaded may go.
+                    // It makes shallow clones, which no repository started here can be.
+                    let copy = !path.is_symlink() && path.join(".git/shallow").is_file();
+                    let plugin = Plugin::new(&name, &path, Some(enabled));
+                    if copy { plugin.known_as(name) } else { plugin }
                 })
                 .collect()
         }
@@ -292,8 +315,11 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
             for (dir, has_folder) in dirs {
                 for name in ["opencode.jsonc", "opencode.json"] {
                     let path = dir.join(name);
-                    for entry in array(&read(&path), "plugins") {
-                        let name = entry.as_str().or_else(|| text(&entry, "package"));
+                    let file = read(&path);
+                    // The first key is the older one, which `opencode plugin` still writes.
+                    for entry in ["plugin", "plugins"].iter().flat_map(|key| array(&file, key)) {
+                        let first = entry.get(0).and_then(Value::as_str);
+                        let name = entry.as_str().or(first).or_else(|| text(&entry, "package"));
                         found.extend(name.and_then(|name| package(scene, name, &path)));
                     }
                 }
@@ -314,7 +340,17 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                 let path = dir.join("settings.json");
                 for entry in array(&read(&path), "packages") {
                     let name = entry.as_str().or_else(|| text(&entry, "source"));
-                    found.extend(name.and_then(|name| package(scene, name, &path)));
+                    let Some((name, plugin)) = name.and_then(|name| Some((name, package(scene, name, &path)?))) else {
+                        continue;
+                    };
+                    // What a project adds is removed there.
+                    let removable = path.starts_with(scene.own(".pi/agent")) && plugin.works();
+                    let id = match name.starts_with(['.', '/']) {
+                        // The command takes a short path from the folder it runs in.
+                        true => plugin.summary.path.clone(),
+                        false => name.to_string(),
+                    };
+                    found.push(if removable { plugin.known_as(id) } else { plugin });
                 }
                 found.extend(programs(&dir.join("extensions"), &["index.ts", "index.js"]));
             }
@@ -504,7 +540,8 @@ fn openclaw(scene: &Scene, settings: &Value) -> Vec<Plugin> {
             None => PathBuf::from(path),
         })
         .filter(|path| scene.may_read(path));
-    let mut roots: Vec<PathBuf> = folders(&scene.own(".openclaw/extensions"))
+    let own = scene.own(".openclaw/extensions");
+    let mut roots: Vec<PathBuf> = folders(&own)
         .into_iter()
         .map(|(_, path)| path)
         .collect();
@@ -522,7 +559,8 @@ fn openclaw(scene: &Scene, settings: &Value) -> Vec<Plugin> {
             let id = text(&manifest, "id")?.to_string();
             let mut plugin = Plugin::new(&id, &root, Some(on(&id)));
             plugin.manifest = manifest;
-            Some(plugin)
+            // Others stay where the user keeps them, and the agent has no record of installing them.
+            Some(if root.starts_with(&own) { plugin.known_as(id) } else { plugin })
         })
         .collect()
 }
@@ -613,7 +651,7 @@ pub(super) fn hermes_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut A
             Value::Null
         }
     };
-    let source = Source::new(scene.home, &path, Origin::Personal, scene.project);
+    let source = Source::new(scene.home, &path, Origin::Personal, scene.project).owned("hooks");
     if let Some(listed) = settings.get("hooks") {
         found.extend(super::hooks::collect(listed, Shape::Events, &source));
     }

@@ -13,7 +13,7 @@
     removeMcpServer,
     saveMcpServerConfigFragment,
   } from "$lib/features/mcp/api/mcp.js";
-  import { buildMcpEntries, buildMcpOverview, mcpServerAddress } from "$lib/features/mcp/domain/mcpOverview.js";
+  import { buildMcpEntries, buildMcpOverview, mcpServerAddress, removalErrorKey } from "$lib/features/mcp/domain/mcpOverview.js";
   import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ToolIconStack from "$lib/shared/components/ToolIconStack.svelte";
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
@@ -467,10 +467,7 @@
       backupPath = backup;
       finishAndRecordModulePerformanceRun(run, "success");
     } catch (/** @type {any} */ e) {
-      const code = String(e);
-      error = code === "configuration_changed" ? $t("global.msg.configuration_changed")
-        : code === "mcp_not_preserved" ? $t("mcp.panel.remove_not_preserved")
-        : $t("mcp.panel.remove_failed", { err: code });
+      error = $t(removalErrorKey(e), { err: String(e) });
       finishAndRecordModulePerformanceRun(run, "failed");
     } finally {
       saving = false;

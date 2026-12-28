@@ -1,6 +1,6 @@
 // Purpose: Replace one MCP entry in its source text so that comments, order and other settings survive.
 
-use super::entries::{ordered, Ordered, NOT_PRESERVED};
+use super::entries::{ordered, Ordered, Step, NOT_PRESERVED};
 use super::{
     candidate_paths, json_mcp_section, json_mcp_servers, jsonc_mcp_key, toml_value_at_path,
     unique_object,
@@ -486,7 +486,98 @@ pub(super) fn remove_toml(content: &str, path: &[String], name: &str) -> Result<
         .as_table_like_mut()
         .and_then(|table| table.remove(name))
         .ok_or(NOT_FOUND)?;
-    Ok(doc.to_string())
+    Ok(with_line_breaks_of(content, doc.to_string()))
+}
+
+/// The TOML writer only knows plain line breaks. A file from Windows gets its own back.
+fn with_line_breaks_of(content: &str, saved: String) -> String {
+    let windows = content.contains("\r\n") && !content.replace("\r\n", "").contains('\n');
+    if windows {
+        saved.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        saved
+    }
+}
+
+pub(super) fn remove_toml_at(content: &str, path: &[Step]) -> Result<String, String> {
+    let (last, holders) = path.split_last().ok_or(NOT_PRESERVED)?;
+    let mut doc = toml_document(content)?;
+    let mut holder = doc.as_item_mut();
+    for step in holders {
+        holder = match step {
+            Step::Key(key) => holder.get_mut(key.as_str()),
+            Step::Index(index) => holder.get_mut(*index),
+        }
+        .ok_or(NOT_PRESERVED)?;
+    }
+    let removed = match last {
+        Step::Key(key) => holder
+            .as_table_like_mut()
+            .and_then(|table| table.remove(key))
+            .is_some(),
+        Step::Index(index) => {
+            if let Some(tables) = holder.as_array_of_tables_mut() {
+                let there = *index < tables.len();
+                there.then(|| tables.remove(*index));
+                there
+            } else if let Some(list) = holder.as_array_mut() {
+                let there = *index < list.len();
+                there.then(|| list.remove(*index));
+                there
+            } else {
+                false
+            }
+        }
+    };
+    removed
+        .then(|| with_line_breaks_of(content, doc.to_string()))
+        .ok_or(NOT_PRESERVED.into())
+}
+
+/// Only whole lines go, so an entry that shares a line with another needs the whole file.
+pub(super) fn remove_yaml_at(content: &str, path: &[Step]) -> Result<String, String> {
+    let mut loader = YamlLoader::<MarkedYaml>::default();
+    Parser::new_from_str(content)
+        .load(&mut loader, false)
+        .map_err(|_| INVALID_YAML)?;
+    let documents = loader.into_documents();
+    let mut node = documents.first().ok_or(NOT_PRESERVED)?;
+    let mut begins = node;
+    for step in path {
+        (begins, node) = match step {
+            Step::Key(name) => node.data.as_mapping().and_then(|mapping| {
+                let mut entries = mapping.iter();
+                entries.find(|(key, _)| key.data.as_str() == Some(name))
+            }),
+            Step::Index(index) => node
+                .data
+                .as_sequence()
+                .and_then(|list| list.get(*index))
+                .map(|item| (item, item)),
+        }
+        .ok_or(NOT_PRESERVED)?;
+    }
+    let first = byte_offset(content, begins.span.start.index()).ok_or(NOT_PRESERVED)?;
+    let last = byte_offset(content, node.span.end.index()).ok_or(NOT_PRESERVED)?;
+    let start = content[..first].rfind('\n').map_or(0, |i| i + 1);
+    let lead = content[start..first].trim();
+    if lead != if matches!(path.last(), Some(Step::Index(_))) { "-" } else { "" } {
+        return Err(NOT_PRESERVED.into());
+    }
+    // A block ends where the next one starts, so comments in between belong to that one.
+    let mut end = first + content[first..last.max(first)].trim_end().len();
+    while let Some(line) = content[first..end].rfind('\n').map(|i| first + i + 1) {
+        if !content[line..end].trim_start().starts_with('#') {
+            break;
+        }
+        end = first + content[first..line].trim_end().len();
+    }
+    let end = content[end..]
+        .find('\n')
+        .map_or(content.len(), |i| end + i + 1);
+    let mut saved = content.to_string();
+    saved.replace_range(start..end, "");
+    Ok(saved)
 }
 
 /// `value` as block YAML, with every line after `indent`.

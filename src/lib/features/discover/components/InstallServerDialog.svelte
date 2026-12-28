@@ -1,21 +1,22 @@
 <script>
-  // Purpose: Choose how a server runs and which agents get it, look at the entries, then write them.
-  import { onMount } from "svelte";
+  // Purpose: Install an MCP server: choose the agents, see what goes into their files, then write it.
+  import { onMount, untrack } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
-  import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import { addMcpServer, isMcpProgramFound, listMcpAddPlaces, previewMcpServer, requestedServer } from "$lib/features/mcp/index.js";
   import { activeToolId, activeView, clientSourceLabels, pendingSubTab, tools } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import Notice from "./Notice.svelte";
   import StepDialog from "./StepDialog.svelte";
+  import TargetOption from "./TargetOption.svelte";
   import { buildServer, serverErrorKey, wayId } from "../domain/servers.js";
+
+  /** Typing should not ask again for every letter. */
+  const PAUSE_MS = 250;
 
   /** @type {{ server: any, onClose: () => void }} */
   let { server, onClose } = $props();
 
-  /** @type {"choose" | "confirm" | "done"} */
-  let step = $state("choose");
   // svelte-ignore state_referenced_locally
   let name = $state(server.name);
   let wayIndex = $state(0);
@@ -24,8 +25,10 @@
   let places = $state.raw(/** @type {any[] | null} */ (null));
   let picked = $state(/** @type {string[]} */ ([]));
   let previews = $state.raw(/** @type {any[]} */ ([]));
-  /** What the preview showed. Only this is written. @type {{ server: any, targets: any[] } | null} */
+  /** What the preview shows. Only this is written. @type {{ server: any, targets: any[] } | null} */
   let agreed = $state.raw(null);
+  /** Why there is no preview. */
+  let refused = $state("");
   let outcome = $state.raw(/** @type {any[]} */ ([]));
   let missingProgram = $state(false);
   let busy = $state(false);
@@ -37,6 +40,10 @@
   let way = $derived(server.ways[wayIndex]);
   let entry = $derived(buildServer(name.trim(), way, values));
   let targets = $derived((places || []).filter((place) => picked.includes(placeId(place))));
+  let request = $derived({ server: entry, targets: targets.map(({ tool_id, source_id }) => ({ tool_id, source_id })) });
+  let current = $derived(JSON.stringify(request));
+  // Whatever changes after the preview has to be seen first.
+  let ready = $derived(targets.length > 0 && !refused && JSON.stringify(agreed) === current);
   let written = $derived(outcome.filter((item) => item.path));
 
   /** @param {any} place */
@@ -103,25 +110,27 @@
   /** Another name can be free where this one is taken. */
   function rename() {
     clearTimeout(typing);
-    typing = setTimeout(() => { error = ""; void loadPlaces(); }, 250);
+    typing = setTimeout(() => { error = ""; void loadPlaces(); }, PAUSE_MS);
   }
 
-  async function preview() {
-    if (busy || !targets.length) return;
-    busy = true;
-    error = "";
-    try {
-      const request = { server: entry, targets: targets.map(({ tool_id, source_id }) => ({ tool_id, source_id })) };
-      previews = await previewMcpServer(request.server, request.targets);
-      agreed = request;
-      step = "confirm";
-    } catch (cause) {
-      error = message(cause);
-      void loadPlaces();
-    } finally {
-      busy = false;
-    }
-  }
+  $effect(() => {
+    const wanted = current;
+    if (!targets.length || outcome.length) return;
+    let gone = false;
+    const waiting = setTimeout(async () => {
+      const asked = JSON.parse(wanted);
+      try {
+        const found = await previewMcpServer(asked.server, asked.targets);
+        if (gone) return;
+        previews = found;
+        agreed = asked;
+        refused = "";
+      } catch (cause) {
+        if (!gone) refused = message(cause);
+      }
+    }, untrack(() => agreed || refused) ? PAUSE_MS : 0);
+    return () => { gone = true; clearTimeout(waiting); };
+  });
 
   /** @param {any[]} wanted */
   async function add(wanted) {
@@ -132,7 +141,6 @@
       const next = await addMcpServer(agreed.server, wanted.map(({ tool_id, source_id }) => ({ tool_id, source_id })));
       const replaced = new Map(next.map((/** @type {any} */ item) => [placeId(item), item]));
       outcome = outcome.length ? outcome.map((item) => replaced.get(placeId(item)) || item) : next;
-      step = "done";
     } catch (cause) {
       error = message(cause);
     } finally {
@@ -150,9 +158,9 @@
   }
 </script>
 
-<StepDialog title={$t(step === "confirm" ? "discover.server.confirm_title" : "discover.add_title", { name: server.title })} {busy} {onClose}>
+<StepDialog title={$t("discover.add_title", { name: server.title })} {busy} {onClose}>
   {#if error}<Notice>{error}</Notice>{/if}
-  {#if step === "choose"}
+  {#if !outcome.length}
     {#if missingProgram}<Notice>{$t(`discover.server.missing.${way.command}`)}</Notice>{/if}
     {#if server.ways.length > 1}
       <h4>{$t("discover.server.how")}</h4>
@@ -175,15 +183,11 @@
       {#if places.length}
         <div class="item-list group">
           {#each places as place (placeId(place))}
-            <label class="option place" class:taken={place.problem}>
-              <input type="checkbox" class="check-field" value={placeId(place)} bind:group={picked} disabled={busy || Boolean(place.problem)} />
-              <ToolIcon toolId={place.tool_id} size={16} />
-              <span class="body">
-                <span>{placeName(place)}</span>
-                {#if place.twin && !place.problem}<span class="muted">{$t("discover.server.twin", { name: place.twin })}</span>{/if}
-              </span>
-              {#if place.problem}<span class="tag">{$t(`discover.server.problem.${place.problem}`)}</span>{/if}
-            </label>
+            <TargetOption
+              toolId={place.tool_id} name={placeName(place)} value={placeId(place)} bind:group={picked} {busy} taken={Boolean(place.problem)}
+              hint={place.twin && !place.problem ? $t("discover.server.twin", { name: place.twin }) : ""}
+              tag={place.problem ? $t(`discover.server.problem.${place.problem}`) : ""}
+            />
           {/each}
         </div>
       {:else}
@@ -212,12 +216,18 @@
         <button type="button" class="file-viewer-btn" aria-pressed={revealed} onclick={() => (revealed = !revealed)}>{$t(revealed ? "discover.server.hide" : "discover.server.show")}</button>
       </p>
     {/if}
-  {:else if step === "confirm"}
-    {#each previews as item (placeId(item))}
-      <h4>{nameOf(item)} <span class="muted">{formatPath(item.path)}{#if item.creates} · {$t("discover.server.new_file")}{/if}</span></h4>
-      <pre>{item.content}</pre>
-    {/each}
-    <p class="muted">{$t("discover.server.confirm_hint")}</p>
+    {#if targets.length}
+      <h4 class="changes">{$t("discover.will_write")}</h4>
+      {#if refused}<Notice>{refused}</Notice>{/if}
+      {#if !refused && !agreed}<p class="muted" role="status">{$t("discover.server.preparing")}</p>{/if}
+      {#if !refused && agreed}
+        {#each previews as item (placeId(item))}
+          <p class="file"><span>{nameOf(item)}</span> <span class="muted">{formatPath(item.path)}{#if item.creates} · {$t("discover.server.new_file")}{/if}</span></p>
+          <pre>{item.content}</pre>
+        {/each}
+        <p class="muted">{$t("discover.server.confirm_hint")}</p>
+      {/if}
+    {/if}
   {:else}
     {#each outcome as item (placeId(item))}
       <Notice done={Boolean(item.path)}>
@@ -230,12 +240,9 @@
     {#if written.length}<p class="muted">{$t("discover.server.done_hint")}</p>{/if}
   {/if}
   {#snippet footer()}
-    {#if step === "choose"}
-      <button type="button" class="btn btn-secondary" onclick={onClose}>{$t("discover.cancel")}</button>
-      <button type="button" class="btn btn-primary" disabled={busy || !targets.length} onclick={preview}>{$t("discover.next")}</button>
-    {:else if step === "confirm"}
-      <button type="button" class="btn btn-secondary" disabled={busy} onclick={() => { step = "choose"; error = ""; }}>{$t("discover.previous")}</button>
-      <button type="button" class="btn btn-primary" disabled={busy} onclick={() => add(agreed?.targets || [])}>{$t(busy ? "discover.adding" : "discover.add")}</button>
+    {#if !outcome.length}
+      <button type="button" class="btn btn-secondary" disabled={busy} onclick={onClose}>{$t("discover.cancel")}</button>
+      <button type="button" class="btn btn-primary" disabled={busy || !ready} onclick={() => add(agreed?.targets || [])}>{$t(busy ? "discover.adding" : "discover.add")}</button>
     {:else}
       {#if written.length}<button type="button" class="btn btn-secondary" disabled={busy} onclick={openAdded}>{$t("discover.server.view_added")}</button>{/if}
       <button type="button" class="btn btn-primary" disabled={busy} onclick={onClose}>{$t("discover.done")}</button>
@@ -245,17 +252,14 @@
 
 <style>
   h4 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-  h4 .muted { margin-left: 4px; font-weight: 400; }
+  .changes { margin-top: 18px; }
+  .file { margin-bottom: 6px; font-size: 13px; overflow-wrap: anywhere; }
   .group { margin-bottom: 18px; }
   .option { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
-  .option.place { min-height: 38px; }
   .option:hover { background: var(--bg-hover); }
-  .option.taken { cursor: default; }
-  .option.taken .body { color: var(--color-text-muted); }
   .option input[type="radio"] { flex: none; margin: 0; accent-color: var(--accent); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
   .muted { font-size: 12px; line-height: 1.6; color: var(--color-text-muted); }
-  .tag { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--bg-subtle); color: var(--color-text-muted); font-size: 11px; white-space: nowrap; }
   .input { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; font-size: 12px; }
   .input.name { margin-bottom: 18px; }
   .field { width: 100%; min-height: 32px; padding: 0 10px; box-sizing: border-box; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-group); color: var(--color-text-main); font: inherit; font-size: 13px; }
@@ -263,5 +267,5 @@
   p { margin: 0 2px; }
   .keys { display: flex; align-items: center; gap: 12px; }
   .keys span { flex: 1; }
-  pre { margin: 0 0 16px; padding: 10px 12px; border-radius: 10px; background: var(--bg-group); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  pre { max-height: 220px; overflow: auto; margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--bg-group); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 </style>

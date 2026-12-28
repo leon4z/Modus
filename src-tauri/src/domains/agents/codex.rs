@@ -376,6 +376,11 @@ fn hooks(
                         .find_map(|path| state?.get(&format!("{}:{place}", path.display())));
                     let mut hook = hooks::collect(&one, hooks::Shape::Events, &source);
                     for hook in &mut hook {
+                        let place = source.section.as_ref().map(|section| {
+                            let group = section.key(event).index(group_index);
+                            group.key("hooks").index(index)
+                        });
+                        hook.written.iter_mut().for_each(|entry| entry.place = place.clone());
                         let off = answer.is_some_and(|answer| is(answer, &["enabled"], false));
                         let approved = answer
                             .and_then(|answer| answer.get("trusted_hash")?.as_str())
@@ -408,11 +413,18 @@ fn hooks(
         }
     }
     for (dir, origin, gate) in dirs {
+        let source = |path| {
+            let source = hooks::Source::new(home, path, origin, project).gate(gate);
+            match origin {
+                Origin::Personal => source.owned("hooks"),
+                _ => source,
+            }
+        };
         let path = dir.join("hooks.json");
         match sources::json(&path) {
             Ok(Some(value)) => read(
                 value.get("hooks").cloned().unwrap_or_default(),
-                hooks::Source::new(home, &path, origin, project).gate(gate),
+                source(&path),
             ),
             Ok(None) => {}
             Err(()) => unreadable(context, Section::Hooks, &path),
@@ -428,7 +440,7 @@ fn hooks(
         if let Some(value) = listed.and_then(|value| serde_json::to_value(value).ok()) {
             read(
                 value,
-                hooks::Source::new(home, &path, origin, project).gate(gate),
+                source(&path),
             );
         }
     }

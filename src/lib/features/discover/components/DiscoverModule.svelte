@@ -1,11 +1,15 @@
 <script>
   // Purpose: Find publishers, skills, MCP servers and plugins. Each has a tab that keeps its place.
+  import { untrack } from "svelte";
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
   import { t } from "$lib/shared/i18n/index.js";
   import PluginsTab from "./PluginsTab.svelte";
   import PublishersTab from "./PublishersTab.svelte";
   import ServersTab from "./ServersTab.svelte";
   import SkillsTab from "./SkillsTab.svelte";
+
+  /** `shown` is off while another page is open. This one stays as it was. @type {{ shown?: boolean }} */
+  let { shown = true } = $props();
 
   const TABS = [
     { id: "publishers", label: "discover.tab.publishers" },
@@ -56,6 +60,24 @@
     void refs.skills.open(address, () => (tab = "publishers"));
   }
 
+  let away = false;
+  $effect(() => {
+    if (!shown) away = true;
+    else if (away) {
+      away = false;
+      // Something may have been installed or uninstalled on the other pages.
+      untrack(() => { refs.skills?.recheck(); refs.plugins?.recheck(); });
+    }
+  });
+
+  /** @type {HTMLDivElement | undefined} */
+  let page = $state();
+
+  /** Whether a window is open. Hidden, it would still take the keyboard. */
+  export function hasWindow() {
+    return Boolean(page?.querySelector('[aria-modal="true"]'));
+  }
+
   export function focusModuleSearch() {
     refs[tab]?.focusSearch();
   }
@@ -65,7 +87,7 @@
   }
 </script>
 
-<div class="view-panel">
+<div class="view-panel" hidden={!shown} bind:this={page}>
   <div class="view-fixed-header">
     <div class="view-header management-header-row" data-tauri-drag-region>
       <h2 class="management-header-title" data-tauri-drag-region>{$t("sidebar.discover")}</h2>
@@ -77,14 +99,14 @@
     </div>
   </div>
   <PublishersTab
-    bind:this={refs.publishers} active={tab === "publishers"} chosen={publisher} skills={refs.skills} servers={refs.servers} plugins={refs.plugins}
+    bind:this={refs.publishers} active={shown && tab === "publishers"} chosen={publisher} skills={refs.skills} servers={refs.servers} plugins={refs.plugins}
     onChoose={openPublisher} onLeave={leavePublisher} onBrowse={browse}
   />
-  {#if visited.includes("skills")}<SkillsTab bind:this={refs.skills} active={tab === "skills"} onPublisher={openPublisher} />{/if}
-  {#if visited.includes("servers")}<ServersTab bind:this={refs.servers} active={tab === "servers"} onPublisher={openPublisher} />{/if}
-  {#if visited.includes("plugins")}<PluginsTab bind:this={refs.plugins} active={tab === "plugins"} />{/if}
+  {#if visited.includes("skills")}<SkillsTab bind:this={refs.skills} active={shown && tab === "skills"} onPublisher={openPublisher} />{/if}
+  {#if visited.includes("servers")}<ServersTab bind:this={refs.servers} active={shown && tab === "servers"} onPublisher={openPublisher} />{/if}
+  {#if visited.includes("plugins")}<PluginsTab bind:this={refs.plugins} active={shown && tab === "plugins"} />{/if}
 </div>
 
 <style>
-  .view-panel > :global([hidden]) { display: none; }
+  .view-panel[hidden], .view-panel > :global([hidden]) { display: none; }
 </style>

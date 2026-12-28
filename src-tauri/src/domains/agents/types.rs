@@ -117,6 +117,18 @@ pub struct Hook {
     /// The entry as written, keys included. It leaves only when the user opens the hook.
     #[serde(skip)]
     pub(super) written: Vec<super::written::Entry>,
+    /// `None` when Modus cannot delete it here, or it is not only the user's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removable: Option<Removable>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Removable {
+    /// Out of the file that lists it.
+    Entry,
+    /// The folder it is kept in, to the Trash.
+    Folder,
 }
 
 impl Hook {

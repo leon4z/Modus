@@ -1,13 +1,13 @@
-// Purpose: Read a rule or an MCP server together with the way to save it, whoever owns the file.
-import { buildMcpEntries, listMcpConfigSources, readMcpServerConfigFragment, saveMcpServerConfigFragment } from "$lib/features/mcp/index.js";
+// Purpose: Read a rule an MCP server or a hook together with the way to change it, whoever owns the file.
+import { buildMcpEntries, listMcpConfigSources, readMcpServerConfigFragment, removeMcpServer, saveMcpServerConfigFragment } from "$lib/features/mcp/index.js";
 import { previewRuleChange, readRuleContent, writeRule } from "$lib/features/rules/index.js";
-import { readAgentItem, saveAgentItem } from "../api/agents.js";
+import { readAgentHook, readAgentItem, removeAgentHook, saveAgentItem } from "../api/agents.js";
 import { readConfigFile, saveConfigFile } from "../api/configFiles.js";
 
 /**
  * `save` resolves to the item as it now is, or to `null` when the user decides against it.
- * It is missing when the item is only for reading.
- * @typedef {{ content: string, save?: (content: string) => Promise<Opened | null> }} Opened
+ * It is missing when the item is only for reading. `remove` resolves to the backup of the file, or to `null` when it went to the Trash.
+ * @typedef {{ content: string, save?: (content: string) => Promise<Opened | null>, remove?: () => Promise<string | null> }} Opened
  */
 
 /**
@@ -19,6 +19,10 @@ export async function openItem({ kind, item, agent, project, confirm }) {
   if (kind === "config") {
     const { content, editable, revision } = await readConfigFile(agent.id, item.id);
     return ownConfig(agent.id, item.id, content || "", editable ? revision : null);
+  }
+  if (kind === "hooks") {
+    const content = await readAgentHook(agent.id, project, item);
+    return item.removable ? { content, remove: () => removeAgentHook(agent.id, project, item) } : { content };
   }
   if (item.origin !== "personal") {
     return listed(agent.id, project, kind, item, await readAgentItem(agent.id, project, kind, item));
@@ -60,21 +64,23 @@ function ownRuleAt(toolId, path, confirm, content, identity) {
 /** @param {any} agent @param {any} item @returns {Promise<Opened>} */
 async function ownServer(agent, item) {
   const sources = await listMcpConfigSources(agent.id);
-  const entry = buildMcpEntries(sources, agent.id, agent.capabilities)
-    .find((/** @type {any} */ row) => row.path === item.path && row.label === item.name);
+  const [entry, another] = buildMcpEntries(sources, agent.id, agent.capabilities)
+    .filter((/** @type {any} */ row) => row.path === item.path && row.label === item.name);
   if (!entry) throw "item_gone";
   const fragment = await readMcpServerConfigFragment(agent.id, entry.sourceId, item.name);
-  return ownServerAt(agent.id, entry.sourceId, item.name, fragment.content, fragment.editable ? fragment.revision : null);
+  // A file can hold the name in two sections. The MCP page tells them apart.
+  return ownServerAt(agent.id, entry.sourceId, item.name, fragment.content, fragment.editable ? fragment.revision : null, !another);
 }
 
-/** @param {string} toolId @param {string} sourceId @param {string} name @param {string} content @param {string | null | undefined} revision @returns {Opened} */
-function ownServerAt(toolId, sourceId, name, content, revision) {
+/** @param {string} toolId @param {string} sourceId @param {string} name @param {string} content @param {string | null | undefined} revision @param {boolean} removable @returns {Opened} */
+function ownServerAt(toolId, sourceId, name, content, revision, removable) {
   if (!revision) return { content };
   return {
     content,
+    ...(removable ? { remove: () => removeMcpServer(toolId, sourceId, name, revision) } : {}),
     save: async (next) => {
       const saved = await saveMcpServerConfigFragment(toolId, sourceId, name, next, revision);
-      return ownServerAt(toolId, sourceId, name, saved.content ?? next, saved.revision);
+      return ownServerAt(toolId, sourceId, name, saved.content ?? next, saved.revision, removable);
     },
   };
 }

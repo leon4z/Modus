@@ -31,6 +31,10 @@ pub enum Agent {
     CodeBuddy,
     Qoder,
     QoderCn,
+    OpenClaw,
+    Hermes,
+    Pi,
+    DeepSeek,
 }
 
 /// A program, what goes before every argument, and what it needs in its environment.
@@ -49,7 +53,7 @@ pub struct Dir {
 }
 
 impl Agent {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 15] = [
         Self::Claude,
         Self::Codex,
         Self::ZCode,
@@ -61,6 +65,10 @@ impl Agent {
         Self::CodeBuddy,
         Self::Qoder,
         Self::QoderCn,
+        Self::OpenClaw,
+        Self::Hermes,
+        Self::Pi,
+        Self::DeepSeek,
     ];
 
     pub fn parse(id: &str) -> Result<Self, String> {
@@ -88,6 +96,10 @@ impl Agent {
             Self::CodeBuddy => ("codebuddy", ".codebuddy", "codebuddy"),
             Self::Qoder => ("qoder", ".qoder", "qodercli"),
             Self::QoderCn => ("qoder-cn", ".qoder-cn", "qoderclicn"),
+            Self::OpenClaw => ("openclaw", ".openclaw", "openclaw"),
+            Self::Hermes => ("hermes-agent", ".hermes", "hermes"),
+            Self::Pi => ("pi-agent", ".pi/agent", "pi"),
+            Self::DeepSeek => ("deepseek-harness", ".dsh", "dsh"),
         }
     }
 
@@ -123,6 +135,9 @@ impl Agent {
             // The apps bring their own copy for people without the command line.
             Self::Codex => known("/Applications/Codex.app/Contents/Resources/codex".into()),
             Self::MiniMax => known(home_dir().join(".minimax-code/bin/mcode")),
+            Self::DeepSeek => ["/Applications".into(), home_dir().join("Applications")]
+                .iter()
+                .find_map(|folder| known(folder.join("DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"))),
             Self::ZCode => ["/Applications".into(), home_dir().join("Applications")]
                 .iter()
                 .find_map(|folder| zcode_app(&folder.join("ZCode.app/Contents"))),
@@ -140,8 +155,10 @@ impl Agent {
             Self::Antigravity => &[List::Antigravity, List::AntigravityPartners],
             Self::MiniMax => &[List::MiniMax],
             Self::Copilot => &[List::Copilot],
-            // Neither command knows a list on its own.
+            // Their commands know no list on their own.
             Self::CodeBuddy | Self::Qoder | Self::QoderCn => &[],
+            // Their plugins are programs that run inside the agent. Modus only removes them.
+            Self::OpenClaw | Self::Hermes | Self::Pi | Self::DeepSeek => &[],
         }
     }
 
@@ -219,9 +236,18 @@ impl Agent {
             (Self::Qoder | Self::QoderCn, None) => {
                 vec!["plugins", "uninstall", id, "--keep-data"]
             }
-            (Self::CodeBuddy | Self::Qoder | Self::QoderCn, Some(_)) => {
-                return Err("not_found".into())
+            // Without a terminal it does not ask, and does nothing.
+            (Self::OpenClaw, None) => vec!["plugins", "uninstall", id, "--force"],
+            (Self::Hermes, None) => vec!["plugins", "remove", id],
+            (Self::Pi, None) => vec!["remove", id],
+            (Self::DeepSeek, None) => {
+                let (profile, package) = id.split_once('/').ok_or("not_found")?;
+                vec!["plugin", "--profile", profile, "remove", package]
             }
+            (
+                Self::CodeBuddy | Self::Qoder | Self::QoderCn | Self::OpenClaw | Self::Hermes | Self::Pi | Self::DeepSeek,
+                Some(_),
+            ) => return Err("not_found".into()),
         };
         Ok(words.into_iter().map(String::from).collect())
     }
@@ -269,7 +295,26 @@ fn worded(part: &str) -> bool {
 }
 
 /// Whether the id of an installed plugin can go into a command.
-pub fn well_formed(id: &str) -> bool {
+pub fn well_formed(agent: Agent, id: &str) -> bool {
+    match agent {
+        // A package, an address or a path. An address may carry a key, which would be on screen.
+        Agent::Pi => {
+            let address = id.split_once("://").map_or("", |(_, rest)| rest);
+            let host = address.split('/').next().unwrap_or_default();
+            return !id.is_empty()
+                && !id.starts_with('-')
+                && !id.chars().any(char::is_control)
+                && !(id.contains("://") && (host.contains('@') || id.contains(['?', '#'])));
+        }
+        Agent::DeepSeek => {
+            let Some((profile, package)) = id.split_once('/') else {
+                return false;
+            };
+            let package = package.strip_prefix('@').unwrap_or(package);
+            return plain(profile) && package.split('/').count() <= 2 && package.split('/').all(plain);
+        }
+        _ => {}
+    }
     let (name, market) = id.split_once('@').unwrap_or((id, "m"));
     plain(name) && plain(market)
 }
@@ -395,6 +440,12 @@ pub fn run(
         // Modus reads the folder chosen in Settings, whatever it was started with.
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
+        .env_remove("DSH_HOME")
+        .env_remove("HERMES_HOME")
+        .env_remove("OPENCLAW_HOME")
+        .env_remove("OPENCLAW_STATE_DIR")
+        .env_remove("OPENCLAW_CONFIG_PATH")
+        .env_remove("PI_CODING_AGENT_DIR")
         .envs(dir.and_then(|dir| Some((dir.variable?, &dir.path))))
         .envs(program.variable)
         .current_dir(home_dir())
@@ -484,8 +535,21 @@ mod tests {
             assert_eq!(Agent::Grok.arguments(dir, "a@m", Some(&row)).unwrap_err(), "unknown_source");
         }
         assert!(Agent::Qoder.arguments(dir, "a@m", Some(&row)).is_err());
-        assert!(well_formed("a@m") && well_formed("a"));
-        assert!(["--all", "a@--m", "a b", "a@m@n", ""].iter().all(|id| !well_formed(id)));
+        let fine = |agent: Agent, id: &str| well_formed(agent, id);
+        assert!(fine(Agent::Claude, "a@m") && fine(Agent::Claude, "a"));
+        assert!(["--all", "a@--m", "a b", "a@m@n", ""].iter().all(|id| !fine(Agent::Claude, id)));
+        for id in ["npm:@me/a@1.0", "git:github.com/a/b", "https://github.com/a/b", "/my tools/a"] {
+            assert!(fine(Agent::Pi, id), "{id}");
+        }
+        for id in ["-l", "", "https://me:key@host/a", "https://host/a?key=1", "a\nb"] {
+            assert!(!fine(Agent::Pi, id), "{id}");
+        }
+        assert!(fine(Agent::DeepSeek, "tui/@me/a") && fine(Agent::DeepSeek, "tui/a"));
+        assert!(["tui", "--x/a", "tui/--all", "tui/@me/a/b"].iter().all(|id| !fine(Agent::DeepSeek, id)));
+        assert_eq!(line(Agent::OpenClaw, "a", false), "plugins uninstall a --force");
+        assert_eq!(line(Agent::Hermes, "a", false), "plugins remove a");
+        assert_eq!(line(Agent::Pi, "npm:a", false), "remove npm:a");
+        assert_eq!(line(Agent::DeepSeek, "tui/@me/a", false), "plugin --profile tui remove @me/a");
     }
 
     #[test]

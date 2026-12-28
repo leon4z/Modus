@@ -5,7 +5,7 @@
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { getSkillInventory, requestedSkill } from "$lib/features/skills/index.js";
   import { locale, t } from "$lib/shared/i18n/index.js";
-  import AddSkillDialog from "./AddSkillDialog.svelte";
+  import InstallSkillDialog from "./InstallSkillDialog.svelte";
   import CatalogCards from "./CatalogCards.svelte";
   import CategoryChips from "./CategoryChips.svelte";
   import ResultRows from "./ResultRows.svelte";
@@ -325,6 +325,12 @@
   export function refresh() {
     void loadInstalled();
   }
+
+  export function recheck() {
+    // Another skill can have the name by now, and only the name is compared here.
+    added = new Set();
+    void loadInstalled();
+  }
 </script>
 
 {#snippet progress()}
@@ -389,7 +395,7 @@
     <SkillDetail row={viewing} load={(show) => loadForReading(viewing, show)} onClose={closeDetail} onAdd={addViewed} onOpenUrl={openInBrowser} />
   {/key}
 {:else if adding}
-  <AddSkillDialog
+  <InstallSkillDialog
     row={adding} load={() => loadForAdding(adding)} onClose={closeDialog} onView={() => (viewing = adding)}
     onAdded={() => markAdded(adding)} onOpenAdded={openAdded}
   />

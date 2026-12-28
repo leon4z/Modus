@@ -8,7 +8,12 @@
 - Select a Skill, command, agent or MCP server that a plugin brings to read it in full. Codex plugins that your ChatGPT account already installed now say so.
 - Discover now says **Install** and **Uninstall** everywhere, and the MCP page says **Uninstall** too. Reading a plugin and installing it are separate windows, so each has only what you need at that point.
 - Plugins of Grok Build, Antigravity, GitHub Copilot, Kiro, ZCode and MiniMax Code are now in Discover, next to Claude Code and Codex. A Claude Code plugin can be installed in Grok Build and ZCode at the same time.
-- Uninstall a plugin from the Agents page. Unfold it, or open anything it brings. This also works for CodeBuddy and Qoder.
+- Uninstall a plugin from the Agents page. Unfold it, or open anything it brings. This also works for CodeBuddy, Qoder, OpenClaw, Hermes Agent, Pi Agent and DeepSeek Harness, whose plugins are not in Discover.
+- Uninstall your own MCP servers from the Agents page, without going to the MCP page.
+- Delete your own hooks from the Agents page. Modus lists when they run, backs up the file first and changes nothing else in it.
+- Installing a Skill, an MCP server or a plugin now takes one window with the same steps: choose where, see what will change, install. Reading about an MCP server has the same large window as the others.
+- Discover stays as you left it when you go to another page and come back, including the tab, the search and the place in the list.
+- The Agents page now lists the plugins of DeepSeek Harness, and those that current versions of OpenCode install.
 - Codex plugins are listed again with recent versions of Codex. Codex now keeps them in your ChatGPT account, so you can read them in Modus and install them in Codex.
 - For a complete kit, **How to install** now stays in Modus and gives you a message for your agent, instead of opening GitHub.
 - A document with a wide table no longer moves sideways and hides the start of its lines, for example after resizing the window. The table scrolls on its own instead.

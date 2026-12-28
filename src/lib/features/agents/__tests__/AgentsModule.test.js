@@ -4,14 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn(), readAgentItem: vi.fn(), saveAgentItem: vi.fn(), readAgentHook: vi.fn() }));
+const api = vi.hoisted(() => ({ listAgentProjects: vi.fn(), getAgentContext: vi.fn(), readAgentItem: vi.fn(), saveAgentItem: vi.fn(), readAgentHook: vi.fn(), removeAgentHook: vi.fn() }));
 const skillsApi = vi.hoisted(() => ({ listSkillFiles: vi.fn(), readSkillFile: vi.fn() }));
 const overviewApi = vi.hoisted(() => ({ getDashboard: vi.fn(), scanProblemSources: vi.fn() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 
 const configApi = vi.hoisted(() => ({ listConfigFiles: vi.fn(), readConfigFile: vi.fn(), saveConfigFile: vi.fn() }));
 const rulesApi = vi.hoisted(() => ({ readRuleContent: vi.fn(), previewRuleChange: vi.fn(), writeRule: vi.fn() }));
-const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn(), saveMcpServerConfigFragment: vi.fn() }));
+const mcpApi = vi.hoisted(() => ({ listMcpConfigSources: vi.fn(), readMcpServerConfigFragment: vi.fn(), saveMcpServerConfigFragment: vi.fn(), removeMcpServer: vi.fn() }));
 
 const discoverApi = vi.hoisted(() => ({ getPluginCommand: vi.fn(), changePlugin: vi.fn() }));
 vi.mock("$lib/features/discover/api/discover.js", async (original) => ({ ...(await original()), ...discoverApi }));
@@ -264,6 +264,35 @@ describe("AgentsModule", () => {
     expect(get(requestedRule)).toEqual({ toolId: "claude-code", path: "/home/.claude/CLAUDE.md" });
   });
 
+  it("uninstalls the user's own server after a question and says where the backup is", async () => {
+    const path = "/home/.claude.json";
+    const source = { id: "user", label: "User", state: "loaded", path, servers: [{ name: "docs" }] };
+    api.getAgentContext.mockResolvedValue(context({ mcp: [{ name: "docs", description: "", path, origin: "personal", state: "active" }] }));
+    mcpApi.listMcpConfigSources.mockResolvedValue([source]);
+    mcpApi.readMcpServerConfigFragment.mockResolvedValue({ content: "{}", editable: true, revision: "r1" });
+    mcpApi.removeMcpServer.mockRejectedValueOnce("configuration_changed").mockResolvedValueOnce("/backups/claude.json");
+    const { unmount } = render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^docs/ }));
+    const uninstall = async () => {
+      await fireEvent.click(await screen.findByRole("button", { name: "Uninstall" }));
+      await screen.findByText("Uninstall “docs” from Claude Code?");
+      await fireEvent.click(screen.getAllByRole("button", { name: "Uninstall" })[1]);
+    };
+    await uninstall();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await uninstall();
+    expect(await screen.findByText(/\/backups\/claude\.json/)).toBeInTheDocument();
+    expect(mcpApi.removeMcpServer).toHaveBeenLastCalledWith("claude-code", "user", "docs", "r1");
+    await waitFor(() => expect(api.getAgentContext.mock.calls.length).toBeGreaterThan(1));
+    unmount();
+    // Two sections of one file can have the name, and only the MCP page tells them apart.
+    mcpApi.listMcpConfigSources.mockResolvedValue([{ ...source, label: "servers" }, { ...source, id: "second", label: "mcpServers" }]);
+    render(AgentsModule);
+    await fireEvent.click(await screen.findByRole("button", { name: /^docs/ }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(screen.queryByRole("button", { name: "Uninstall" })).toBeNull();
+  });
+
   it("reads an MCP server in place", async () => {
     const path = "/home/.claude.json";
     api.getAgentContext.mockResolvedValue(context({ mcp: [{ name: "docs", description: "", path, origin: "personal", state: "active" }] }));
@@ -412,6 +441,37 @@ describe("AgentsModule", () => {
     await waitFor(() => expect(opened.textContent).toContain("value-1"));
     expect(api.readAgentHook).toHaveBeenCalledWith("claude-code", null, expect.objectContaining({ id: "b2" }));
     expect(within(opened).queryByRole("button", { name: /Edit/ })).toBeNull();
+  });
+
+  it("deletes the user's own hook after a question, and says how to get it back", async () => {
+    const hook = { id: "h1", path: "/home/.claude/settings.json", origin: "personal", events: ["Stop", "SessionStart"], source: "notify.sh", command: "notify", state: "active", removable: "entry" };
+    const folder = { id: "h2", path: "/home/.hermes/hooks/log/HOOK.yaml", origin: "personal", events: ["agent:start"], source: "log", command: "log", state: "active", removable: "folder" };
+    api.getAgentContext.mockResolvedValue(context({ hooks: [hook, folder, { ...hook, id: "h3", source: "team.sh", removable: undefined }] }));
+    api.readAgentHook.mockResolvedValue("{}");
+    api.removeAgentHook.mockRejectedValueOnce("mcp_not_preserved").mockResolvedValueOnce("/backups/settings.json").mockResolvedValueOnce(null);
+    render(AgentsModule);
+    /** @param {string} name @param {RegExp} says */
+    const remove = async (name, says) => {
+      await fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+      await screen.findByText(`Delete “${name}” from Claude Code?`);
+      expect(screen.getByText(says)).toBeInTheDocument();
+      await fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
+    };
+    await fireEvent.click(await screen.findByRole("button", { name: /^notify\.sh/ }));
+    await remove("notify.sh", /that app may write it again/);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not deleted");
+    await remove("notify.sh", /deleted from ~\/settings\.json/);
+    expect(await screen.findByText(/\/backups\/settings\.json/)).toBeInTheDocument();
+    expect(api.removeAgentHook).toHaveBeenLastCalledWith("claude-code", null, expect.objectContaining({ id: "h1" }));
+    await waitFor(() => expect(api.getAgentContext.mock.calls.length).toBeGreaterThan(1));
+    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await fireEvent.click(await screen.findByRole("button", { name: /^log/ }));
+    await remove("log", /folder ~\/hooks\/log will be moved to the Trash/);
+    expect(await screen.findByText("You can find it in the Trash")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await fireEvent.click(await screen.findByRole("button", { name: /^team\.sh/ }));
+    await waitFor(() => expect(api.readAgentHook).toHaveBeenLastCalledWith("claude-code", null, expect.objectContaining({ id: "h3" })));
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
   it("opens what is not available, except broken links", async () => {

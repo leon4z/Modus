@@ -41,6 +41,12 @@ export function buildMcpEntries(sourceList, toolId, capabilities = []) {
   });
 }
 
+/** Why an entry was not removed. @param {unknown} cause */
+export function removalErrorKey(cause) {
+  if (cause === "configuration_changed") return "global.msg.configuration_changed";
+  return cause === "mcp_not_preserved" ? "mcp.panel.remove_not_preserved" : "mcp.panel.remove_failed";
+}
+
 /** Host or program only. Paths, queries and arguments can hold credentials. @param {any} server */
 export function mcpServerAddress(server) {
   if (server.url) {

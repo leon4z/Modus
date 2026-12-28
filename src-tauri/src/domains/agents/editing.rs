@@ -128,7 +128,7 @@ fn belongs(project: &Project, item: &ContextItem) -> bool {
 }
 
 /// Saving replaces the file, which would cut a hard link to another one.
-fn only_name(path: &Path) -> bool {
+pub(super) fn only_name(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     path.metadata()
         .is_ok_and(|file| file.is_file() && file.nlink() == 1)
@@ -143,7 +143,7 @@ fn part(item: &ContextItem, whole: &str) -> Option<String> {
 }
 
 /// Comments are kept where the file already has them, but not offered to a strict JSON file.
-fn format(path: &Path, content: &str) -> Option<ToolCapabilityFormat> {
+pub(super) fn format(path: &Path, content: &str) -> Option<ToolCapabilityFormat> {
     match path.extension()?.to_str()? {
         "toml" => Some(ToolCapabilityFormat::Toml),
         "json" if serde_json::from_str::<serde::de::IgnoredAny>(content).is_ok() => {

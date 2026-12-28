@@ -873,7 +873,7 @@ function agentContextFixture(toolId, project) {
     description: `Use when working on ${name.replaceAll("-", " ")} tasks.`, tokens: 120, ...more,
   });
   /** @param {string[]} events @param {string} command @param {any} [more] */
-  const hook = (events, command, more = {}) => ({ events, command, path: `${home}/.claude/settings.json`, origin: "personal", state: "active", ...more });
+  const hook = (events, command, more = {}) => ({ events, command, path: `${home}/.claude/settings.json`, origin: "personal", state: "active", removable: "entry", ...more });
   if (toolId === "codex") {
     return {
       rules: [entry("AGENTS.md", `${home}/.codex/AGENTS.md`, "personal", { tokens: 640 }),
@@ -906,7 +906,7 @@ function agentContextFixture(toolId, project) {
       skill("shared-design", `${home}/.agents/skills`, "shared", { state: "blocked", reason: "shared_not_read", tokens: undefined }),
       ...["review", "summarize"].map((name) => skill(name, `${home}/.claude/plugins/code-review/skills`, "plugin", { plugin: "code-review", state: "blocked", reason: "plugin_off", tokens: undefined })),
       entry("old-helper", `${home}/.claude/skills/old-helper`, "personal", { state: "blocked", reason: "broken_link" })],
-    mcp: [entry("browser-tools", `${home}/.claude.json`, "personal"),
+    mcp: [entry("browser-tools", `${home}/.claude-code/mcp.json`, "personal"),
       entry("cloud", `${home}/.claude/plugins/cloud/.mcp.json`, "plugin", { plugin: "cloud" }),
       ...(project ? [entry("database", `${project}/.mcp.json`, "project", { state: "blocked", reason: "needs_approval" })] : [])],
     hooks: [hook(["PreToolUse"], "~/.claude/hooks/check-command.sh", { matcher: "Bash" }),
@@ -1266,6 +1266,7 @@ const commandFixtures = {
   }),
   save_agent_item: ({ content = "" } = {}) => ({ content, revision: "rev-2" }),
   read_agent_hook: () => JSON.stringify({ SessionStart: [{ hooks: [{ type: "command", command: "~/.claude/hooks/notify.sh --token demo-token" }] }] }, null, 2),
+  remove_agent_hook: () => "/Users/visual/.modus/backups/hooks/claude-code/config_20260101_120000_demo.json",
   get_agent_context: ({ toolId, project } = {}) => agentContextFixture(toolId, project),
   discover_search: () => [
     { repo: "anthropics/skills", skill: "pdf", name: "pdf", installs: 257305, taken: true },
@@ -1435,6 +1436,7 @@ const commandFixtures = {
       path: source.path,
       format: source.format,
       editable: source.editable,
+      revision: "visual-1",
       content: "{\n  \"command\": \"node\",\n  \"args\": [\"server.js\"],\n  \"env\": {\n    \"BROWSER_TOKEN\": \"visual-secret\"\n  }\n}\n",
       server,
     };

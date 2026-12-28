@@ -448,7 +448,7 @@ async fn arguments(agent: Agent, id: &str, add: bool) -> Result<Vec<String>, Str
     } else {
         None
     };
-    if !agents::well_formed(id) {
+    if !agents::well_formed(agent, id) {
         return Err("not_found".into());
     }
     agent.arguments(&agent.dir()?.path, id, row.as_ref())
@@ -513,9 +513,10 @@ pub async fn discover_plugin_change(
     .await
 }
 
-/// Whether Modus can remove plugins of the agent.
-pub fn removes_plugins(agent: &str) -> bool {
-    Agent::parse(agent).is_ok_and(|agent| agent.dir().is_ok())
+/// Tells by its id whether Modus can remove a plugin of the agent.
+pub fn removable_plugins(agent: &str) -> impl Fn(&str) -> bool {
+    let agent = Agent::parse(agent).ok().filter(|agent| agent.dir().is_ok());
+    move |id| agent.is_some_and(|agent| agents::well_formed(agent, id))
 }
 
 #[cfg(test)]
@@ -716,6 +717,27 @@ mod tests {
                 let line = discover_plugin_command(agent.into(), id.into(), false).await.unwrap();
                 let again = discover_plugin_change(agent.into(), id.into(), false, line).await;
                 assert_eq!(again.err().unwrap(), "not_installed");
+            }
+        });
+    }
+
+    /// Removes everything these agents have, so it only runs with a throwaway home folder.
+    #[test]
+    #[ignore = "needs the agents with plugins of their own, and HOME below local/sandbox"]
+    fn live_plugin_removal() {
+        assert!(home_dir().to_string_lossy().contains("/local/sandbox/"));
+        tauri::async_runtime::block_on(async {
+            for agent in ["openclaw", "hermes-agent", "pi-agent", "deepseek-harness"] {
+                let ids = crate::domains::agents::installed_plugins(agent).unwrap();
+                assert!(!ids.is_empty(), "{agent}");
+                for id in ids {
+                    let line = discover_plugin_command(agent.into(), id.clone(), false).await.unwrap();
+                    let done = discover_plugin_change(agent.into(), id.clone(), false, line.clone()).await;
+                    println!("{line}\n  {:?}", done.as_ref().map(|done| (done.ok, done.state, &done.output)));
+                    assert!(done.unwrap().ok);
+                    let again = discover_plugin_change(agent.into(), id, false, line).await;
+                    assert_eq!(again.err().unwrap(), "not_installed");
+                }
             }
         });
     }
