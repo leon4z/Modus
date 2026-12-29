@@ -89,7 +89,7 @@ Search and install Skills, MCP servers and plugins in Discover, start from the p
 | WorkBuddy AI | ✓ | ✓ | ✓ | ✓ | ✓ |
 | ZCode | ✓ | ✓ | ✓ | ✓ | ✓\* |
 
-\* Based on official documentation or files that ship with the app, not yet confirmed by running the agent.
+\* Agents page only. Rules, Skills, MCP and config for these tools have been checked on a Mac. Some details on the Agents page, such as the order in which project rules are found or when hooks run, come from official documentation or files that ship with the app and have not all been confirmed by running the agent.
 
 - **Rules** means the tool can receive your global rules. **MCP** and **Configs** mean you can view and edit existing entries or files. For DeepSeek Harness, this covers the static MCP entries Modus can locate. WorkBuddy and WorkBuddy AI store rules per account, so choose a file in Settings if Modus cannot identify the current one.
 - To add another tool, enter its name and config folder in Settings. Windsurf and Devin Desktop are not supported at the moment.
