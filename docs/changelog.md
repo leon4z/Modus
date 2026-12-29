@@ -1,6 +1,6 @@
 # Modus Changelog
 
-## 1.0.21 - Unreleased
+## 1.0.21 - 2026-12-29
 
 - Modus now sends its version number to the Modus website, at most once a day while you use it, so that we can estimate how many people use it. Nothing else is in the message, and the count is stored without IP addresses. To stop it, turn off **Send a usage count** in Settings → **General**.
 - If the settings file of Modus is damaged, Modus now keeps a copy in `~/.modus/backups/` and tells you where it is, instead of starting over and writing over your rules.
