@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { applyThemePreference, watchSystemThemePreference } from "$lib/app/themePreference.js";
   import { theme } from "$lib/features/tools/index.js";
+  import { recordUnhandledErrors } from "$lib/shared/logging/unhandledErrors.js";
   let { children } = $props();
 
   $effect(() => {
@@ -11,6 +12,7 @@
   });
 
   onMount(() => watchSystemThemePreference(theme));
+  onMount(recordUnhandledErrors);
 </script>
 
 <svelte:head><title>{applicationName()}</title></svelte:head>

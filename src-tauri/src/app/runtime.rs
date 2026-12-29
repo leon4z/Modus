@@ -66,6 +66,7 @@ fn hide_glass_rim(window: &tauri::WebviewWindow) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    crate::platform::logging::record_panics();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -220,6 +221,10 @@ pub fn run() {
             commands::settings::get_theme,
             commands::settings::set_theme,
             commands::settings::get_ui_scale,
+            commands::settings::get_usage_count_enabled,
+            commands::settings::set_usage_count_enabled,
+            commands::settings::get_damaged_config_copy,
+            commands::usage_count::send_usage_count,
             commands::settings::get_runtime_info,
             commands::settings::get_skill_performance_diagnostics_enabled,
             commands::settings::set_skill_performance_diagnostics_enabled,

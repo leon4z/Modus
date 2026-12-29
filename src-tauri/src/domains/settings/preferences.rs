@@ -61,6 +61,18 @@ pub(crate) fn set_theme_domain(theme: String) -> Result<(), String> {
     .map(|_| ())
 }
 
+pub(crate) fn get_usage_count_enabled_domain() -> bool {
+    app_config::load_config().usage_count_enabled
+}
+
+pub(crate) fn set_usage_count_enabled_domain(enabled: bool) -> Result<(), String> {
+    app_config::update_config(|config| {
+        config.usage_count_enabled = enabled;
+        Ok(())
+    })
+    .map(|_| ())
+}
+
 pub(crate) fn get_ui_scale_domain() -> String {
     let config = app_config::load_config();
     config.ui_scale

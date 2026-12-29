@@ -1243,6 +1243,10 @@ const commandFixtures = {
   get_language: () => browserSearchParams().get("lang") || "en",
   get_ui_scale: () => "standard",
   set_ui_scale: () => null,
+  get_usage_count_enabled: () => true,
+  set_usage_count_enabled: () => null,
+  send_usage_count: () => null,
+  get_damaged_config_copy: () => null,
   open_in_text_editor: () => null,
   get_theme: () => isFirstRunOnboardingState() || browserSearchParams().get("theme") === "dark" ? "dark" : "light",
   get_managed_tools: () => isFirstRunOnboardingState()

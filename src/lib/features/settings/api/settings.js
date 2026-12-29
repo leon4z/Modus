@@ -43,6 +43,27 @@ export async function setUiScale(scale) {
   return invoke("set_ui_scale", { scale });
 }
 
+export async function getUsageCountEnabled() {
+  return invoke("get_usage_count_enabled");
+}
+
+/**
+ * @param {boolean} enabled
+ */
+export async function setUsageCountEnabled(enabled) {
+  return invoke("set_usage_count_enabled", { enabled });
+}
+
+/** The backend decides whether anything is sent: at most once a day, and only the version. */
+export async function sendUsageCount() {
+  return invoke("send_usage_count");
+}
+
+/** Where a config file that could not be read was copied to, or null. */
+export async function getDamagedConfigCopy() {
+  return invoke("get_damaged_config_copy");
+}
+
 export async function getSkillPerformanceDiagnosticsEnabled() {
   return getModulePerformanceDiagnosticsEnabled();
 }

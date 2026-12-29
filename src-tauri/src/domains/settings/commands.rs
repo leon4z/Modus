@@ -33,6 +33,22 @@ pub fn get_ui_scale() -> String {
 }
 
 #[tauri::command]
+pub fn get_usage_count_enabled() -> bool {
+    get_usage_count_enabled_domain()
+}
+
+#[tauri::command]
+pub fn set_usage_count_enabled(enabled: bool) -> Result<(), String> {
+    set_usage_count_enabled_domain(enabled)
+}
+
+#[tauri::command]
+pub fn get_damaged_config_copy() -> Result<Option<String>, String> {
+    app_config::damaged_config_copy()
+        .map(|copy| copy.map(|path| crate::platform::logging::redact_path(&path.to_string_lossy())))
+}
+
+#[tauri::command]
 pub fn get_runtime_info() -> crate::platform::env::RuntimeInfo {
     crate::platform::env::runtime_info()
 }

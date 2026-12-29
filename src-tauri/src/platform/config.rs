@@ -1,6 +1,7 @@
 // Purpose: Persist app configuration and provide shared filesystem helpers.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
@@ -57,6 +58,13 @@ pub struct AppConfig {
     pub app_update_state: AppUpdateState,
     #[serde(default)]
     pub translation_provider: TranslationProviderConfig,
+    /// Off only when the user turned it off.
+    #[serde(default = "enabled_by_default")]
+    pub usage_count_enabled: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 // Existing records predate mode choice and must keep the old AI settings, even when disabled.
@@ -413,6 +421,7 @@ pub fn default_config() -> AppConfig {
         skill_performance_diagnostics_enabled: false,
         app_update_state: AppUpdateState::default(),
         translation_provider: TranslationProviderConfig::default(),
+        usage_count_enabled: true,
     }
 }
 
@@ -489,17 +498,104 @@ pub fn walk_dir_recursive_pub(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error
     walk_dir_recursive(dir)
 }
 
+/// What is on disk. Callers that write, or act on a preference, must not mistake a failure for a new install.
+pub enum StoredConfig {
+    Missing,
+    /// The file was read, but it is not a Modus config.
+    Damaged(Vec<u8>),
+    Unreadable(String),
+    Valid(Box<AppConfig>),
+}
+
+pub fn stored_config() -> StoredConfig {
+    stored_config_at(&config_path())
+}
+
+fn stored_config_at(path: &Path) -> StoredConfig {
+    let content = match fs::read(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return StoredConfig::Missing,
+        Err(error) => return StoredConfig::Unreadable(error.to_string()),
+    };
+    match serde_json::from_slice::<AppConfig>(&content) {
+        Ok(mut config) => {
+            crate::platform::tool_catalog::normalization::normalize_config(&mut config);
+            StoredConfig::Valid(Box::new(config))
+        }
+        Err(_) => StoredConfig::Damaged(content),
+    }
+}
+
 /// Load config from a specific path. Returns default config if file is missing or invalid.
 pub fn load_config_from(path: &std::path::Path) -> AppConfig {
-    if path.exists() {
-        if let Ok(content) = fs::read_to_string(path) {
-            if let Ok(mut config) = serde_json::from_str::<AppConfig>(&content) {
-                crate::platform::tool_catalog::normalization::normalize_config(&mut config);
-                return config;
-            }
-        }
+    match stored_config_at(path) {
+        StoredConfig::Valid(config) => *config,
+        StoredConfig::Damaged(content) => config_after_damage(&content),
+        StoredConfig::Missing | StoredConfig::Unreadable(_) => default_config(),
     }
-    default_config()
+}
+
+/// The settings to go on with when the file is damaged. Whoever turned the usage count off keeps it off.
+fn config_after_damage(content: &[u8]) -> AppConfig {
+    let text: String = String::from_utf8_lossy(content)
+        .split_whitespace()
+        .collect();
+    AppConfig {
+        usage_count_enabled: !text.contains(r#""usage_count_enabled":false"#),
+        ..default_config()
+    }
+}
+
+/// Copy a damaged config next to the other backups. It may hold the only copy of the user's rules.
+/// Named by content, so opening the app again does not add another copy.
+fn keep_damaged_config(path: &Path, content: &[u8]) -> Result<PathBuf, String> {
+    let dir = path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let hash = format!("{:x}", Sha256::digest(content));
+    for number in 1..100 {
+        let suffix = if number == 1 {
+            String::new()
+        } else {
+            format!("-{number}")
+        };
+        let copy = dir.join(format!("config.damaged-{}{suffix}.json", &hash[..12]));
+        // The user may have repaired an earlier copy by hand, so an existing file is never replaced.
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if fs::read(&copy).is_ok_and(|kept| kept == content) {
+                    return Ok(copy);
+                }
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        if let Ok(metadata) = fs::metadata(path) {
+            file.set_permissions(metadata.permissions())
+                .map_err(|e| e.to_string())?;
+        }
+        file.write_all(content).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        return Ok(copy);
+    }
+    Err("too many copies of a damaged config".into())
+}
+
+/// Where the damaged config was copied to, if there is one. Fails when settings cannot be saved.
+pub fn damaged_config_copy() -> Result<Option<PathBuf>, String> {
+    let path = config_path();
+    match stored_config_at(&path) {
+        StoredConfig::Damaged(content) => keep_damaged_config(&path, &content).map(Some),
+        StoredConfig::Unreadable(error) => Err(error),
+        StoredConfig::Missing | StoredConfig::Valid(_) => Ok(None),
+    }
 }
 
 fn temp_config_path(path: &std::path::Path) -> Result<PathBuf, String> {
@@ -523,6 +619,13 @@ fn temp_config_path(path: &std::path::Path) -> Result<PathBuf, String> {
 fn save_config_to_unlocked(config: &AppConfig, path: &std::path::Path) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    match stored_config_at(path) {
+        StoredConfig::Damaged(content) => {
+            keep_damaged_config(path, &content)?;
+        }
+        StoredConfig::Unreadable(error) => return Err(error),
+        StoredConfig::Missing | StoredConfig::Valid(_) => {}
     }
     let mut normalized = config.clone();
     crate::platform::tool_catalog::normalization::normalize_config(&mut normalized);
@@ -600,7 +703,13 @@ where
     let _guard = CONFIG_WRITE_LOCK
         .lock()
         .map_err(|_| "config write lock poisoned".to_string())?;
-    let mut config = load_config_from(path);
+    // A read that fails for a moment must not turn into defaults written over a good file.
+    let mut config = match stored_config_at(path) {
+        StoredConfig::Valid(config) => *config,
+        StoredConfig::Unreadable(error) => return Err(error),
+        StoredConfig::Damaged(content) => config_after_damage(&content),
+        StoredConfig::Missing => default_config(),
+    };
     apply(&mut config)?;
     crate::platform::tool_catalog::normalization::normalize_config(&mut config);
     save_config_to_unlocked(&config, path)?;
@@ -615,6 +724,83 @@ mod tests {
     fn default_config_does_not_persist_injection_targets() {
         let config = default_config();
         assert!(config.injection_targets.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_config_is_kept_before_it_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let damaged = br#"{"default_rules":[{"id":"common_rule","content":"mine"#;
+        fs::write(&path, damaged).unwrap();
+        for theme in ["dark", "light"] {
+            update_config_at(&path, |config| {
+                config.theme = theme.into();
+                Ok(())
+            })
+            .unwrap();
+        }
+        let copies: Vec<_> = fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(copies, vec![damaged.to_vec()]);
+        assert_eq!(load_config_from(&path).theme, "light");
+    }
+
+    #[test]
+    fn a_copy_the_user_repaired_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        fs::write(&path, "broken").unwrap();
+        let first = keep_damaged_config(&path, b"broken").unwrap();
+        assert_eq!(keep_damaged_config(&path, b"broken").unwrap(), first);
+        fs::write(&first, "repaired").unwrap();
+        let second = keep_damaged_config(&path, b"broken").unwrap();
+        assert_eq!(fs::read_to_string(first).unwrap(), "repaired");
+        assert_eq!(fs::read_to_string(second).unwrap(), "broken");
+    }
+
+    #[test]
+    fn a_damaged_config_does_not_turn_the_usage_count_back_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        fs::write(&path, r#"{ "usage_count_enabled": false, "default_rules": 1 }"#).unwrap();
+        assert!(!load_config_from(&path).usage_count_enabled);
+        assert!(!update_config_at(&path, |_| Ok(())).unwrap().usage_count_enabled);
+        assert!(config_after_damage(b"broken").usage_count_enabled);
+    }
+
+    #[test]
+    fn a_damaged_config_stays_when_it_cannot_be_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        fs::write(&path, "not json").unwrap();
+        fs::write(dir.path().join("backups"), "in the way").unwrap();
+        assert!(update_config_at(&path, |_| Ok(())).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "not json");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_config_is_never_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(update_config_at(&path, |_| Ok(())).is_err());
+        assert!(save_config_to(&default_config(), &path).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"theme":"dark"}"#);
+    }
+
+    #[test]
+    fn usage_count_is_on_until_turned_off() {
+        assert!(default_config().usage_count_enabled);
+        let old: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(old.usage_count_enabled);
+        let off: AppConfig = serde_json::from_str(r#"{"usage_count_enabled":false}"#).unwrap();
+        assert!(!off.usage_count_enabled);
     }
 
     #[test]

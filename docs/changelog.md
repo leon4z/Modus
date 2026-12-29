@@ -1,5 +1,11 @@
 # Modus Changelog
 
+## 1.0.21 - Unreleased
+
+- Modus now sends its version number to the Modus website, at most once a day while you use it, so that we can estimate how many people use it. Nothing else is in the message, and the count is stored without IP addresses. To stop it, turn off **Send a usage count** in Settings → **General**.
+- If the settings file of Modus is damaged, Modus now keeps a copy in `~/.modus/backups/` and tells you where it is, instead of starting over and writing over your rules.
+- The log in Settings → **About** now notes where Modus closed or failed unexpectedly, without the text of the error. It stays on your Mac.
+
 ## 1.0.20 - 2026-12-28
 
 - When the command line of an agent is missing, the Plugins tab in Discover now says what it is needed for. For Kiro, Modus can install it with Homebrew after you confirm, and the desktop app uses the plugins too. For Grok Build, it says that these plugins are only for the command line.

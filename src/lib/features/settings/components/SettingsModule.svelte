@@ -16,6 +16,7 @@
   import {
     ALargeSmall, House,
     AlertTriangle,
+    ChartNoAxesColumn,
     ChevronDown,
     ChevronRight,
     ChevronUp,
@@ -52,6 +53,8 @@
   import {
     getRuntimeInfo,
     getModulePerformanceDiagnosticsEnabled,
+    getUsageCountEnabled,
+    setUsageCountEnabled,
     getTranslationProviderConfig,
     getSystemTranslationStatus,
     setTranslationProviderConfig,
@@ -108,6 +111,8 @@
   /** @type {any[]} */
   let customTools = $state([]);
   let modulePerformanceDiagnosticsEnabled = $state(false);
+  let usageCountEnabled = $state(/** @type {boolean | null} */ (null));
+  let usageCountSaving = $state(false);
   let modulePerformancePreferenceVersion = 0;
   let translationProviderConfig = $state(defaultTranslationProviderConfig());
   let translationProviderOriginal = $state(defaultTranslationProviderConfig());
@@ -311,11 +316,13 @@
         nextModulePerformanceDiagnosticsEnabled,
         nextRuntimeInfo,
         nextTranslationProviderConfig,
+        nextUsageCountEnabled,
       ] = await Promise.all([
         trackModulePerformanceRequest(run, "custom-tools", () => getCustomTools()),
         trackModulePerformanceRequest(run, "diagnostics-preference", () => getModulePerformanceDiagnosticsEnabled().catch(() => false)),
         trackModulePerformanceRequest(run, "runtime-info", () => loadRuntimeInfo()),
         trackModulePerformanceRequest(run, "translation-provider", () => getTranslationProviderConfig().catch(() => defaultTranslationProviderConfig())),
+        trackModulePerformanceRequest(run, "usage-count-preference", () => getUsageCountEnabled().catch(() => null)),
         trackModulePerformanceRequest(run, "tool-list", () => loadTools().catch(() => [])),
       ]);
       customTools = (nextCustomTools || []).map(normalizeCustomTool);
@@ -323,6 +330,7 @@
       runtimeInfo = normalizeRuntimeInfo(nextRuntimeInfo?.info);
       runtimeInfoLoadFailed = nextRuntimeInfo?.failed === true;
       runtimeInfoReady = true;
+      if (!usageCountSaving) usageCountEnabled = nextUsageCountEnabled;
       translationProviderConfig = normalizeTranslationProviderConfig(nextTranslationProviderConfig);
       translationProviderOriginal = translationProviderConfig;
       translationProviderLoaded = true;
@@ -613,6 +621,24 @@
   async function confirmSettingsEdit() {
     if (settingsSaving || !settingsEditingId || !settingsDirty) return;
     await saveSettings();
+  }
+
+  /** @param {HTMLInputElement} input */
+  async function changeUsageCount(input) {
+    const enabled = input.checked;
+    usageCountSaving = true;
+    try {
+      await setUsageCountEnabled(enabled);
+      usageCountEnabled = enabled;
+      logSettingsEvent({ action: "settings_usage_count_update", result: "ok" });
+    } catch (/** @type {any} */ error) {
+      input.checked = !enabled;
+      logSettingsEvent({ action: "settings_usage_count_update", result: "failed", error });
+      settingsMsg = $t("settings.usage_count.failed", { err: error });
+      setTimeout(() => (settingsMsg = ""), 4000);
+    } finally {
+      usageCountSaving = false;
+    }
   }
 
   /** @param {string} scale */
@@ -1387,6 +1413,29 @@
                   <button class="segmented-btn" class:active={$homeView === view} onclick={() => changeHomeView(view)}>{$t("settings.home_view." + view)}</button>
                 {/each}
               </div>
+            </div>
+          </div>
+          <div class="settings-divider"></div>
+
+          <div class="settings-list-row">
+            <div class="settings-row-left">
+              <div class="settings-icon"><ChartNoAxesColumn size={18} /></div>
+              <div class="settings-info">
+                <div class="settings-title">{$t("settings.title.usage_count")}</div>
+                <div class="settings-desc">{$t("settings.desc.usage_count")}</div>
+              </div>
+            </div>
+            <div class="settings-row-right">
+              <label class="st-toggle">
+                <input
+                  type="checkbox"
+                  checked={usageCountEnabled === true}
+                  aria-label={$t("settings.title.usage_count")}
+                  disabled={usageCountEnabled === null || usageCountSaving}
+                  onchange={(event) => changeUsageCount(/** @type {HTMLInputElement} */ (event.currentTarget))}
+                />
+                <span class="st-toggle-slider"></span>
+              </label>
             </div>
           </div>
           <div class="settings-divider"></div>

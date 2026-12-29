@@ -186,6 +186,34 @@ pub struct ManagedLogReadResult {
     pub truncated: bool,
 }
 
+/// Note where the app panicked. The message stays out, because it can quote any file Modus reads.
+pub fn record_panics() {
+    let dir = crate::platform::env::logs_dir(); // Resolved now: the hook must not run setup code.
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        let place = info
+            .location()
+            .map(|at| format!("{}:{}:{}", source_name(at.file()), at.line(), at.column()));
+        let _ = write_log_event_to_dir(
+            &dir,
+            LogEvent {
+                level: LogLevel::Error,
+                action: "app_panic".into(),
+                message: place,
+                ..LogEvent::default()
+            },
+        );
+    }));
+}
+
+/// Dependencies are compiled with the full path on the build machine.
+fn source_name(file: &str) -> &str {
+    file.split_once("/registry/src/")
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .map_or(file, |(_, name)| name)
+}
+
 pub fn write_log_event(event: LogEvent) -> Result<(), String> {
     write_log_event_to_dir(&crate::platform::env::logs_dir(), event)
 }
@@ -742,6 +770,40 @@ mod tests {
 
     fn today_file(prefix: &str) -> String {
         managed_log_file_name(prefix, Utc::now().date_naive())
+    }
+
+    #[test]
+    fn a_panic_is_logged_without_its_message() {
+        const CHILD: &str = "MODUS_TEST_PANIC";
+        if std::env::var_os(CHILD).is_some() {
+            record_panics();
+            panic!("private words");
+        }
+        // The hook belongs to the whole process, so the panic happens in another one.
+        let home = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::logging::tests::a_panic_is_logged_without_its_message"])
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let logs: Vec<_> = fs::read_dir(home.path().join(".modus-dev/logs"))
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(logs.len(), 1);
+        assert!(logs[0].contains("app_panic") && logs[0].contains("logging.rs:"), "{logs:?}");
+        assert!(!logs[0].contains("private words"));
+    }
+
+    #[test]
+    fn panic_places_leave_out_the_build_machine() {
+        assert_eq!(
+            source_name("/Users/visual/.cargo/registry/src/index.crates.io-1/serde-1.0/src/lib.rs"),
+            "serde-1.0/src/lib.rs"
+        );
+        assert_eq!(source_name("src/app/runtime.rs"), "src/app/runtime.rs");
     }
 
     #[test]

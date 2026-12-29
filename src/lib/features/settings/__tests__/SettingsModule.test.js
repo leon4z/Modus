@@ -36,6 +36,8 @@ const apiMocks = vi.hoisted(() => ({
   getCustomTools: vi.fn(),
   getManagedTools: vi.fn(),
   getModulePerformanceDiagnosticsEnabled: vi.fn(),
+  getUsageCountEnabled: vi.fn(),
+  setUsageCountEnabled: vi.fn(),
   getRuntimeInfo: vi.fn(),
   getSkillPerformanceDiagnosticsEnabled: vi.fn(),
   getTranslationProviderConfig: vi.fn(),
@@ -219,6 +221,8 @@ describe("SettingsModule", () => {
     apiMocks.getCustomTools.mockResolvedValue([]);
     apiMocks.getManagedTools.mockResolvedValue(["cursor", "codex"]);
     apiMocks.getModulePerformanceDiagnosticsEnabled.mockResolvedValue(false);
+    apiMocks.getUsageCountEnabled.mockResolvedValue(true);
+    apiMocks.setUsageCountEnabled.mockResolvedValue(undefined);
     apiMocks.getRuntimeInfo.mockResolvedValue({
       shape: "release",
       updateChannel: "stable",
@@ -293,6 +297,22 @@ describe("SettingsModule", () => {
     activeSettingsTab.set("about");
     return render(SettingsModule);
   }
+
+  it("turns the usage count off, and keeps the switch where it was when saving fails", async () => {
+    render(SettingsModule);
+    const toggle = await screen.findByRole("checkbox", { name: "Send a usage count" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toBeChecked();
+    await fireEvent.click(toggle);
+    expect(apiMocks.setUsageCountEnabled).toHaveBeenCalledWith(false);
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+
+    apiMocks.setUsageCountEnabled.mockRejectedValue("disk full");
+    await fireEvent.click(toggle);
+    expect(await screen.findByText("Not saved: disk full")).toBeInTheDocument();
+    expect(toggle).not.toBeChecked();
+  });
 
   it("only shows the add-tool action in the Tools section", async () => {
     render(SettingsModule);

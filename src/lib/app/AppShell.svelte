@@ -27,7 +27,7 @@
   } from "$lib/features/skills/queries/skillInventoryQuery.js";
   import { UpdatePrompt, appUpdateState, loadAppUpdateState, runAppUpdateCheck } from "$lib/features/appUpdates/index.js";
   import { applyLanguagePreference, t } from "$lib/shared/i18n/index.js";
-  import { changeUiScale, isInitialized, getLanguage, getTheme, getModulePerformanceDiagnosticsEnabled, loadUiScale, stepUiScale } from "$lib/features/settings/index.js";
+  import { changeUiScale, getDamagedConfigCopy, isInitialized, getLanguage, getTheme, getModulePerformanceDiagnosticsEnabled, loadUiScale, sendUsageCount, stepUiScale } from "$lib/features/settings/index.js";
   import { setModulePerformanceDiagnosticsEnabledState } from "$lib/shared/diagnostics/modulePerformance.js";
   import { getHandledNewToolIds, getManagedTools, setHandledNewToolIds, setManagedTools } from "$lib/features/tools/index.js";
   import {
@@ -77,6 +77,7 @@
 
   // First-run onboarding
   let showOnboarding = $state(false);
+  let configNotice = $state("");
   /** @type {Record<string,boolean>} */
   let onboardingSelections = $state({});
   /** @type {any[]} */
@@ -215,6 +216,10 @@
     appUpdateKeepwarmInterval = null;
   }
 
+  function countUse() {
+    void sendUsageCount().catch(() => {});
+  }
+
   onMount(() => {
     let cancelled = false;
 
@@ -259,6 +264,7 @@
       if (initialized) {
         scheduleSkillInventoryPrewarm();
         startAppUpdateKeepwarm();
+        if (document.hasFocus()) countUse();
       }
       void loadAppUpdateState()
         .then((state) => {
@@ -278,6 +284,13 @@
         const selections = /** @type {Record<string,boolean>} */ ({});
         detected.forEach((/** @type {any} */ t) => { selections[t.id] = true; });
         onboardingSelections = selections;
+        try {
+          const path = await getDamagedConfigCopy();
+          configNotice = path ? $t("onboarding.damaged_config", { path }) : "";
+        } catch (err) {
+          configNotice = $t("onboarding.unreadable_config", { err });
+        }
+        if (cancelled) return;
         showOnboarding = true;
       } else {
         showNewToolPromptForCandidates(loadedTools || $detectedTools);
@@ -289,6 +302,7 @@
       if (takeOpenedElsewhere()) refreshCurrentModule();
       if (!$appInitialized || showOnboarding || showNewToolsPrompt) return;
       void requestAppUpdateStartupCheck({ requireReadyUi: true });
+      countUse();
       const now = Date.now();
       if (now - lastFocusDiscoveryAt < FOCUS_DISCOVERY_COOLDOWN_MS) return;
       lastFocusDiscoveryAt = now;
@@ -396,6 +410,7 @@
     invalidateSkillInventory();
     scheduleSkillInventoryPrewarm();
     startAppUpdateKeepwarm();
+    countUse();
     showOnboarding = false;
     showNewToolsPrompt = false;
     await loadTools();
@@ -572,6 +587,9 @@
         <div class="onboarding-hero-copy">
           <h1 id="onboarding-title">{$t("onboarding.title")}</h1>
           <p>{$t("onboarding.subtitle")}</p>
+          {#if configNotice}
+            <p class="onboarding-damaged" role="alert">{configNotice}</p>
+          {/if}
         </div>
 
         <section class="onboarding-tool-panel" aria-label={$t("onboarding.tool_list_title")}>
@@ -906,6 +924,11 @@
     font-size: 15px;
     line-height: 1.52;
     color: var(--color-text-muted);
+  }
+
+  .onboarding-hero-copy .onboarding-damaged {
+    color: var(--color-warning);
+    overflow-wrap: anywhere;
   }
 
   .onboarding-tool-panel {

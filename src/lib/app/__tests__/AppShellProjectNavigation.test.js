@@ -6,6 +6,8 @@ import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const settingsMocks = vi.hoisted(() => ({
+  getDamagedConfigCopy: vi.fn(),
+  sendUsageCount: vi.fn(),
   getLanguage: vi.fn(),
   getModulePerformanceDiagnosticsEnabled: vi.fn(),
   getTheme: vi.fn(),
@@ -175,6 +177,8 @@ describe("AppShell primary navigation", () => {
     settingsMocks.getModulePerformanceDiagnosticsEnabled.mockResolvedValue(false);
     settingsMocks.getTheme.mockResolvedValue("system");
     settingsMocks.isInitialized.mockResolvedValue(true);
+    settingsMocks.getDamagedConfigCopy.mockResolvedValue(null);
+    settingsMocks.sendUsageCount.mockResolvedValue(undefined);
     settingsMocks.loadUiScale.mockResolvedValue(undefined);
     settingsMocks.changeUiScale.mockResolvedValue(undefined);
     settingsMocks.stepUiScale.mockResolvedValue(undefined);
@@ -530,6 +534,38 @@ describe("AppShell primary navigation", () => {
     });
     expect(screen.getByText("TRAE CN")).toBeInTheDocument();
     expect(screen.getByText("/Users/leon/.trae-cn")).toBeInTheDocument();
+  });
+
+  it("counts a use when the window opens in front or gets focus, not in the background", async () => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const view = render(AppShell);
+    await waitFor(() => expect(appUpdateMocks.loadAppUpdateState).toHaveBeenCalled());
+    expect(settingsMocks.sendUsageCount).not.toHaveBeenCalled();
+    await fireEvent.focus(window);
+    expect(settingsMocks.sendUsageCount).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    focus.mockReturnValue(true);
+    settingsMocks.sendUsageCount.mockRejectedValue(new Error("offline"));
+    render(AppShell);
+    await waitFor(() => expect(settingsMocks.sendUsageCount).toHaveBeenCalledTimes(2));
+  });
+
+  it("says where a damaged settings file was kept, and counts nothing before setup", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    settingsMocks.isInitialized.mockResolvedValue(false);
+    settingsMocks.getDamagedConfigCopy.mockResolvedValue("~/.modus/backups/config.damaged-1.json");
+    render(AppShell);
+    expect(await screen.findByRole("alert")).toHaveTextContent("~/.modus/backups/config.damaged-1.json");
+    await fireEvent.focus(window);
+    expect(settingsMocks.sendUsageCount).not.toHaveBeenCalled();
+  });
+
+  it("says that settings cannot be saved when the settings file cannot be read", async () => {
+    settingsMocks.isInitialized.mockResolvedValue(false);
+    settingsMocks.getDamagedConfigCopy.mockRejectedValue("Permission denied");
+    render(AppShell);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
   });
 
   it("records first-run detected tools as handled when onboarding completes", async () => {

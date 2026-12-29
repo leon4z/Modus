@@ -8,6 +8,7 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 
 - Changes language preference.
 - Changes theme preference.
+- Turns the daily usage count on or off.
 - Checks whether English and Simplified Chinese are ready for offline Markdown translation.
 - Enables or disables tools for Modus management.
 - Shows detected tools and their local management state.
@@ -63,6 +64,16 @@ The **About** tab can open local logs from inside the app so the user does not n
 To report a problem, choose **Send Feedback** in Settings → **About**. It opens a form on GitHub in your browser. Modus does not attach logs or files. If you add an exported log yourself, read it first and remove anything private.
 
 Module performance diagnostics are local and opt-in. They are meant to help diagnose slow module loads or expensive refreshes.
+
+If Modus closes or fails unexpectedly, the log notes the kind of error and where in the code it happened, not the message. This stays on your Mac too.
+
+If the settings file of Modus is damaged, Modus copies it to `~/.modus/backups/` before writing a new one, and shows where the copy is.
+
+## Usage Count
+
+When you open Modus or return to its window, it sends its version number to the Modus website, at most once a day. Nothing else is in the message: no device ID, no list of your agents, no file names. The website keeps only how many times each version was counted per day, without IP addresses.
+
+This is on by default. Turn off **Send a usage count** in Settings → **General** to stop it.
 
 ## Updates
 
