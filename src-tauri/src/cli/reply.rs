@@ -74,7 +74,6 @@ pub(super) fn explain(error: &str) -> String {
         "configuration_changed" | "stale_skill" => "The file changed in the meantime and was left alone. Run the command again.",
         "command_changed" => "The command to run is no longer the one that was shown. Run the command again.",
         "busy" => "Modus or another command is changing the same files. Try again in a moment.",
-        "restart_app" => "An older version of Modus is still running and would not notice this change. Quit and reopen Modus, then try again.",
         "wrong_edition" => "This program is not inside its Modus app. Install Modus again.",
         "no_input" => "Nothing was passed on standard input.",
         "too_large" => "This is too large to handle.",

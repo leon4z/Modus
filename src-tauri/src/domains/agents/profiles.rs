@@ -120,6 +120,9 @@ pub(super) struct Profile {
     /// Which copy wins when a project and the user both have the name.
     pub same_skill: SameName,
     pub same_server: SameName,
+    /// The files of the user are layers, and the last one with a name wins. Otherwise each belongs to
+    /// another client, or all of them count.
+    pub servers_in_layers: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +147,7 @@ const NONE: Profile = Profile {
     waits: &[Section::Mcp, Section::Hooks],
     same_skill: SameName::Both,
     same_server: SameName::ProjectWins,
+    servers_in_layers: false,
 };
 
 use Folders::{Ends, Nearest, Repository, Root, Start, Upward};
@@ -476,6 +480,7 @@ pub(super) fn profile(id: &str) -> Option<&'static Profile> {
                 keys: &["mcp.servers", "mcp"],
             },
         ],
+        servers_in_layers: true,
         plugins: Plugins::OpenCode,
         ..NONE
     };

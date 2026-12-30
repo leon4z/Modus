@@ -803,6 +803,42 @@ fn personal_content_keeps_its_source_and_clashes_follow_the_agent() {
 }
 
 #[test]
+fn clients_with_a_file_each_do_not_hide_servers_from_each_other() {
+    let home = Home::new();
+    home.repository("app").write(
+        "app/opencode.json",
+        r#"{"mcp":{"same":{"command":"x"}}}"#,
+    );
+    let found = |agent: &str, project: Option<&str>| {
+        let servers = ["first.json", "second.json", "second.json"];
+        let personal = Personal {
+            servers: servers.map(|file| ("same".into(), home.root.join(file), true)).into(),
+            ..Personal::default()
+        };
+        let items = home.agent_with(agent, project, personal).mcp.into_iter();
+        items
+            .map(|item| (item.path.rsplit('/').next().unwrap().to_string(), item.reason))
+            .collect::<Vec<_>>()
+    };
+    let used = |file: &str| (file.to_string(), None);
+    let hidden = |file: &str| (file.to_string(), Some(Reason::Overridden));
+    assert_eq!(
+        found("qoder", None),
+        [used("first.json"), used("second.json"), hidden("second.json")]
+    );
+    // OpenCode reads its files as layers, and the last one wins.
+    assert_eq!(
+        found("opencode", None),
+        [used("second.json"), hidden("second.json"), hidden("first.json")]
+    );
+    assert_eq!(
+        found("opencode", Some("app"))[0],
+        used("opencode.json")
+    );
+    assert_eq!(found("opencode", Some("app"))[1..].iter().filter(|one| one.1.is_none()).count(), 0);
+}
+
+#[test]
 fn plugins_bring_skills_servers_and_hooks_only_while_on() {
     let home = Home::new();
     home.skill("demo/skills/extra")

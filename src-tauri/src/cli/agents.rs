@@ -344,7 +344,7 @@ pub(super) fn projects() -> Reply {
 /// The same list Home shows, with the rule files only the Rules page mentions.
 pub(super) fn check(context: &Context) -> Result<Reply, Failure> {
     let registry = context.registry();
-    let mut problems = Vec::new();
+    let (mut problems, mut spare) = (Vec::new(), Vec::new());
     for tool in tools::get_dashboard_domain(&registry).tools {
         problems.extend(tool.problems.iter().map(|problem| serde_json::to_value(problem).unwrap_or_default()));
     }
@@ -357,15 +357,22 @@ pub(super) fn check(context: &Context) -> Result<Reply, Failure> {
         }
     }
     for skill in skills::scan_skill_inventory_domain(&registry)?.skills {
+        spare.extend(super::skills::spare_copies(&skill));
         problems.extend(skill.problems.iter().map(|problem| serde_json::to_value(problem).unwrap_or_default()));
     }
     let lines: Vec<String> = problems.iter().flat_map(described).collect();
-    let text = if lines.is_empty() { "Nothing needs attention.".into() } else { lines.join("\n") };
+    let mut text = if lines.is_empty() { "Nothing needs attention.".into() } else { lines.join("\n") };
+    if !spare.is_empty() {
+        text.push_str("\n\nWorks, but could be tidied up:");
+        for line in spare.iter().flat_map(described) {
+            text.push_str(&format!("\n{line}"));
+        }
+    }
     for problem in &mut problems {
         // Only the app needs it, to remember what the user ignored.
         problem.as_object_mut().map(|problem| problem.remove("key"));
     }
-    Ok(Reply::new(json!({ "problems": problems }), hint(&text)))
+    Ok(Reply::new(json!({ "problems": problems, "suggestions": spare }), hint(&text)))
 }
 
 fn described(problem: &Value) -> Vec<String> {
@@ -385,6 +392,10 @@ fn described(problem: &Value) -> Vec<String> {
         "rule" => vec![format!("{agents}: the global rule in {} is out of date. `modus rule sync --agent {agents}`", text("path"))],
         "broken_link" => vec![format!("Skill {}: broken link at {}", text("skill"), text("path"))],
         "different_copies" => vec![format!("Skill {}: {} different versions ({agents}). `modus skill diff {}`", text("skill"), problem["count"], text("skill"))],
+        "same_as_shared" => vec![format!(
+            "Skill {}: {agents} already gets the same one from the shared folder, so the copy at {} is not needed. `modus skill remove {} --agent {}`",
+            text("skill"), text("path"), text("skill"), agents.replace(", ", ","),
+        )],
         kind => vec![format!("{agents}: {kind}")],
     }
 }

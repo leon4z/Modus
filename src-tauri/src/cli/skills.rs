@@ -211,6 +211,25 @@ impl Place {
     }
 }
 
+/// Copies that agents could do without, because they read the same one from the shared folder.
+pub(super) fn spare_copies(entry: &SkillEntry) -> Vec<Value> {
+    let places = places(entry);
+    let reads_same = |agent: &String, hash: &Option<String>| {
+        places.iter().any(|place| place.shared && place.hash == *hash && place.agents.contains(agent))
+    };
+    // `skill remove` takes every copy of an agent, so one that differs keeps the others as well.
+    let only = |agent: &String, hash: &Option<String>| {
+        places.iter().filter(|place| !place.shared && place.agents.contains(agent)).all(|place| place.hash == *hash)
+    };
+    let spare = |place: &&Place| {
+        let agents = &place.agents;
+        place.kind == "copy" && !place.shared && place.hash.is_some() && !agents.is_empty()
+            && agents.iter().all(|agent| reads_same(agent, &place.hash) && only(agent, &place.hash))
+    };
+    let shown = |place: &Place| json!({ "kind": "same_as_shared", "skill": entry.name, "toolIds": place.agents, "path": place.path });
+    places.iter().filter(spare).map(shown).collect()
+}
+
 fn places(entry: &SkillEntry) -> Vec<Place> {
     let mut found: Vec<Place> = Vec::new();
     let mut add = |agent: Option<&str>, source: &SkillSourceEntry| {

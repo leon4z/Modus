@@ -200,6 +200,27 @@ fn looking_never_shows_a_key() {
 }
 
 #[test]
+fn a_copy_nobody_needs_is_a_suggestion_and_no_problem() {
+    let home = Home::new();
+    let suggested = || home.ask(&["check"]).json()["suggestions"].as_array().unwrap().clone();
+    // Claude Code does not read the shared folder, so it needs its copy.
+    skill(&home.path(".claude/skills/common"), "common", "shared");
+    assert!(suggested().is_empty());
+    skill(&home.path(".codex/skills/common"), "common", "other");
+    assert!(suggested().is_empty());
+    skill(&home.path(".codex/skills/common"), "common", "shared");
+    let found = suggested();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0]["skill"].as_str(), found[0]["toolIds"][0].as_str()), (Some("common"), Some("codex")));
+    assert!(!home.ask(&["check"]).json()["problems"].to_string().contains("common"));
+    let remove = ["skill", "remove", "common", "--agent", "codex"];
+    let code = home.ask(&remove).code();
+    assert_eq!(home.confirm(&remove, &code).exit, 0);
+    assert!(suggested().is_empty());
+    assert!(home.path(".claude/skills/common").exists() && home.path(".agents/skills/common").exists());
+}
+
+#[test]
 fn a_preview_changes_nothing_and_keeps_keys_covered() {
     let home = Home::new();
     let hook = home.ask(&["hook", "list", "--agent", "claude-code"]).json()["hooks"][0]["id"].as_str().unwrap().to_string();

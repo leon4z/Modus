@@ -471,6 +471,9 @@ fn servers(scene: &Scene, personal: &Personal, plugins: &[Plugin], context: &mut
             entry.blocked(Reason::TurnedOff)
         });
     }
+    if scene.profile.servers_in_layers {
+        own.reverse();
+    }
     for path in &personal.unreadable {
         context.unreadable(Section::Mcp, path);
     }
@@ -513,15 +516,22 @@ fn servers(scene: &Scene, personal: &Personal, plugins: &[Plugin], context: &mut
         SameName::UserWins => (own, project),
         _ => (project, own),
     };
-    let mut names = HashSet::new();
     let mut found: Vec<ContextItem> = Vec::new();
     for entry in first.into_iter().chain(second) {
-        let held_back = entry.reason == Some(Reason::Untrusted);
-        let free = held_back || names.insert(entry.name.clone());
-        found.push(if free {
-            entry
-        } else {
+        let held_back = |entry: &ContextItem| entry.reason == Some(Reason::Untrusted);
+        // Such as the app and the IDE of one agent, which each read a file of their own.
+        let apart = |other: &ContextItem| {
+            let own = other.origin == Origin::Personal && entry.origin == Origin::Personal;
+            own && other.path != entry.path && !scene.profile.servers_in_layers
+        };
+        let hidden = !held_back(&entry)
+            && found
+                .iter()
+                .any(|other| other.name == entry.name && !held_back(other) && !apart(other));
+        found.push(if hidden {
             entry.blocked(Reason::Overridden)
+        } else {
+            entry
         });
     }
     for plugin in plugins.iter().filter(|plugin| plugin.works()) {

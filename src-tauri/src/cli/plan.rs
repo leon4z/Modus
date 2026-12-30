@@ -269,9 +269,6 @@ pub(super) fn propose<'a>(
     locks: bool,
     build: impl Fn() -> Result<Plan<'a>, Failure>,
 ) -> Result<Reply, Failure> {
-    if running::older_app() {
-        return Err("restart_app".into());
-    }
     let key = local_key()?;
     let mut code = consent.code.clone();
     if code.is_none() {
@@ -281,9 +278,12 @@ pub(super) fn propose<'a>(
         }
         let fresh = plan.code(&key);
         if !consent.asks {
-            return Ok(preview(&plan, &fresh));
+            return Ok(preview(&plan, &fresh, in_the_way()));
         }
         println!("{}\n", plan.text());
+        if let Some(first) = in_the_way() {
+            println!("{first}\n");
+        }
         print!("Go ahead? [y/N] ");
         let _ = std::io::stdout().flush();
         let mut answer = String::new();
@@ -292,6 +292,9 @@ pub(super) fn propose<'a>(
             return Ok(Reply::new(json!({ "status": "cancelled" }), "Nothing was changed."));
         }
         code = Some(fresh);
+    }
+    if let Some(first) = in_the_way() {
+        return Err(Failure { code: "older_app_open".into(), message: format!("{first} Then run the same command again. Nothing was done."), exit: reply::FAILED });
     }
     let _turn = locks.then(lock::files).transpose()?;
     // It could be planned a moment ago, so a problem now is something that changed as well.
@@ -309,6 +312,13 @@ pub(super) fn propose<'a>(
     Ok(reply)
 }
 
+/// Only what is done has to wait for this. Looking at a preview does not. It is no note of the plan,
+/// because the code has to stay the same once the app is closed.
+fn in_the_way() -> Option<String> {
+    let names = running::older_apps().join(" and ");
+    (!names.is_empty()).then(|| format!("An older version of {names} is open and could overwrite this change. Quit {names} first."))
+}
+
 fn nothing(plan: Plan) -> Reply {
     let mut text = format!("{}\n\nNothing to change.", plan.title);
     for note in &plan.notes {
@@ -317,16 +327,21 @@ fn nothing(plan: Plan) -> Reply {
     Reply::new(json!({ "status": "unchanged", "title": plan.title, "notes": plan.notes }), text)
 }
 
-fn preview(plan: &Plan, code: &str) -> Reply {
+fn preview(plan: &Plan, code: &str, first: Option<String>) -> Reply {
     let mut json = json!({
         "status": "preview", "title": plan.title, "changes": plan.shown(), "notes": plan.notes, "confirm": code,
     });
     if !plan.data.is_null() {
         json["data"] = plan.data.clone();
     }
+    let mut text = format!("{}\n\nNothing has been changed yet. To do this, run the same command with --confirm {code}", plan.text());
+    if let Some(first) = first {
+        text.push_str(&format!("\n{first}"));
+        json["first"] = json!(first);
+    }
     Reply {
         json,
-        text: format!("{}\n\nNothing has been changed yet. To do this, run the same command with --confirm {code}", plan.text()),
+        text,
         exit: reply::NEEDS_CONFIRMATION,
     }
 }

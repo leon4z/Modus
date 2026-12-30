@@ -8,7 +8,7 @@ The stable edition is `modus` and the Preview edition is `modus-preview`. Each h
 ## Start here
 
     modus status                    agents on this Mac and whether Modus manages them
-    modus check                     what is broken or out of date
+    modus check                     what is broken or out of date, and what could be tidied up
     modus agent show claude-code    everything one agent loads, and why something does not load
 
 Agents have ids such as `claude-code` or `codex`. `--agent` takes one, several with commas, or `all` for every
@@ -26,6 +26,9 @@ exit code is 4: run the command without `--confirm` and look again.
 If the user already said exactly what to do, go on without asking again. Always ask first before you delete or
 uninstall something, install a plugin or a Skill from the internet, or send existing keys to another address.
 Do not put the preview and `--confirm` into one script, because then nobody has looked at it.
+
+An older version of Modus or Modus Preview that is still open could overwrite a change. The preview then names it
+under `first`, and nothing is done until the user quits it. The code stays the same.
 
 Exit codes: 0 done, 1 failed, 2 wrong usage, 3 waiting for the code, 4 changed since the preview, 5 partly done.
 Errors have a `code` and a `message` that says what to do.
@@ -56,6 +59,9 @@ A Skill is a folder with a SKILL.md. Many agents read the shared folder on their
 
 To turn several copies into one: share the best one, remove the others with `skill remove`, then link those agents.
 Modus never replaces a Skill, so a copy has to go before a link can take its place.
+
+`modus check` also lists `suggestions`: copies an agent does not need, because it reads the same Skill from the shared
+folder. They do no harm. Leave them if another program put them there, because it may put them back.
 
 To find new ones: `modus skill search WORDS`, `modus skill featured`, then
 `modus skill preview OWNER/REPO --skill NAME`, and `modus skill install OWNER/REPO --skill NAME --shared`.

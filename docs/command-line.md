@@ -17,7 +17,7 @@ In Modus Preview the command and the Skill are named `modus-preview`.
 
 ```bash
 modus status                    # agents on this Mac
-modus check                     # what is broken or out of date
+modus check                     # what is broken, out of date or could be tidied up
 modus agent show claude-code    # everything one agent loads
 modus guide                     # all commands, with examples
 ```
@@ -50,4 +50,4 @@ Modus shows the names of keys, not their values. The exception is `modus config 
 
 ## Scope
 
-The command line needs the Modus app and runs on macOS only. Its output is in English. If an older version of Modus is still open after an update, close and reopen it before you change something with a command.
+The command line needs the Modus app and runs on macOS only. Its output is in English. If an older version of Modus or Modus Preview is open, you can still look at everything and preview changes. Quit it before you confirm one, because it could overwrite the change.
