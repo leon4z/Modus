@@ -62,6 +62,12 @@ pub(super) fn guarded(home: &Path, path: &Path) -> bool {
             .any(|name| path.starts_with(home.join(name)))
 }
 
+/// Certain that nothing is there. Folders macOS guards and other disks are not looked at.
+pub(super) fn gone(home: &Path, path: &Path) -> bool {
+    let missing = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    path.is_absolute() && !guarded(home, path) && std::fs::metadata(path).is_err_and(missing)
+}
+
 /// A path a plugin names in its own folder. Agents ignore one that leads out of it. A link may,
 /// but not into a folder macOS guards.
 pub(super) fn inside(root: &Path, path: &str) -> Option<PathBuf> {

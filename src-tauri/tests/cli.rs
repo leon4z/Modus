@@ -2,7 +2,7 @@
 // Nothing here deletes a file of a Skill, because that would end up in the Trash of this Mac.
 #![cfg(target_os = "macos")]
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -218,6 +218,66 @@ fn a_copy_nobody_needs_is_a_suggestion_and_no_problem() {
     assert_eq!(home.confirm(&remove, &code).exit, 0);
     assert!(suggested().is_empty());
     assert!(home.path(".claude/skills/common").exists() && home.path(".agents/skills/common").exists());
+}
+
+#[test]
+fn what_a_plugin_brings_as_well_is_a_suggestion() {
+    let home = Home::new();
+    let write = |path: &str, text: String| {
+        fs::create_dir_all(home.path(path).parent().unwrap()).unwrap();
+        fs::write(home.path(path), text).unwrap();
+    };
+    let suggested = || -> Vec<String> {
+        let found = home.ask(&["check"]).json()["suggestions"].as_array().unwrap().clone();
+        let name = |one: &Value| one["skill"].as_str().or(one["server"].as_str()).unwrap().to_string();
+        found.iter().filter(|one| one["kind"] == "same_as_plugin").map(name).collect()
+    };
+    skill(&home.path("kit/skills/alpha"), "alpha", "one");
+    skill(&home.path("kit/skills/other"), "other", "one");
+    skill(&home.path(".claude/skills/other"), "other", "mine");
+    write("kit/.mcp.json", format!(
+        r#"{{"mcpServers":{{"a":{{"command":"npx","args":["-y","same"],"env":{{"KEY":"{FAKE}"}}}},"b":{{"url":"https://b.example.com/mcp"}}}}}}"#
+    ));
+    write(".claude.json", format!(
+        r#"{{"mcpServers":{{"mine":{{"type":"stdio","command":"npx","args":["-y","same"],"env":{{"KEY":"{FAKE}"}}}},
+        "keyed":{{"type":"http","url":"https://b.example.com/mcp","headers":{{"Authorization":"Bearer {FAKE}"}}}}}}}}"#
+    ));
+    write(".claude/plugins/installed_plugins.json", json!({ "plugins": { "kit@m": [{ "scope": "user", "installPath": home.path("kit") }] } }).to_string());
+    let turn = |on: bool| write(".claude/settings.json", json!({ "enabledPlugins": { "kit@m": on } }).to_string());
+    turn(true);
+    assert_eq!(suggested(), ["alpha", "mine"]);
+    let answer = home.ask(&["check"]);
+    assert!(!answer.text.contains(FAKE), "{}", answer.text);
+    turn(false);
+    assert!(suggested().is_empty());
+
+    turn(true);
+    write(".claude/plugins/known_marketplaces.json", json!({ "m": { "source": { "source": "directory", "path": home.path("gone") } } }).to_string());
+    assert!(suggested().is_empty(), "a plugin that does not load brings nothing");
+    let problems = home.ask(&["check"]).json()["problems"].clone();
+    let lost = problems.as_array().unwrap().iter().find(|one| one["kind"] == "plugin_missing").unwrap();
+    assert_eq!((lost["name"].as_str(), lost["toolIds"][0].as_str()), (Some("kit"), Some("claude-code")));
+}
+
+#[test]
+fn arguments_are_counted_whichever_agent_has_the_server() {
+    let home = Home::new();
+    fs::create_dir_all(home.path(".qoder")).unwrap();
+    let server = format!(r#"{{"command":"/opt/bin/npx","args":["-y","@playwright/mcp@latest","--token={FAKE}"]}}"#);
+    fs::write(home.path(".qoder/mcp.json"), format!(r#"{{"mcpServers":{{"browser":{server}}}}}"#)).unwrap();
+    fs::write(home.path(".qoder/settings.json"), format!(r#"{{"mcpServers":{{"browser":{server}}}}}"#)).unwrap();
+    fs::write(home.path(".local/bin/qodercli"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(home.path(".local/bin/qodercli"), fs::Permissions::from_mode(0o755)).unwrap();
+    for args in [&["mcp", "list", "--agent", "qoder"][..], &["mcp", "show", "browser", "--agent", "qoder"][..]] {
+        let answer = home.ask(args);
+        assert!(!answer.text.contains(FAKE), "{}", answer.text);
+        let json = answer.json();
+        let servers = json["servers"].as_array().unwrap();
+        assert_eq!(servers.len(), 2, "{json}");
+        for server in servers {
+            assert_eq!((server["program"].as_str(), server["arguments"].as_u64()), (Some("npx @playwright/mcp@latest"), Some(3)));
+        }
+    }
 }
 
 #[test]

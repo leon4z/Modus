@@ -76,7 +76,7 @@ fn list(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
         };
         for plugin in look.plugins.into_iter().flatten() {
             found.push(json!({
-                "agent": tool.id, "id": plugin.id, "name": plugin.name, "path": plugin.path, "enabled": plugin.enabled,
+                "agent": tool.id, "id": plugin.id, "name": plugin.name, "path": plugin.path, "enabled": plugin.enabled, "missing": plugin.missing,
                 "remove_with": if plugin.id.is_some() { Some("uninstall") } else { plugin.own.then_some("delete") },
             }));
         }
@@ -84,8 +84,8 @@ fn list(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
     let row = |plugin: &Value| [
         or_empty(plugin["agent"].as_str()),
         or_empty(plugin["id"].as_str().or(plugin["name"].as_str())),
-        if plugin["enabled"] == false { "off".into() } else { String::new() },
-        or_empty(plugin["path"].as_str()),
+        if plugin["enabled"] == false { "off".into() } else if plugin["missing"].is_string() { "source folder is gone".into() } else { String::new() },
+        or_empty(plugin["missing"].as_str().or(plugin["path"].as_str())),
     ];
     let text = if found.is_empty() { "No plugins found.".into() } else { table(&found.iter().map(row).collect::<Vec<_>>()) };
     Ok(Reply::new(json!({ "plugins": found }), text))

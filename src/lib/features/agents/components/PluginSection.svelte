@@ -3,6 +3,7 @@
   import { ChevronRight } from "lucide-svelte";
   import FileLocationMenu from "$lib/shared/components/FileLocationMenu.svelte";
   import Tooltip from "$lib/shared/components/Tooltip.svelte";
+  import { formatPath } from "$lib/shared/utils/utils.js";
   import { t } from "$lib/shared/i18n/index.js";
   import ContextRow from "./ContextRow.svelte";
   import FoldedRows from "./FoldedRows.svelte";
@@ -13,7 +14,7 @@
 
   /**
    * @type {{
-   *   plugins: { id: string | null, name: string, path: string, enabled: boolean | null, apps: number, own?: boolean }[], unknown: any[], agent: string,
+   *   plugins: { id: string | null, name: string, path: string, enabled: boolean | null, apps: number, own?: boolean, missing?: string }[], unknown: any[], agent: string,
    *   contentOf: (plugin: any) => { skills: any[], mcp: any[], hooks: any[] },
    *   onOpen: (kind: string, item: any) => (() => void) | null, onRemove: (plugin: any) => void,
    * }}
@@ -24,7 +25,12 @@
 
   /** A plugin with a problem starts unfolded, so the problem is in sight. @param {any} row */
   function isOpen(row) {
-    return expanded[`${row.name}:${row.path}`] ?? row.problems > 0;
+    return expanded[`${row.name}:${row.path}`] ?? Boolean(row.problems || row.missing);
+  }
+
+  /** @param {any} row */
+  function foldable(row) {
+    return Boolean(row.groups.length || row.id || row.own || row.missing);
   }
 
   let rows = $derived(plugins.map((plugin) => {
@@ -57,20 +63,21 @@
 {/snippet}
 
 {#snippet plugin(/** @type {any} */ row, nested = false)}
-  <div class="row" class:nested class:openable={row.groups.length || row.id || row.own}>
-    {#if row.groups.length || row.id || row.own}
+  <div class="row" class:nested class:openable={foldable(row)} data-locate={row.missing ? "plugin-missing" : undefined}>
+    {#if foldable(row)}
       <button type="button" class="body" aria-expanded={isOpen(row)} onclick={() => (expanded[`${row.name}:${row.path}`] = !isOpen(row))}>
         <ChevronRight size={14} strokeWidth={1.8} />{@render text(row)}
       </button>
     {:else}
       <div class="body plain">{@render text(row)}</div>
     {/if}
+    {#if row.missing}<span class="tag warning">{$t("agents.plugins.missing")}</span>{/if}
     {#if row.problems}<span class="tag warning">{$t("agents.hooks.problems", { count: row.problems })}</span>{/if}
     {#if row.enabled === null}<Tooltip label={$t("agents.unknown.plugin_tip", { agent })} placement="left"><span class="tag">{$t("agents.unknown.tag")}</span></Tooltip>{:else if !row.enabled}<StatusTag item={{ reason: "turned_off" }} {agent} />{/if}
     <span class="tokens">{row.tokens ? $t("agents.tokens_short", { count: formatTokens(row.tokens) }) : ""}</span>
     <span class="end"><FileLocationMenu path={row.path} /></span>
   </div>
-  {#if (row.groups.length || row.id || row.own) && isOpen(row)}
+  {#if foldable(row) && isOpen(row)}
     {#each row.groups as group (group.kind)}
       {#if row.groups.length > 1}<div class="kind">{$t(`agents.${group.kind}.title`)}</div>{/if}
       {#each group.items as item, position (position)}
@@ -81,17 +88,17 @@
         {/if}
       {/each}
     {/each}
-    {#if row.id || row.own}
+    {#if row.id || row.own || row.missing}
       <div class="whole">
-        <span>{$t(row.groups.length ? "agents.plugins.whole" : "agents.plugins.empty")}</span>
-        <button type="button" class="file-viewer-btn" aria-label={$t(row.own ? "agents.plugins.delete_named" : "agents.plugins.remove_named", { name: row.name })} onclick={() => onRemove(row)}>{$t(row.own ? "agents.plugins.delete" : "agents.plugins.remove")}</button>
+        <span>{row.missing ? $t("agents.plugins.missing_hint", { path: formatPath(row.missing) }) : $t(row.groups.length ? "agents.plugins.whole" : "agents.plugins.empty")}</span>
+        {#if row.id || row.own}<button type="button" class="file-viewer-btn" aria-label={$t(row.own ? "agents.plugins.delete_named" : "agents.plugins.remove_named", { name: row.name })} onclick={() => onRemove(row)}>{$t(row.own ? "agents.plugins.delete" : "agents.plugins.remove")}</button>{/if}
       </div>
     {/if}
   {/if}
 {/snippet}
 
 <section data-section="plugins">
-  <h3>{$t("agents.plugins.title")} {#if rows.length}<span>{$t("agents.plugins.count", { count: inUse.length })}</span>{/if}</h3>
+  <h3>{$t("agents.plugins.title")} {#if rows.length}<span>{$t("agents.plugins.count", { count: inUse.filter((row) => !row.missing).length })}</span>{/if}</h3>
   {#if rows.length || unknown.length}
     <div class="item-list">
       {#each inUse as row, index (index)}{@render plugin(row)}{/each}

@@ -1,5 +1,8 @@
 // Purpose: `modus mcp`. MCP servers in the files of each agent. Keys go in, but never come out.
 
+use super::agents::FromPlugins;
+use crate::domains::agents::ContextItem;
+use crate::domains::mcp::dialects;
 use super::context::{Agents, Context};
 use super::mask::{self, HIDDEN};
 use super::plan::Plan;
@@ -175,21 +178,50 @@ fn found(context: &Context, asked: &Agents, name: Option<&str>) -> Result<Vec<Va
             for server in source.servers.iter().filter(|server| name.is_none_or(|name| server.name == name)) {
                 let online = server.url.as_deref().map(mask::host);
                 let mut values = server.env_keys.clone();
+                // For many agents the list leaves arguments out, so they are counted in the entry itself.
+                let target = AddTarget { tool_id: tool.id.clone(), source_id: source.id.clone() };
+                let own = adding::read_server(&context.registry(), &target, &server.name, &context.config()).ok().map(|(own, _)| own);
+                let program = match (&own, &server.command) {
+                    (Some(own), _) if !own.command.is_empty() => Some(mask::program(&own.command, &own.args)),
+                    (_, command) => command.as_deref().map(|command| mask::program(command, &server.args)),
+                };
+                let arguments = own.as_ref().map(|own| own.args.len());
                 if name.is_some() {
-                    let target = AddTarget { tool_id: tool.id.clone(), source_id: source.id.clone() };
-                    let own = adding::read_server(&context.registry(), &target, &server.name, &context.config());
-                    values.extend(own.into_iter().flat_map(|(server, _)| server.headers.into_keys()));
+                    values.extend(own.into_iter().flat_map(|own| own.headers.into_keys()));
                 }
-                let program = server.command.as_deref().map(|command| mask::program(command, &server.args));
                 found.push(json!({
                     "name": server.name, "agent": tool.id, "source": source.id, "path": source.path,
                     "enabled": server.enabled, "host": online, "program": program,
-                    "arguments": server.args.len(), "values": values,
+                    "arguments": arguments, "values": values,
                 }));
             }
         }
     }
     Ok(found)
+}
+
+/// Servers the user added, of which the agent gets the same one from a plugin.
+pub(super) fn same_as_plugin(context: &Context, agent: &str, from: &FromPlugins) -> Vec<Value> {
+    let mut found = Vec::new();
+    if from.servers.is_empty() {
+        return found;
+    }
+    let sources = list_mcp_config_sources_domain(&context.registry(), agent.into());
+    for source in sources {
+        for own in source.servers.iter().filter(|server| server.enabled) {
+            let target = AddTarget { tool_id: agent.into(), source_id: source.id.clone() };
+            let Ok(set_up) = adding::read_server(&context.registry(), &target, &own.name, &context.config()) else { continue };
+            let same = |item: &&&ContextItem| {
+                item.server().and_then(|server| dialects::read(&own.name, server)).is_some_and(|other| dialects::same(&set_up, &other))
+            };
+            if let Some(item) = from.servers.iter().find(same) {
+                found.push(json!({
+                    "kind": "same_as_plugin", "server": own.name, "toolIds": [agent], "source": source.id, "path": source.path, "plugin": item.plugin,
+                }));
+            }
+        }
+    }
+    found
 }
 
 fn rows(found: &[Value]) -> String {
@@ -207,7 +239,11 @@ fn described(server: &Value) -> String {
     let mut lines = vec![format!("{} in {}  {}", text("name"), text("agent"), text("path"))];
     match server["host"].as_str() {
         Some(host) => lines.push(format!("  online at {host}")),
-        None => lines.push(format!("  runs {} ({} arguments)", text("program"), server["arguments"])),
+        None => lines.push(match server["arguments"].as_u64() {
+            Some(1) => format!("  runs {} (1 argument)", text("program")),
+            Some(count) => format!("  runs {} ({count} arguments)", text("program")),
+            None => format!("  runs {} (its arguments could not be read)", text("program")),
+        }),
     }
     let names: Vec<_> = server["values"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if !names.is_empty() {

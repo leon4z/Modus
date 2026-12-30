@@ -32,9 +32,12 @@ export function openProblem(problem) {
     void loadTools().catch(() => {});
   } else {
     activeToolId.set(toolId);
-    const onAgentPage = problem.kind === "hooks" || problem.view === "config";
+    /** @type {Record<string, string>} */
+    const marks = { hooks: "hook-problem", plugin_missing: "plugin-missing" };
+    const mark = marks[problem.kind];
+    const onAgentPage = mark || problem.view === "config";
     if (!onAgentPage) pendingSubTab.set("tool");
     activeView.set(onAgentPage ? "agents" : problem.view);
-    locate(problem.kind === "hooks" ? "hook-problem" : problem.path);
+    locate(mark || problem.path);
   }
 }

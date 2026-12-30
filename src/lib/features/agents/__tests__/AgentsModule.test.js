@@ -210,6 +210,22 @@ describe("AgentsModule", () => {
     expect(screen.getByText("Script missing")).toHaveClass("warning");
   });
 
+  it("leads to a plugin whose source folder is gone and says how to fix it", async () => {
+    const lost = { id: "kit@mine", name: "kit", path: "/cache/kit", enabled: true, apps: 0, missing: "/work/kit" };
+    api.getAgentContext.mockResolvedValue(context({ plugins: [{ name: "cloud", path: "/plugins/cloud", enabled: true, apps: 1 }, lost] }));
+    overviewApi.getDashboard.mockResolvedValue({ tools: [{ tool_id: "claude-code", detected: true, problems: [
+      { kind: "plugin_missing", key: "plugin:claude-code:kit:/cache/kit", name: "kit", path: "/work/kit", toolIds: ["claude-code"] }] }] });
+    const { container } = render(AgentsModule);
+    expect(await screen.findByRole("heading", { name: "Plugins 1 available" })).toBeInTheDocument();
+    expect(screen.getByText(/^The plugin cannot load because \/work\/kit is gone/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Uninstall the kit plugin" })).toBeInTheDocument();
+    expect(await screen.findByText("Plugins without their source folder: 1")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: "Review kit" }));
+    expect(container.querySelector("[data-spotlight]")).toHaveAttribute("data-locate", "plugin-missing");
+    await fireEvent.click(screen.getByRole("button", { name: "Ignore kit" }));
+    expect(screen.queryByText("Plugins without their source folder: 1")).not.toBeInTheDocument();
+  });
+
   it("puts broken hooks first, folds away what is off and says when the rest run", async () => {
     const hook = { id: "a1", path: "/home/.claude/settings.json", origin: "personal", state: "active" };
     api.getAgentContext.mockResolvedValue(context({ hooks: [

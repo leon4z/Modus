@@ -24,7 +24,7 @@ export function problemsOf(problems, agentId) {
   return problems.filter((problem) => (problem.agentIds || problem.toolIds).includes(agentId));
 }
 
-const GROUPED_KINDS = ["broken_link", "different_copies", "hooks"];
+const GROUPED_KINDS = ["broken_link", "different_copies", "hooks", "plugin_missing"];
 
 /**
  * Problems of the same kind share one row, placed where the first of them was.

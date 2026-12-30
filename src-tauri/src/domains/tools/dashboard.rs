@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adapters::{DetectedTool, PrimaryConfigHealth, RuleFormat, RuleSource, ToolRegistry};
-use crate::domains::agents::{overview, Hook, Overview};
+use crate::domains::agents::{overview, Hook, Overview, PluginSummary};
 use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
@@ -90,6 +90,7 @@ pub(crate) fn get_dashboard_for_config(
                 custom_path_missing(tool, config),
                 unreadable_files(registry, tool, &config_files, config),
                 found.hook_problems,
+                found.lost_plugins,
             ),
         });
     }
@@ -109,6 +110,7 @@ fn problems(
     custom_path_missing: bool,
     files: Vec<UnreadableFile>,
     hooks: Vec<Hook>,
+    plugins: Vec<PluginSummary>,
 ) -> Vec<ToolProblem> {
     if !tool.detected {
         return vec![];
@@ -141,6 +143,11 @@ fn problems(
             ..problem("hooks", String::new())
         });
     }
+    found.extend(plugins.into_iter().map(|plugin| ToolProblem {
+        name: Some(plugin.name.clone()),
+        path: plugin.missing,
+        ..problem("plugin_missing", format!("plugin:{}:{}:{}", tool.id, plugin.name, plugin.path))
+    }));
     found
 }
 

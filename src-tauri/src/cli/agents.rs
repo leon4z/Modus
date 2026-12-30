@@ -4,6 +4,7 @@ use super::context::{absolute, Agents, Context};
 use super::plan::Plan;
 use super::reply::{hint, or_empty, table, Failure, Reply};
 use super::mask;
+use crate::domains::agents::{AgentContext, ContextItem, LoadState, Reason};
 use crate::domains::{agents, discover, rules, skills, tools};
 use crate::platform::{config::CustomTool, env, tool_catalog::normalization::canonical_tool_id};
 use serde_json::{json, Value};
@@ -138,7 +139,7 @@ fn show(context: &Context, id: &str, project: Option<String>) -> Result<Reply, F
                 _ => or_empty(item["name"].as_str()),
             };
             let state = match key {
-                "plugins" => if item["enabled"] == false { "off".into() } else { "active".into() },
+                "plugins" => if item["enabled"] == false { "off".into() } else if item["missing"].is_string() { "broken".into() } else { "active".into() },
                 _ => or_empty(item["state"].as_str()),
             };
             let reason = item["reason"].as_str().map(|reason| format!("({reason})")).unwrap_or_default();
@@ -341,10 +342,37 @@ pub(super) fn projects() -> Reply {
     Reply::new(json!({ "projects": found }), text)
 }
 
+/// What the plugins of an agent bring that it really uses.
+pub(super) struct FromPlugins<'a> {
+    pub skills: Vec<&'a ContextItem>,
+    pub servers: Vec<&'a ContextItem>,
+}
+
+impl<'a> FromPlugins<'a> {
+    fn new(look: &'a AgentContext) -> Self {
+        let on = |item: &&ContextItem| {
+            let mut plugins = look.plugins.iter().flatten();
+            plugins.any(|plugin| plugin.enabled == Some(true) && Some(&plugin.name) == item.plugin.as_ref())
+                // Claude Code leaves out the one of the plugin itself while the user has the same.
+                && (item.state != LoadState::Blocked || item.reason == Some(Reason::SameServer))
+        };
+        Self { skills: look.skills.iter().filter(on).collect(), servers: look.mcp.iter().filter(on).collect() }
+    }
+}
+
 /// The same list Home shows, with the rule files only the Rules page mentions.
 pub(super) fn check(context: &Context) -> Result<Reply, Failure> {
+    let mut spare = Vec::new();
+    let found = skills::scan_skill_inventory_domain(&context.registry())?.skills;
+    for tool in context.enabled() {
+        // Agents whose loading rules Modus does not know have no plugins to compare with.
+        let Ok(look) = agents::look(&context.registry, &tool.id, None) else { continue };
+        let from = FromPlugins::new(&look);
+        spare.extend(super::skills::same_as_plugin(&found, &tool.id, &from));
+        spare.extend(super::mcp::same_as_plugin(context, &tool.id, &from));
+    }
     let registry = context.registry();
-    let (mut problems, mut spare) = (Vec::new(), Vec::new());
+    let mut problems = Vec::new();
     for tool in tools::get_dashboard_domain(&registry).tools {
         problems.extend(tool.problems.iter().map(|problem| serde_json::to_value(problem).unwrap_or_default()));
     }
@@ -356,7 +384,7 @@ pub(super) fn check(context: &Context) -> Result<Reply, Failure> {
             }));
         }
     }
-    for skill in skills::scan_skill_inventory_domain(&registry)?.skills {
+    for skill in found {
         spare.extend(super::skills::spare_copies(&skill));
         problems.extend(skill.problems.iter().map(|problem| serde_json::to_value(problem).unwrap_or_default()));
     }
@@ -392,6 +420,18 @@ fn described(problem: &Value) -> Vec<String> {
         "rule" => vec![format!("{agents}: the global rule in {} is out of date. `modus rule sync --agent {agents}`", text("path"))],
         "broken_link" => vec![format!("Skill {}: broken link at {}", text("skill"), text("path"))],
         "different_copies" => vec![format!("Skill {}: {} different versions ({agents}). `modus skill diff {}`", text("skill"), problem["count"], text("skill"))],
+        "plugin_missing" => vec![format!(
+            "{agents}: plugin {} does not load, because {} is gone. Put the folder back or remove the plugin. See `modus plugin list --agent {agents}`",
+            text("name"), text("path"),
+        )],
+        "same_as_plugin" if problem["server"].is_string() => vec![format!(
+            "MCP server {}: {agents} already gets the same one from the plugin {}. `modus mcp remove {} --agent {agents} --source {}`",
+            text("server"), text("plugin"), text("server"), text("source"),
+        )],
+        "same_as_plugin" => vec![format!(
+            "Skill {}: {agents} already gets the same one from the plugin {}, so {} is not needed. `modus skill remove {} --agent {agents}`",
+            text("skill"), text("plugin"), text("path"), text("skill"),
+        )],
         "same_as_shared" => vec![format!(
             "Skill {}: {agents} already gets the same one from the shared folder, so the copy at {} is not needed. `modus skill remove {} --agent {}`",
             text("skill"), text("path"), text("skill"), agents.replace(", ", ","),

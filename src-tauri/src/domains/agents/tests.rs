@@ -839,6 +839,55 @@ fn clients_with_a_file_each_do_not_hide_servers_from_each_other() {
 }
 
 #[test]
+fn a_plugin_is_lost_only_when_the_agent_cannot_get_it_back() {
+    let home = Home::new();
+    let at = |path: &str| home.root.join(path);
+    let settings = |source: &str| {
+        let installed = |id: &str| (id.to_string(), serde_json::json!([{ "scope": "user", "installPath": at("cache/p") }]));
+        let plugins: serde_json::Map<_, _> = ["p@mine", "p@web", "off@mine", "p@guarded"].map(installed).into_iter().collect();
+        home.write(".claude/settings.json", r#"{"enabledPlugins":{"p@mine":true,"p@web":true,"off@mine":false,"p@guarded":true}}"#)
+            .write(".claude/plugins/installed_plugins.json", &serde_json::json!({ "plugins": plugins }).to_string())
+            .write(".claude/plugins/known_marketplaces.json", &serde_json::json!({
+                "mine": { "source": { "source": "directory", "path": at(source) } },
+                "web": { "source": { "source": "github", "repo": "a/b" } },
+                "guarded": { "source": { "source": "directory", "path": at("Documents/none") } },
+            }).to_string())
+            .write(".codex/config.toml", &format!(
+                "[marketplaces.mine]\nsource_type = \"local\"\nsource = {0:?}\n[marketplaces.web]\nsource_type = \"git\"\nsource = \"https://a.test\"\n\
+                 [plugins.\"p@mine\"]\nenabled = true\n[plugins.\"p@web\"]\nenabled = true\n[plugins.\"off@mine\"]\nenabled = false\n", at(source)))
+            .write(".grok/config.toml", "[plugins]\nenabled = [\"p\", \"web\"]\n")
+            .write(".grok/installed-plugins/registry.json", &serde_json::json!({ "repos": {
+                "p-1": { "kind": { "type": "Local", "source_path": at(source) }, "path": at("none/p-1"), "plugins": { "p": {} } },
+                "web-1": { "kind": { "type": "Git", "url": "https://a.test" }, "path": at("none/web-1"), "plugins": { "web": {} } },
+            }}).to_string());
+    };
+    let lost = |context: AgentContext| -> Vec<(String, String)> {
+        let plugins = context.plugins.into_iter().flatten();
+        plugins.filter_map(|plugin| Some((plugin.name, plugin.missing?))).collect()
+    };
+    home.skill("source/skills/s").skill("cache/p/skills/s");
+    settings("source");
+    for context in [home.claude(None), home.codex(None), home.agent("cursor", None)] {
+        assert_eq!(lost(context), []);
+    }
+    settings("gone");
+    let one = [("p".to_string(), at("gone").display().to_string())];
+    let claude = home.claude(None);
+    // The copies from the other two still work, the one from `mine` does not although it is there.
+    assert_eq!(claude.skills.iter().filter(|skill| skill.state == LoadState::Active).count(), 2);
+    assert_eq!(lost(claude), one);
+    assert_eq!(lost(home.codex(None)), one);
+    assert_eq!(lost(home.agent("cursor", None)), one);
+
+    home.write("plugin.ts", "").write(
+        ".config/opencode/opencode.json",
+        r#"{"plugin":["../../plugin","../../none.ts","-../../off.ts","from-npm"]}"#,
+    );
+    let none = ("none.ts".to_string(), at("none.ts").display().to_string());
+    assert_eq!(lost(home.agent("opencode", None)), [none]);
+}
+
+#[test]
 fn plugins_bring_skills_servers_and_hooks_only_while_on() {
     let home = Home::new();
     home.skill("demo/skills/extra")

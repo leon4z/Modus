@@ -5,7 +5,7 @@ use super::general::{self, Personal, Scene};
 use super::places::Places;
 use super::{
     claude_code, codex, plugins, profiles, projects, removal, AgentContext, ContextItem, Hook, LoadState, Origin,
-    Section,
+    PluginSummary, Section,
 };
 use crate::adapters::{DetectedTool, RuleFormat, ToolRegistry};
 use crate::domains::mcp::list_mcp_config_sources_domain;
@@ -315,6 +315,7 @@ pub(crate) struct Overview {
     pub hooks: usize,
     pub plugins: usize,
     pub hook_problems: Vec<Hook>,
+    pub lost_plugins: Vec<PluginSummary>,
 }
 
 /// `None` for agents whose loading rules Modus does not know.
@@ -340,8 +341,9 @@ pub(super) fn summary(context: AgentContext) -> Overview {
             .plugins
             .iter()
             .flatten()
-            .filter(|plugin| plugin.enabled != Some(false))
+            .filter(|plugin| plugin.enabled != Some(false) && plugin.missing.is_none())
             .count(),
+        lost_plugins: context.plugins.into_iter().flatten().filter(|plugin| plugin.missing.is_some()).collect(),
         hook_problems: hooks.into_iter().filter(Hook::is_problem).collect(),
     }
 }

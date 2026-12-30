@@ -23,11 +23,13 @@ pub struct ToolStats {
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolProblem {
-    /// `config_unreadable`, `config_missing`, `unreadable_file` or `hooks`.
+    /// `config_unreadable`, `config_missing`, `unreadable_file`, `hooks` or `plugin_missing`.
     pub kind: &'static str,
     /// Holds what was wrong, so another problem is reported again after the user ignored this one.
     pub key: String,
     pub tool_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// The page that can open the file.

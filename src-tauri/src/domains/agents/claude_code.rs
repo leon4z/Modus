@@ -3,7 +3,7 @@
 //! identify a skill, and settings are read from the start folder only.
 
 use super::places::Places;
-use super::projects::{guarded, inside, Project};
+use super::projects::{gone, guarded, inside, Project};
 use super::sources::{self, document, entries, files_below, item, json, link_target, real, tokens};
 use super::{
     hooks, AgentContext, ContextItem, Hook, LoadState, Origin, PluginSummary, Reason, Section,
@@ -431,6 +431,17 @@ fn plugins(
         .ok()
         .flatten()
         .unwrap_or(Value::Null);
+    let markets = json(&places.at(home.join(".claude/plugins/known_marketplaces.json")))
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null);
+    // Claude Code downloads the others again by itself.
+    let lost_source = |id: &str| {
+        let source = markets.get(id.rsplit_once('@')?.1)?.get("source")?;
+        let local = source.get("source").and_then(Value::as_str) == Some("directory");
+        let folder = PathBuf::from(source.get("path").filter(|_| local)?.as_str()?);
+        gone(home, &folder).then_some(folder)
+    };
     let keys = project.map(Project::keys).unwrap_or_default();
     let mut chosen: Vec<(String, bool)> = settings
         .merged("enabledPlugins")
@@ -454,14 +465,21 @@ fn plugins(
             let name = hooks::name(id.split('@').next().unwrap_or(&id));
             // One added to a project is removed there.
             let everywhere = install.get("scope").and_then(Value::as_str) == Some("user");
-            summaries.push(PluginSummary {
+            let summary = PluginSummary {
                 id: everywhere.then(|| id.clone()),
                 name: name.clone(),
                 path: root.to_string(),
                 enabled: Some(enabled),
                 apps: 0,
                 own: false,
-            });
+                missing: None,
+            };
+            // It does not load then, even while the installed copy is still there.
+            if let Some(folder) = lost_source(&id).filter(|_| enabled) {
+                summaries.push(summary.needs(&folder));
+                return None;
+            }
+            summaries.push(summary);
             let root = PathBuf::from(root);
             // Reading a folder macOS guards would raise a permission prompt.
             let chosen = project.is_some_and(|project| root.starts_with(&project.cwd));

@@ -125,7 +125,7 @@ fn env_field(tool: &str) -> &'static str {
 }
 
 /// Reads an entry whichever tool wrote it. The second part names fields no other tool would get.
-pub(super) fn read(name: &str, entry: &Value) -> Option<(NewServer, Vec<String>)> {
+pub(crate) fn read(name: &str, entry: &Value) -> Option<(NewServer, Vec<String>)> {
     let entry = entry.as_object()?;
     let text = |key: &str| entry.get(key).and_then(Value::as_str);
     let pairs = |keys: [&str; 2]| -> Option<BTreeMap<String, String>> {
@@ -173,6 +173,16 @@ pub(super) fn read(name: &str, entry: &Value) -> Option<(NewServer, Vec<String>)
         env: pairs(["env", "environment"])?,
     };
     Some((server, more))
+}
+
+/// Whether two entries do the same with the same keys. Fields Modus does not know could matter.
+pub(crate) fn same((one, more): &(NewServer, Vec<String>), (other, others): &(NewServer, Vec<String>)) -> bool {
+    more.is_empty()
+        && others.is_empty()
+        && one.transport == other.transport
+        && one.url.trim_end_matches('/') == other.url.trim_end_matches('/')
+        && (&one.command, &one.args) == (&other.command, &other.args)
+        && (&one.headers, &one.env) == (&other.headers, &other.env)
 }
 
 /// Whether Modus knows how this source spells a new entry.

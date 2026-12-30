@@ -4,7 +4,7 @@ use super::general::{at, config, listed_servers, skill, skills_in, strings, Scen
 use crate::platform::config_writeback::Snapshot;
 use super::hooks::{Shape, Source};
 use super::profiles::Plugins;
-use super::projects::{tidy, Project};
+use super::projects::{gone, tidy, Project};
 use super::sources::{self, document, entries, item, json};
 use super::{AgentContext, ContextItem, Hook, Origin, PluginSummary, Reason, Section};
 use serde_json::Value;
@@ -57,6 +57,7 @@ impl Plugin {
                 enabled,
                 apps: 0,
                 own: false,
+                missing: None,
             },
             manifest: Value::Null,
             named_hooks: false,
@@ -116,7 +117,15 @@ impl Plugin {
 
     /// An unknown switch counts as on, because the plugin is installed.
     pub fn works(&self) -> bool {
-        self.summary.enabled != Some(false)
+        self.summary.enabled != Some(false) && self.summary.missing.is_none()
+    }
+
+    /// Turned off, it does no harm that the folder is gone.
+    fn needs(mut self, folder: &Path) -> Self {
+        if self.works() {
+            self.summary = self.summary.needs(folder);
+        }
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -352,7 +361,7 @@ pub(super) fn installed(scene: &Scene, context: &mut AgentContext) -> Option<Vec
                         continue;
                     };
                     // What a project adds is removed there.
-                    let removable = path.starts_with(scene.own(".pi/agent")) && plugin.works();
+                    let removable = path.starts_with(scene.own(".pi/agent")) && plugin.summary.enabled != Some(false);
                     let id = match name.starts_with(['.', '/']) {
                         // The command takes a short path from the folder it runs in.
                         true => plugin.summary.path.clone(),
@@ -512,7 +521,14 @@ fn grok(scene: &Scene, registry: &Value, settings: &Value) -> Vec<Plugin> {
             } else {
                 root.to_path_buf()
             };
-            found.push(Plugin::folder(scene, *name, &root, enabled(name, id)).known_as(*name));
+            let plugin = Plugin::folder(scene, *name, &root, enabled(name, id)).known_as(*name);
+            // Grok copies a local plugin again as long as its source is there.
+            let source = at(repo, "kind.source_path").and_then(Value::as_str).map(Path::new);
+            let lost = source.filter(|source| gone(scene.home, source) && gone(scene.home, &root));
+            found.push(match lost {
+                Some(source) => plugin.needs(source),
+                None => plugin,
+            });
         }
     }
     let mut dirs = vec![scene.own(".grok/plugins")];
@@ -623,7 +639,10 @@ fn package(scene: &Scene, name: &str, settings: &Path) -> Option<Plugin> {
         let shown = root.file_name()?.to_string_lossy().to_string();
         let mut plugin = Plugin::new(shown, &root, Some(enabled));
         plugin.closed = !scene.may_read(&root);
-        return Some(plugin);
+        // The ending of a script may be left out.
+        let is_script = ["ts", "js", "mjs"].iter().any(|end| root.with_extension(end).exists());
+        let lost = gone(scene.home, &root) && !is_script;
+        return Some(if lost { plugin.needs(&root) } else { plugin });
     }
     // An address may carry a key, so only the last part is shown.
     let shown = match name.split_once("://") {

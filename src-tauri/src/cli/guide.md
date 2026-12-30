@@ -61,7 +61,9 @@ To turn several copies into one: share the best one, remove the others with `ski
 Modus never replaces a Skill, so a copy has to go before a link can take its place.
 
 `modus check` also lists `suggestions`: copies an agent does not need, because it reads the same Skill from the shared
-folder. They do no harm. Leave them if another program put them there, because it may put them back.
+folder or from a plugin. The same goes for MCP servers a plugin brings as well. They do no harm. Leave them if another
+program put them there, because it may put them back. What a plugin brings may go by another name, such as
+`plugin:skill`, and an online server may ask the user to sign in again.
 
 To find new ones: `modus skill search WORDS`, `modus skill featured`, then
 `modus skill preview OWNER/REPO --skill NAME`, and `modus skill install OWNER/REPO --skill NAME --shared`.

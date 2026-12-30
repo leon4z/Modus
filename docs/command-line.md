@@ -50,4 +50,6 @@ Modus shows the names of keys, not their values. The exception is `modus config 
 
 ## Scope
 
-The command line needs the Modus app and runs on macOS only. Its output is in English. If an older version of Modus or Modus Preview is open, you can still look at everything and preview changes. Quit it before you confirm one, because it could overwrite the change.
+The command line needs the Modus app and runs on macOS only. Its output is in English. If a plugin comes from a folder on this Mac that no longer exists, `modus check` reports it for Claude Code, Codex, Grok Build, OpenCode and Pi. Other agents are not checked for this.
+
+If an older version of Modus or Modus Preview is open, you can still look at everything and preview changes. Quit it before you confirm one, because it could overwrite the change.

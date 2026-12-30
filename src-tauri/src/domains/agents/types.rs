@@ -1,6 +1,7 @@
 // Purpose: Response shapes for the read-only view of what an agent loads.
 
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -167,6 +168,23 @@ pub struct PluginSummary {
     pub apps: usize,
     /// The user put it there and no command knows it, so it can go to the Trash.
     pub own: bool,
+    /// The folder it comes from, when that is gone and the agent cannot load the plugin without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+}
+
+impl ContextItem {
+    /// How a server is set up, keys included.
+    pub(crate) fn server(&self) -> Option<&serde_json::Value> {
+        self.definition.as_ref()
+    }
+}
+
+impl PluginSummary {
+    pub(super) fn needs(mut self, folder: &Path) -> Self {
+        self.missing = Some(folder.to_string_lossy().into_owned());
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

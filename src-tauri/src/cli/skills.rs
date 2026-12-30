@@ -1,5 +1,7 @@
 // Purpose: `modus skill`. Skills on this Mac, where each one is, and those found on GitHub.
 
+use super::agents::FromPlugins;
+use crate::platform::config::compute_skill_hash;
 use super::context::{absolute, input, Agents, Context};
 use super::plan::{difference, Plan};
 use super::reply::{hint, or_empty, table, Failure, Reply};
@@ -228,6 +230,25 @@ pub(super) fn spare_copies(entry: &SkillEntry) -> Vec<Value> {
     };
     let shown = |place: &Place| json!({ "kind": "same_as_shared", "skill": entry.name, "toolIds": place.agents, "path": place.path });
     places.iter().filter(spare).map(shown).collect()
+}
+
+/// Skills only this agent has, of which it gets the same one from a plugin.
+pub(super) fn same_as_plugin(entries: &[SkillEntry], agent: &str, from: &FromPlugins) -> Vec<Value> {
+    let mut found = Vec::new();
+    for item in &from.skills {
+        let Some(folder) = Path::new(&item.path).parent().filter(|_| item.path.ends_with("/SKILL.md")) else { continue };
+        let Some(entry) = entries.iter().find(|entry| folder.file_name().is_some_and(|name| name == entry.name.as_str())) else { continue };
+        let has: Vec<Place> = places(entry).into_iter().filter(|place| place.agents.iter().any(|id| id == agent)).collect();
+        let hash = compute_skill_hash(folder).ok();
+        // `skill remove` takes all of them, and others may read the same folder.
+        let spare = hash.is_some() && has.iter().all(|place| {
+            !place.shared && place.agents.len() == 1 && compute_skill_hash(&place.path).ok() == hash
+        });
+        if let (true, Some(place)) = (spare, has.first()) {
+            found.push(json!({ "kind": "same_as_plugin", "skill": entry.name, "toolIds": [agent], "path": place.path, "plugin": item.plugin }));
+        }
+    }
+    found
 }
 
 fn places(entry: &SkillEntry) -> Vec<Place> {

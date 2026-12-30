@@ -3,7 +3,7 @@
 //! and lists same-name skills side by side.
 
 use super::places::Places;
-use super::projects::{inside, Project};
+use super::projects::{gone, inside, Project};
 use super::sources::{self, document, entries, item, link_target, real, tokens, toml_file};
 use super::{
     hooks, AgentContext, ContextItem, Hook, LoadState, Origin, PluginSummary, Reason, Section,
@@ -278,6 +278,7 @@ impl Plugin {
             enabled: Some(enabled),
             apps: apps.unwrap_or(0),
             own: false,
+            missing: None,
         }
     }
 }
@@ -316,10 +317,27 @@ fn plugins(
         if replaced || REMOTE_MARKETS.contains(&market) {
             continue;
         }
-        let Some(found) = Plugin::open(name, &cache.join(market).join(name)) else {
+        let enabled = !is(plugin, &["enabled"], false);
+        let folder = cache.join(market).join(name);
+        let Some(found) = Plugin::open(name, &folder) else {
+            // Codex fills its cache again from a source that is still there.
+            let local = at(config, &["marketplaces", market])
+                .filter(|market| market.get("source_type").and_then(Value::as_str) == Some("local"));
+            let source = local.and_then(|market| market.get("source")?.as_str()).map(Path::new);
+            if let Some(source) = source.filter(|source| enabled && gone(home, source) && gone(home, &folder)) {
+                let summary = PluginSummary {
+                    id: Some(id.clone()),
+                    name: hooks::name(name),
+                    path: folder.to_string_lossy().to_string(),
+                    enabled: Some(true),
+                    apps: 0,
+                    own: false,
+                    missing: None,
+                };
+                summaries.push(summary.needs(source));
+            }
             continue;
         };
-        let enabled = !is(plugin, &["enabled"], false);
         summaries.push(found.summary(Some(market).filter(|market| *market != "openai-bundled"), enabled));
         if enabled {
             plugins.push(found);

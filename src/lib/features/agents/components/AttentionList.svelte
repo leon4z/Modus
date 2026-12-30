@@ -11,7 +11,7 @@
    */
   let { problems, toolName, single = false, onOpen, onIgnore } = $props();
 
-  const IGNORABLE = ["different_copies", "hooks"];
+  const IGNORABLE = ["different_copies", "hooks", "plugin_missing"];
 
   let groups = $derived(groupProblems(problems));
   let expanded = $state(/** @type {Record<string, boolean>} */ ({}));
@@ -43,6 +43,7 @@
   /** @param {any} problem */
   function detail(problem) {
     if (problem.kind === "hooks") return hookDetail(problem);
+    if (single && problem.kind === "plugin_missing") return formatPath(problem.path);
     if (single && ["broken_link", "rules"].includes(problem.kind)) return "";
     const key = problem.toolIds.length ? `home.problem.${problem.kind}_detail` : "home.problem.shared_detail";
     const versions = problem.count ? [$t("home.versions", { count: problem.count })] : [];
