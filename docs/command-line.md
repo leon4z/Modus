@@ -4,15 +4,14 @@
 
 It is part of the app and uses the same settings, so there is nothing else to install. The app does not have to be open.
 
-## Turn It On
+## Install It
 
-1. Open Settings → **General** and turn on **Command line tool**. Modus shows where it added the command. If your terminal does not look in that folder, Modus says so.
-2. Select **Teach agents** to add a small `modus` Skill, so that your agents know when and how to use it.
-3. Ask an agent, for example: "Use Modus to check what is wrong with my Skills."
+1. Open Settings → **General** and select **Install** next to **Command line tool**. This adds the `modus` command, and a small Skill that tells your agents when and how to use it. Nothing is downloaded. If your terminal does not look in the folder of the command, Modus says so.
+2. Ask an agent, for example: "Use Modus to check what is wrong with my Skills."
 
 In Modus Preview the command and the Skill are named `modus-preview`.
 
-Turn the setting off to remove the command. Remove the Skill on the Skills page.
+**Uninstall** removes both. The Skill goes to the Trash.
 
 ## See What You Have
 

@@ -37,8 +37,8 @@ const apiMocks = vi.hoisted(() => ({
   getManagedTools: vi.fn(),
   getModulePerformanceDiagnosticsEnabled: vi.fn(),
   getCommandLine: vi.fn(),
-  setCommandLine: vi.fn(),
-  addCommandLineSkill: vi.fn(),
+  installCommandLine: vi.fn(),
+  uninstallCommandLine: vi.fn(),
   getUsageCountEnabled: vi.fn(),
   setUsageCountEnabled: vi.fn(),
   getRuntimeInfo: vi.fn(),
@@ -318,31 +318,44 @@ describe("SettingsModule", () => {
     expect(toggle).not.toBeChecked();
   });
 
-  it("puts the command in the terminal and teaches it to agents", async () => {
+  it("installs and uninstalls the command together with its Skill", async () => {
     const off = { available: true, name: "modus", path: null, found: false, skill: false };
+    const on = { ...off, path: "/opt/homebrew/bin/modus", found: true, skill: true };
+    const button = (/** @type {string} */ name) => screen.queryByRole("button", { name: `${name} the command line tool` });
     apiMocks.getCommandLine.mockResolvedValue(off);
-    apiMocks.setCommandLine.mockRejectedValueOnce("name_taken: /usr/local/bin/modus");
+    apiMocks.installCommandLine.mockRejectedValueOnce("name_taken: /usr/local/bin/modus");
     render(SettingsModule);
-    const toggle = await screen.findByRole("checkbox", { name: "Command line tool" });
-    expect(screen.queryByRole("button", { name: "Teach agents" })).not.toBeInTheDocument();
-    await fireEvent.click(toggle);
+    expect(await screen.findByText(/Installs the modus command and a Skill/)).toBeInTheDocument();
+    expect(button("Uninstall")).not.toBeInTheDocument();
+    await fireEvent.click(/** @type {HTMLElement} */ (button("Install")));
     expect(await screen.findByText(/another modus command: \/usr\/local\/bin\/modus/)).toBeInTheDocument();
-    await waitFor(() => expect(toggle).not.toBeChecked());
+    await waitFor(() => expect(button("Install")).toBeEnabled());
 
-    apiMocks.setCommandLine.mockResolvedValue({ ...off, path: "/opt/homebrew/bin/modus", found: true });
-    await fireEvent.click(toggle);
-    expect(await screen.findByText("Type modus in the terminal · /opt/homebrew/bin/modus")).toBeInTheDocument();
-    expect(toggle).toBeChecked();
-    apiMocks.addCommandLineSkill.mockResolvedValue(["Codex"]);
-    await fireEvent.click(screen.getByRole("button", { name: "Teach agents" }));
-    expect(await screen.findByText(/could not be linked to: Codex/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Teach agents" })).not.toBeInTheDocument();
+    apiMocks.installCommandLine.mockResolvedValue({ state: on, not_linked: ["Codex"] });
+    await fireEvent.click(/** @type {HTMLElement} */ (button("Install")));
+    expect(await screen.findByText(/did not get the Skill: Codex/)).toBeInTheDocument();
+    expect(screen.getByText(/^Installed\. .*\/opt\/homebrew\/bin\/modus$/)).toBeInTheDocument();
+    expect(button("Install")).not.toBeInTheDocument();
+
+    apiMocks.uninstallCommandLine.mockResolvedValue(off);
+    await waitFor(() => expect(button("Uninstall")).toBeEnabled());
+    await fireEvent.click(/** @type {HTMLElement} */ (button("Uninstall")));
+    await waitFor(() => expect(button("Install")).toBeInTheDocument());
+    expect(button("Uninstall")).not.toBeInTheDocument();
+  });
+
+  it("offers what is missing when only the command is there", async () => {
+    apiMocks.getCommandLine.mockResolvedValue({ available: true, name: "modus", path: "/opt/homebrew/bin/modus", found: true, skill: false });
+    render(SettingsModule);
+    expect(await screen.findByText(/but not the Skill/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install the command line tool" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Uninstall the command line tool" })).toBeEnabled();
   });
 
   it("does not offer the command from a build that is not an app", async () => {
     render(SettingsModule);
     await screen.findByRole("checkbox", { name: "Send a usage count" });
-    expect(screen.queryByRole("checkbox", { name: "Command line tool" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install the command line tool" })).not.toBeInTheDocument();
   });
 
   it("only shows the add-tool action in the Tools section", async () => {

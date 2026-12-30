@@ -2,7 +2,7 @@
 // The command is a link to this app, so it is always the installed version. No shell file is changed.
 
 use crate::adapters::ToolRegistry;
-use crate::domains::skills::{self, creation};
+use crate::domains::skills::{self, creation, repositories::{trash_skill_path, SkillTrash}};
 use crate::platform::{env, lock, programs};
 use serde::Serialize;
 use std::fs;
@@ -23,7 +23,7 @@ pub struct CommandLine {
     path: Option<PathBuf>,
     /// Whether the terminal finds it by its name.
     found: bool,
-    /// A Skill with the name of the command is there.
+    /// The Skill that comes with it is in the shared folder.
     skill: bool,
 }
 
@@ -90,57 +90,107 @@ fn unlink(folders: &[PathBuf], name: &str, inside: &Path) -> Result<(), String> 
     Ok(())
 }
 
-fn status(registry: &Mutex<ToolRegistry>) -> CommandLine {
+/// The Skill Modus put into the shared folder. Somebody else's with this name is left alone.
+fn own_skill(name: &str) -> Option<PathBuf> {
+    let folder = env::generic_skills_dir().join(name);
+    let text = fs::read_to_string(folder.join("SKILL.md")).ok()?;
+    text.contains(&format!("Run `{name} guide` before the first task.")).then_some(folder)
+}
+
+fn status() -> CommandLine {
     let (name, available) = (name(), program().is_some());
     let path = linked(&folders(), name, &inside()).filter(|path| path.exists());
     let found = path.is_some() && programs::find(name).is_some_and(|path| is_ours(&path, &inside()));
-    let has = |path: &PathBuf| path.file_name().is_some_and(|own| own == name);
-    CommandLine { available, name, found, path, skill: creation::existing(&registry.lock().unwrap()).iter().any(has) }
+    CommandLine { available, name, found, path, skill: own_skill(name).is_some() }
 }
 
 #[tauri::command(async)]
-pub fn get_command_line(registry: State<'_, Mutex<ToolRegistry>>) -> CommandLine {
-    status(&registry)
+pub fn get_command_line() -> CommandLine {
+    status()
 }
 
+#[derive(Debug, Serialize)]
+pub struct Installed {
+    state: CommandLine,
+    /// Names of agents that do not get the Skill, for example because they have another one with the name.
+    not_linked: Vec<String>,
+}
+
+/// Adds the command and the Skill, or whichever of them is missing.
 #[tauri::command(async)]
-pub fn set_command_line(registry: State<'_, Mutex<ToolRegistry>>, enabled: bool) -> Result<CommandLine, String> {
-    if enabled {
-        let program = program().ok_or("not_installed")?;
-        // Another program with the name may come first, or lose its place to this one.
-        // This can wait for the shell, so nobody else should have to wait for it.
-        if let Some(other) = programs::find(name()).filter(|path| !is_ours(path, &inside())) {
-            return Err(format!("name_taken: {}", other.display()));
+pub fn install_command_line(registry: State<'_, Mutex<ToolRegistry>>) -> Result<Installed, String> {
+    let (name, inside) = (name(), inside());
+    let program = program().ok_or("not_installed")?;
+    // Another program with the name may come first, or lose its place to this one.
+    // This can wait for the shell, so nobody else should have to wait for it.
+    if let Some(other) = programs::find(name).filter(|path| !is_ours(path, &inside)) {
+        return Err(format!("name_taken: {}", other.display()));
+    }
+    let not_linked = {
+        let _turn = lock::files()?;
+        let had = linked(&folders(), name, &inside).is_some();
+        link(&folders(), name, &program, &inside)?;
+        let added = add_skill(&registry.lock().unwrap(), name, &program);
+        if added.is_err() && !had {
+            // Not half of it.
+            let _ = unlink(&folders(), name, &inside);
         }
+        added?
+    };
+    Ok(Installed { state: status(), not_linked })
+}
+
+/// Takes both away again. The Skill goes to the Trash.
+#[tauri::command(async)]
+pub fn uninstall_command_line(registry: State<'_, Mutex<ToolRegistry>>) -> Result<CommandLine, String> {
+    {
         let _turn = lock::files()?;
-        link(&folders(), name(), &program, &inside())?;
-    } else {
-        let _turn = lock::files()?;
+        remove_skill(&registry.lock().unwrap(), name(), &trash_skill_path)?;
         unlink(&folders(), name(), &inside())?;
     }
-    Ok(status(&registry))
+    Ok(status())
 }
 
 fn skill_text(name: &str, program: &Path) -> String {
     SKILL.replace("{name}", name).replace("{program}", &program.to_string_lossy())
 }
 
+fn leads_to(path: &Path, folder: &Path) -> bool {
+    path.canonicalize().is_ok_and(|path| folder.canonicalize().is_ok_and(|folder| path == folder))
+}
+
 /// Adds the Skill to the shared folder and links the enabled agents that do not read it.
-/// Returns the names of agents it could not be linked to.
-#[tauri::command(async)]
-pub fn add_command_line_skill(registry: State<'_, Mutex<ToolRegistry>>) -> Result<Vec<String>, String> {
-    let _turn = lock::files()?;
-    let program = program().ok_or("not_installed")?;
-    let registry = registry.lock().unwrap();
-    let name = name();
-    creation::save(&registry, "generic".into(), env::generic_skills_dir(), name.into(), skill_text(name, &program))?;
-    let (places, readers) = creation::places(&registry, name);
-    let mut agents: Vec<String> = places.into_iter().map(|place| place.id).filter(|id| id != "generic" && !readers.contains(id)).collect();
+fn add_skill(registry: &ToolRegistry, name: &str, program: &Path) -> Result<Vec<String>, String> {
+    let folder = match own_skill(name) {
+        Some(folder) => folder,
+        None => creation::save(registry, "generic".into(), env::generic_skills_dir(), name.into(), skill_text(name, program))?,
+    };
+    let (places, readers) = creation::places(registry, name);
+    let mut agents: Vec<String> = places
+        .into_iter()
+        .filter(|place| place.id != "generic" && !readers.contains(&place.id))
+        .filter(|place| !place.existing.iter().any(|path| leads_to(path, &folder)))
+        .map(|place| place.id)
+        .collect();
     agents.dedup();
-    agents.retain(|id| skills::link_shared_skill_to_tool_domain(&registry, name.into(), id.clone(), false).is_err());
+    agents.retain(|id| skills::link_shared_skill_to_tool_domain(registry, name.into(), id.clone(), false).is_err());
     let tools = registry.detect_all();
     let shown = |id: String| tools.iter().find(|tool| tool.id == id).map_or(id.clone(), |tool| tool.name.clone());
     Ok(agents.into_iter().map(shown).collect())
+}
+
+fn remove_skill(registry: &ToolRegistry, name: &str, trash: SkillTrash) -> Result<(), String> {
+    let Some(folder) = own_skill(name) else { return Ok(()) };
+    // Links first, so that none is left broken.
+    for place in creation::places(registry, name).0 {
+        for path in place.existing.iter().filter(|path| path.is_symlink() && **path != folder && leads_to(path, &folder)) {
+            let path = path.to_string_lossy().into_owned();
+            skills::uninstall_skill_v2_domain(registry, name.into(), place.id.clone(), Some(path), false)?;
+        }
+    }
+    let change = |revision| creation::shared_change(registry, name.into(), folder.clone(), true, revision, trash);
+    let (_, revision) = change(None)?;
+    change(Some(revision)).map(|_| ())
 }
 
 #[cfg(test)]
@@ -187,5 +237,53 @@ mod tests {
             creation::check_new(name, &text).unwrap();
             assert!(!text.contains('{'), "{text}");
         }
+    }
+
+    #[test]
+    fn the_skill_comes_and_goes_with_its_links() {
+        // Paths are cached for the whole process, so this runs in one of its own.
+        let Ok(home) = std::env::var("MODUS_COMMAND_TEST_HOME") else {
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path().canonicalize().unwrap();
+            fs::create_dir_all(home.join(".local/bin")).unwrap();
+            fs::create_dir_all(home.join(".claude")).unwrap();
+            let claude = home.join(".local/bin/claude");
+            fs::write(&claude, "#!/bin/sh\n").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["the_skill_comes_and_goes_with_its_links", "--nocapture"])
+                .env("HOME", &home)
+                .env("PATH", format!("{}:/usr/bin:/bin", home.join(".local/bin").display()))
+                .env("MODUS_RUNTIME", "preview")
+                .env("MODUS_COMMAND_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            return;
+        };
+        let home = Path::new(&home);
+        let shared = env::generic_skills_dir().join("modus");
+        assert!(shared.starts_with(home));
+        let registry = ToolRegistry::new();
+        let program = Path::new("/Applications/Modus.app/Contents/MacOS/Modus");
+        let trashed = home.join("trashed");
+        let trash = |path: &Path| fs::rename(path, &trashed).map_err(|error| error.to_string());
+        let link = home.join(".claude/skills/modus");
+
+        assert_eq!(add_skill(&registry, "modus", program).unwrap(), Vec::<String>::new());
+        assert!(own_skill("modus").is_some() && leads_to(&link, &shared));
+        // Again, after one link went missing.
+        fs::remove_file(&link).unwrap();
+        assert!(add_skill(&registry, "modus", program).unwrap().is_empty() && leads_to(&link, &shared));
+        remove_skill(&registry, "modus", &trash).unwrap();
+        assert!(link.symlink_metadata().is_err() && !shared.exists() && trashed.join("SKILL.md").exists());
+        remove_skill(&registry, "modus", &trash).unwrap();
+
+        // A Skill of somebody else is neither replaced nor removed.
+        creation::save(&registry, "generic".into(), env::generic_skills_dir(), "modus".into(), "---\nname: modus\ndescription: Other\n---\nHi".into()).unwrap();
+        assert_eq!(add_skill(&registry, "modus", program).unwrap_err(), "skill_exists");
+        remove_skill(&registry, "modus", &trash).unwrap();
+        assert!(shared.exists() && own_skill("modus").is_none());
     }
 }

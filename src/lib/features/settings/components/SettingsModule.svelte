@@ -54,9 +54,9 @@
   import {
     getRuntimeInfo,
     getModulePerformanceDiagnosticsEnabled,
-    addCommandLineSkill,
     getCommandLine,
-    setCommandLine,
+    installCommandLine,
+    uninstallCommandLine,
     getUsageCountEnabled,
     setUsageCountEnabled,
     getTranslationProviderConfig,
@@ -649,6 +649,13 @@
     }
   }
 
+  /** @param {NonNullable<typeof commandLine>} state */
+  function commandLineText({ name, path, found, skill }) {
+    if (!path) return $t(skill ? "settings.command_line.no_command" : "settings.desc.command_line", { name });
+    if (!skill) return $t("settings.command_line.no_skill", { name });
+    return $t(found ? "settings.command_line.on" : "settings.command_line.not_found", { name, path: formatPath(path) });
+  }
+
   /** @param {any} error */
   function commandLineProblem(error) {
     const [code, ...detail] = String(error).split(": ");
@@ -658,40 +665,35 @@
       : $t("settings.command_line.failed", { err: error });
   }
 
-  /** @param {string} action @param {() => Promise<void>} work */
-  async function changeCommandLine(action, work) {
+  /** @param {boolean} install */
+  async function changeCommandLine(install) {
+    const action = install ? "settings_command_line_install" : "settings_command_line_uninstall";
     commandLineSaving = true;
     try {
-      await work();
+      /** @type {string[]} */
+      let missing = [];
+      if (install) {
+        const done = await installCommandLine();
+        commandLine = done.state;
+        missing = done.not_linked;
+      } else {
+        commandLine = await uninstallCommandLine();
+      }
       logSettingsEvent({ action, result: "ok" });
-    } catch (/** @type {any} */ error) {
-      logSettingsEvent({ action, result: "failed", error });
-      settingsMsg = commandLineProblem(error);
-      setTimeout(() => (settingsMsg = ""), 6000);
-    } finally {
-      commandLineSaving = false;
-    }
-  }
-
-  /** @param {HTMLInputElement} input */
-  async function toggleCommandLine(input) {
-    const enabled = input.checked;
-    await changeCommandLine("settings_command_line_update", async () => {
-      commandLine = await setCommandLine(enabled);
-    });
-    input.checked = Boolean(commandLine?.path);
-  }
-
-  async function teachAgents() {
-    await changeCommandLine("settings_command_line_skill", async () => {
-      const missing = await addCommandLineSkill();
-      if (commandLine) commandLine.skill = true;
-      invalidateSkillInventory();
       if (missing.length > 0) {
         settingsMsg = $t("settings.command_line.not_linked", { agents: missing.join($t("settings.command_line.separator")) });
         setTimeout(() => (settingsMsg = ""), 6000);
       }
-    });
+    } catch (/** @type {any} */ error) {
+      logSettingsEvent({ action, result: "failed", error });
+      settingsMsg = commandLineProblem(error);
+      setTimeout(() => (settingsMsg = ""), 6000);
+      // A part of it may be done.
+      commandLine = await getCommandLine().catch(() => commandLine);
+    } finally {
+      invalidateSkillInventory();
+      commandLineSaving = false;
+    }
   }
 
   /** @param {string} scale */
@@ -1478,28 +1480,16 @@
                 <div class="settings-icon"><SquareTerminal size={18} /></div>
                 <div class="settings-info">
                   <div class="settings-title">{$t("settings.title.command_line")}</div>
-                  <div class="settings-desc">{commandLine.path
-                    ? $t(commandLine.found ? "settings.command_line.on" : "settings.command_line.not_found", { name: commandLine.name, path: formatPath(commandLine.path) })
-                    : $t("settings.desc.command_line", { name: commandLine.name })}</div>
-                  {#if commandLine.path && commandLine.skill}
-                    <div class="settings-desc">{$t("settings.command_line.skill_added", { name: commandLine.name })}</div>
-                  {/if}
+                  <div class="settings-desc">{commandLineText(commandLine)}</div>
                 </div>
               </div>
               <div class="settings-row-right">
-                {#if commandLine.path && !commandLine.skill}
-                  <button type="button" class="btn btn-cancel" disabled={commandLineSaving} title={$t("settings.command_line.skill_desc", { name: commandLine.name })} onclick={teachAgents}>{$t("settings.command_line.add_skill")}</button>
+                {#if commandLine.path || commandLine.skill}
+                  <button type="button" class="btn btn-cancel" disabled={commandLineSaving} aria-label={$t("settings.command_line.uninstall_named")} onclick={() => changeCommandLine(false)}>{$t("settings.command_line.uninstall")}</button>
                 {/if}
-                <label class="st-toggle">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(commandLine.path)}
-                    aria-label={$t("settings.title.command_line")}
-                    disabled={commandLineSaving}
-                    onchange={(event) => toggleCommandLine(/** @type {HTMLInputElement} */ (event.currentTarget))}
-                  />
-                  <span class="st-toggle-slider"></span>
-                </label>
+                {#if !commandLine.path || !commandLine.skill}
+                  <button type="button" class="btn btn-cancel" disabled={commandLineSaving} aria-label={$t("settings.command_line.install_named")} onclick={() => changeCommandLine(true)}>{$t("settings.command_line.install")}</button>
+                {/if}
               </div>
             </div>
             <div class="settings-divider"></div>

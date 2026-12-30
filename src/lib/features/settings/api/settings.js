@@ -59,21 +59,21 @@ export async function sendUsageCount() {
   return invoke("send_usage_count");
 }
 
-/** @returns {Promise<{ available: boolean, name: string, path: string | null, found: boolean, skill: boolean }>} */
+/** @typedef {{ available: boolean, name: string, path: string | null, found: boolean, skill: boolean }} CommandLine */
+
+/** @returns {Promise<CommandLine>} */
 export async function getCommandLine() {
   return invoke("get_command_line");
 }
 
-/**
- * @param {boolean} enabled
- */
-export async function setCommandLine(enabled) {
-  return invoke("set_command_line", { enabled });
+/** Adds the command and its Skill. @returns {Promise<{ state: CommandLine, not_linked: string[] }>} */
+export async function installCommandLine() {
+  return invoke("install_command_line");
 }
 
-/** Returns the names of agents the Skill could not be linked to. */
-export async function addCommandLineSkill() {
-  return invoke("add_command_line_skill");
+/** @returns {Promise<CommandLine>} */
+export async function uninstallCommandLine() {
+  return invoke("uninstall_command_line");
 }
 
 /** Where a config file that could not be read was copied to, or null. */

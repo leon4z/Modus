@@ -9,7 +9,7 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 - Changes language preference.
 - Changes theme preference.
 - Turns the daily usage count on or off.
-- Adds the [`modus` command](./command-line.md) to the terminal, and a Skill that teaches agents to use it.
+- Installs the [`modus` command](./command-line.md) together with a Skill that tells agents how to use it.
 - Checks whether English and Simplified Chinese are ready for offline Markdown translation.
 - Enables or disables tools for Modus management.
 - Shows detected tools and their local management state.
