@@ -5,6 +5,7 @@ use super::cache::{Cache, Kept};
 use super::fetch;
 use super::link::{self, Link};
 use crate::adapters::ToolRegistry;
+use crate::platform::lock;
 use crate::domains::skills::creation::{self, NewFile};
 use crate::platform::tool_capabilities::skills::frontmatter_has_hooks;
 use futures_util::future::{select, Either};
@@ -366,6 +367,67 @@ pub fn discover_cancel(opened: State<'_, Opened>, request: u64) {
     opened.replace(request);
 }
 
+/// The skills of a repository as GitHub has them now.
+pub(crate) struct Remote {
+    pub repo: String,
+    pub branch: String,
+    pub skills: Vec<Skill>,
+    /// The folder of the skill the address named.
+    pub picked: Option<String>,
+}
+
+/// Downloads only when the copy on this Mac is out of date.
+pub(crate) async fn current(address: &str) -> Result<Remote, String> {
+    let link = link::parse(address).ok_or("not_a_link")?;
+    let copy = match kept(&link) {
+        Some((copy, branch, folder)) => match fetch::newer(&link, &branch, &copy.etag).await? {
+            None => Some((copy.bytes, branch, folder)),
+            Some((bytes, etag)) => {
+                store(&link, &branch, bytes.clone(), etag).await;
+                Some((bytes, branch, folder))
+            }
+        },
+        None => None,
+    };
+    let (bytes, branch, folder) = match copy {
+        Some(copy) => copy,
+        None => {
+            let found = fetch::repository(&link).await?;
+            store(&link, &found.branch, found.bytes.clone(), found.etag).await;
+            (found.bytes, found.branch, found.folder)
+        }
+    };
+    let mut skills = archive::skills(&bytes, &link.repo, &|| false)?;
+    let (picked, inside) = scope(&skills, &folder, link.skill.as_deref());
+    if link.skill.is_some() && picked.is_none() {
+        return Err("not_found".into());
+    }
+    skills.retain(|skill| skill.folder.starts_with(&inside));
+    Ok(Remote { repo: format!("{}/{}", link.owner, link.repo), branch, skills, picked })
+}
+
+pub(crate) async fn find_skills(query: &str) -> Result<Vec<fetch::Match>, String> {
+    if link::is_private(query) {
+        return Err("not_a_link".into());
+    }
+    fetch::search(query.trim()).await
+}
+
+pub(crate) fn scripts(skill: &Skill) -> Vec<String> {
+    let scripts = skill.files.iter().filter(|(path, file)| is_script(path, file));
+    scripts.map(|(path, _)| path.clone()).collect()
+}
+
+pub(crate) fn is_same(skill: &Skill, folder: &Path) -> bool {
+    compare(skill, folder) == Copy::Same
+}
+
+/// Loading the skill is enough to run a command, without the agent deciding to.
+pub(crate) fn starts_commands(skill: &Skill) -> bool {
+    let main = skill.files.get("SKILL.md");
+    main.is_some_and(|main| runs_commands(&String::from_utf8_lossy(&main.data)))
+}
+
 fn closest(skill: &Skill, copies: &[PathBuf]) -> Copy {
     match copies {
         [] => Copy::None,
@@ -521,7 +583,7 @@ pub fn discover_read(
 }
 
 /// Text to show. Anything else is only named.
-pub(super) fn readable(data: &[u8]) -> Result<String, String> {
+pub(crate) fn readable(data: &[u8]) -> Result<String, String> {
     if data.len() > LONGEST_TEXT {
         return Err("too_large".into());
     }
@@ -553,6 +615,7 @@ pub fn discover_add(
     folder: String,
     targets: Vec<Target>,
 ) -> Result<Vec<Added>, String> {
+    let _turn = lock::files()?;
     let repository = opened.get(id)?;
     let skill = repository.skill(&folder)?;
     let files: Vec<NewFile> = skill

@@ -677,6 +677,7 @@ pub fn save_config_to(config: &AppConfig, path: &std::path::Path) -> Result<(), 
     let _guard = CONFIG_WRITE_LOCK
         .lock()
         .map_err(|_| "config write lock poisoned".to_string())?;
+    let _turn = super::lock::settings(path)?;
     save_config_to_unlocked(config, path)?;
     Ok(())
 }
@@ -703,6 +704,7 @@ where
     let _guard = CONFIG_WRITE_LOCK
         .lock()
         .map_err(|_| "config write lock poisoned".to_string())?;
+    let _turn = super::lock::settings(path)?;
     // A read that fails for a moment must not turn into defaults written over a good file.
     let mut config = match stored_config_at(path) {
         StoredConfig::Valid(config) => *config,

@@ -129,7 +129,7 @@ const driftState = {
       target_path: "/codex/AGENTS.md",
       rule_set_ids: ["common_rule"],
       rule_set_names: ["Global Rules"],
-      classification: "drifted",
+      classification: "drifted", issue: "change",
       reason: "managed_block_drift",
       can_read: true,
       can_write: true,
@@ -153,7 +153,7 @@ const driftState = {
 
 const cleanState = {
   ...driftState,
-  targets: [{ ...driftState.targets[0], classification: "in_sync", reason: "in_sync", current_block: "expected" }],
+  targets: [{ ...driftState.targets[0], classification: "in_sync", issue: undefined, reason: "in_sync", current_block: "expected" }],
   summary: {
     ...driftState.summary,
     in_sync_targets: 1,
@@ -317,7 +317,7 @@ describe("RulesModule managed state", () => {
   it("does not acknowledge exceptions while there are unchecked changes", async () => {
     const user = userEvent.setup();
     managedRulesStateResponse = { ...driftState,
-      targets: [...driftState.targets, { ...driftState.targets[0], tool_id: "other", tool_name: "Other", can_write: false, reason: "read_only_target" }],
+      targets: [...driftState.targets, { ...driftState.targets[0], tool_id: "other", tool_name: "Other", can_write: false, issue: "exception", reason: "read_only_target" }],
       summary: { ...driftState.summary, affected_tool_ids: ["codex","other"] } };
     toolStores.tools.set(["codex","other"].map(id => ({ id, name:id, detected:true, rule_sources:[] })));
     rulesApiMocks.previewRuleChange.mockResolvedValue({ revision: "rev", tools:["codex"], warnings:["drift"], expected_block:"new" });
@@ -577,7 +577,7 @@ describe("RulesModule managed state", () => {
       targets: [
         { ...cleanState.targets[0], tool_id: "other", tool_name: "Other", target_path: "/other/rules.md" },
         { ...driftState.targets[0], tool_id: "broken", tool_name: "Broken", target_path: "/broken/rules.md",
-          classification: "unresolved", reason: "unreadable_target", current_block: null, can_read: false },
+          classification: "unresolved", issue: "exception", reason: "unreadable_target", current_block: null, can_read: false },
         driftState.targets[0],
       ],
     };
@@ -960,7 +960,7 @@ describe("RulesModule managed state", () => {
       targets: [
         {
           ...driftState.targets[0],
-          classification: "requires_sync",
+          classification: "requires_sync", issue: "create",
           reason: "file_missing",
           can_write: true,
           has_managed_block: false,
@@ -1039,7 +1039,7 @@ describe("RulesModule managed state", () => {
           tool_id: "hermes-agent",
           tool_name: "Hermes Agent",
           target_path: "/hermes/SOUL.md",
-          classification: "requires_sync",
+          classification: "requires_sync", issue: "create",
           reason: "file_missing",
           can_write: true,
           has_managed_block: false,
@@ -1078,7 +1078,7 @@ describe("RulesModule managed state", () => {
       targets: [
         {
           ...driftState.targets[0],
-          classification: "requires_sync",
+          classification: "requires_sync", issue: "change",
           reason: "missing_managed_block",
           has_managed_block: false,
           current_block: "",
@@ -1129,7 +1129,7 @@ describe("RulesModule managed state", () => {
         targets: [
           {
             ...driftState.targets[0],
-            classification: "requires_sync",
+            classification: "requires_sync", issue: "change",
             reason: "pending_source",
             source_pending: true,
             expected_block: "expected after save",
@@ -1179,7 +1179,7 @@ describe("RulesModule managed state", () => {
       targets: [
         {
           ...driftState.targets[0],
-          classification: "unresolved",
+          classification: "unresolved", issue: "exception",
           reason: "file_missing",
           can_read: false,
           can_write: false,
@@ -1217,7 +1217,7 @@ describe("RulesModule managed state", () => {
       targets: [
         {
           ...driftState.targets[0],
-          classification: "unresolved",
+          classification: "unresolved", issue: "exception",
           reason: "unconfigured_target",
           target_path: null,
           can_read: false,
@@ -1245,8 +1245,31 @@ describe("RulesModule managed state", () => {
     expect(rulesApiMocks.diffRules).not.toHaveBeenCalled();
   });
 
+  it("keeps the draft when the global rule changed elsewhere, and cancelling shows the new text", async () => {
+    const user = userEvent.setup();
+    const { component } = render(RulesModule);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const opened = defaultRulesState[0].content;
+    await replaceSourceEditorText(user, "my draft");
+
+    defaultRulesState = defaultRulesState.map((rule) => rule.id === "common_rule" ? { ...rule, content: "from outside" } : rule);
+    rulesApiMocks.listDefaultRules.mockClear();
+    component.refreshModule();
+    await waitFor(() => expect(rulesApiMocks.listDefaultRules).toHaveBeenCalled());
+    rulesApiMocks.saveDefaultRule.mockRejectedValueOnce("configuration_changed");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(rulesApiMocks.saveDefaultRule).toHaveBeenLastCalledWith(expect.objectContaining({ content: "my draft" }), opened);
+    expect(await screen.findByText(/The rule file changed/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveTextContent("my draft");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("from outside")).toBeInTheDocument();
+  });
+
   it("exits global edit mode after saving and clears pending state after injection", async () => {
     const user = userEvent.setup();
+    const opened = defaultRulesState[0].content;
     managedRulesStateResponse = cleanState;
     baselineState = {
       common_rule: defaultRuleFingerprint(defaultRulesState[0]),
@@ -1266,7 +1289,7 @@ describe("RulesModule managed state", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
-      expect(rulesApiMocks.saveDefaultRule).toHaveBeenCalledWith(expect.objectContaining({ content: "next" }));
+      expect(rulesApiMocks.saveDefaultRule).toHaveBeenCalledWith(expect.objectContaining({ content: "next" }), opened);
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
       expect(screen.getByText("1 agent needs a rule update")).toBeInTheDocument();
     });
@@ -1302,7 +1325,7 @@ describe("RulesModule managed state", () => {
       target_path: null,
       rule_set_ids: ["common_rule"],
       rule_set_names: ["Global Rules"],
-      classification: "unresolved",
+      classification: "unresolved", issue: "exception",
       reason: "unconfigured_target",
       can_read: false,
       can_write: false,
@@ -1326,7 +1349,7 @@ describe("RulesModule managed state", () => {
         targets: [
           {
             ...driftState.targets[0],
-            classification: "requires_sync",
+            classification: "requires_sync", issue: "change",
             reason: "pending_source",
             source_pending: true,
             expected_block: "expected after save",
@@ -1453,7 +1476,7 @@ describe("RulesModule managed state", () => {
       target_path: null,
       rule_set_ids: ["common_rule"],
       rule_set_names: ["Global Rules"],
-      classification: "unresolved",
+      classification: "unresolved", issue: "exception",
       reason: "unconfigured_target",
       can_read: false,
       can_write: false,
@@ -4110,7 +4133,7 @@ describe("RulesModule managed state", () => {
   it("can join sync without injecting rules or changing a tool file", async () => {
     const user = userEvent.setup();
     locale.set("zh");
-    managedRulesStateResponse = { ...cleanState, targets: [{ ...cleanState.targets[0], classification: "unmanaged" }] };
+    managedRulesStateResponse = { ...cleanState, targets: [{ ...cleanState.targets[0], classification: "unmanaged", issue: undefined }] };
     rulesApiMocks.adoptRuleManagementTargets.mockResolvedValueOnce({ failed: [] });
     render(RulesModule);
     await user.click(await screen.findByRole("button", { name: "注入目标" }));
@@ -4146,7 +4169,7 @@ describe("RulesModule managed state", () => {
     };
     managedRulesStateResponse = {
       ...driftState,
-      targets: [{ ...driftState.targets[0], can_write: false, reason: "read_only_target" }],
+      targets: [{ ...driftState.targets[0], can_write: false, issue: "exception", reason: "read_only_target" }],
     };
 
     render(RulesModule);

@@ -81,6 +81,7 @@ pub fn save_agent_item(
     content: String,
     revision: String,
 ) -> Result<OpenedItem, String> {
+    let _turn = crate::platform::lock::files()?;
     let config = crate::platform::config::load_config();
     let id = {
         let registry = registry.lock().unwrap();
@@ -101,7 +102,16 @@ pub fn read_agent_hook(
     project: Option<String>,
     id: String,
 ) -> Result<String, String> {
-    let hooks = inspect(&registry, &tool_id, opened(project)?.as_ref())?.hooks;
+    hook_text(&registry, &tool_id, project, &id)
+}
+
+pub(crate) fn hook_text(
+    registry: &Mutex<ToolRegistry>,
+    tool: &str,
+    project: Option<String>,
+    id: &str,
+) -> Result<String, String> {
+    let hooks = look(registry, tool, project)?.hooks;
     hooks
         .iter()
         .flatten()
@@ -119,14 +129,26 @@ pub fn remove_agent_hook(
     project: Option<String>,
     id: String,
 ) -> Result<Option<PathBuf>, String> {
+    let _turn = crate::platform::lock::files()?;
+    delete_hook(&registry, &tool_id, project, &id)
+}
+
+fn enabled(registry: &Mutex<ToolRegistry>, tool: &str) -> Result<String, String> {
     let config = crate::platform::config::load_config();
-    let tool = {
-        let registry = registry.lock().unwrap();
-        crate::domains::tools::canonical_active_tool_id(&registry, &config, &tool_id)?
-    };
+    crate::domains::tools::canonical_active_tool_id(&registry.lock().unwrap(), &config, tool)
+}
+
+/// The caller holds the lock on the files.
+pub(crate) fn delete_hook(
+    registry: &Mutex<ToolRegistry>,
+    tool: &str,
+    project: Option<String>,
+    id: &str,
+) -> Result<Option<PathBuf>, String> {
+    let tool = enabled(registry, tool)?;
     let project = opened(project)?;
     let read = || {
-        let hooks = inspect(&registry, &tool, project.as_ref())?.hooks;
+        let hooks = inspect(registry, &tool, project.as_ref())?.hooks;
         let mut hooks = hooks.into_iter().flatten();
         hooks.find(|hook| hook.id == id).ok_or_else(|| "hook_gone".to_string())
     };
@@ -187,17 +209,32 @@ pub fn trash_agent_plugin(
     tool_id: String,
     path: String,
 ) -> Result<(), String> {
-    let config = crate::platform::config::load_config();
-    let tool = {
-        let registry = registry.lock().unwrap();
-        crate::domains::tools::canonical_active_tool_id(&registry, &config, &tool_id)?
-    };
-    let plugins = inspect(&registry, &tool, None)?.plugins;
+    let _turn = crate::platform::lock::files()?;
+    delete_own_plugin(&registry, &tool_id, &path)
+}
+
+/// The caller holds the lock on the files.
+pub(crate) fn delete_own_plugin(
+    registry: &Mutex<ToolRegistry>,
+    tool: &str,
+    path: &str,
+) -> Result<(), String> {
+    let tool = enabled(registry, tool)?;
+    let plugins = inspect(registry, &tool, None)?.plugins;
     let own = plugins.iter().flatten().any(|plugin| plugin.own && plugin.path == path);
     if !own {
         return Err("item_gone".into());
     }
-    crate::domains::skills::repositories::trash_entry(Path::new(&path)).map(|_| ())
+    crate::domains::skills::repositories::trash_entry(Path::new(path)).map(|_| ())
+}
+
+/// What an agent loads on its own, or inside a project.
+pub(crate) fn look(
+    registry: &Mutex<ToolRegistry>,
+    tool: &str,
+    project: Option<String>,
+) -> Result<AgentContext, String> {
+    inspect(registry, tool, opened(project)?.as_ref())
 }
 
 fn context(

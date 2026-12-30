@@ -31,6 +31,9 @@ const skillInventoryMocks = vi.hoisted(() => ({
   invalidateSkillInventory: vi.fn(),
 }));
 
+const outsideMocks = vi.hoisted(() => ({ lastOutsideChange: vi.fn() }));
+vi.mock("$lib/shared/api/outsideChange.js", () => outsideMocks);
+
 const appUpdateMocks = vi.hoisted(() => ({
   loadAppUpdateState: vi.fn(),
   runAppUpdateCheck: vi.fn(),
@@ -182,6 +185,7 @@ describe("AppShell primary navigation", () => {
     settingsMocks.loadUiScale.mockResolvedValue(undefined);
     settingsMocks.changeUiScale.mockResolvedValue(undefined);
     settingsMocks.stepUiScale.mockResolvedValue(undefined);
+    outsideMocks.lastOutsideChange.mockResolvedValue("");
     toolApiMocks.getManagedTools.mockResolvedValue([]);
     toolApiMocks.getHandledNewToolIds.mockResolvedValue([]);
     toolApiMocks.loadTools.mockResolvedValue(undefined);
@@ -239,6 +243,25 @@ describe("AppShell primary navigation", () => {
     page.scrollTop = 0;
     await fireEvent.scroll(page);
     expect(main).not.toHaveClass("content-scrolled");
+  });
+
+  it("reads everything again after the command line changed something, but not under a draft", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    render(AppShell);
+    await vi.advanceTimersByTimeAsync(2500);
+    toolApiMocks.loadTools.mockClear();
+    skillInventoryMocks.invalidateSkillInventory.mockClear();
+
+    const release = holdUnsavedChanges(() => true);
+    outsideMocks.lastOutsideChange.mockResolvedValue("1");
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(toolApiMocks.loadTools).not.toHaveBeenCalled();
+
+    release();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(toolApiMocks.loadTools).toHaveBeenCalledTimes(1);
+    expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(1);
   });
 
   it("prewarms Skill inventory once without polling while idle", async () => {
@@ -798,7 +821,7 @@ describe("AppShell primary navigation", () => {
     await user.click(screen.getByRole("button", { name: "Confirm Enable" }));
 
     await waitFor(() => {
-      expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith(["codex", "trae-cn"]);
+      expect(toolApiMocks.setManagedTools).toHaveBeenCalledWith(["codex", "trae-cn"], ["codex"]);
     });
     expect(toolApiMocks.setHandledNewToolIds).toHaveBeenCalledWith(["trae-cn"]);
     expect(screen.queryByText("New Agents Detected")).not.toBeInTheDocument();

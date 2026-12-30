@@ -10,5 +10,8 @@ mod link;
 mod plugins;
 mod servers;
 
+pub(crate) use archive::Skill;
+pub(crate) use fetch::Match;
+
 pub use commands::*;
 pub use plugins::*;

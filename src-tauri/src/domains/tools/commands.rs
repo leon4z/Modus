@@ -34,6 +34,7 @@ pub fn update_config(
     key: String,
     value: String,
 ) -> Result<(), String> {
+    let _turn = crate::platform::lock::files()?;
     let registry = registry.lock().unwrap();
     update_config_domain(&registry, tool_id, key, value)
 }
@@ -65,6 +66,7 @@ pub fn save_config_file(
     content: String,
     expected_revision: Option<String>,
 ) -> Result<ConfigFileSaveResult, String> {
+    let _turn = crate::platform::lock::files()?;
     let registry = registry.lock().unwrap();
     save_config_file_domain(
         &registry, tool_id, file_id, content, expected_revision, &app_config::load_config(),
@@ -124,6 +126,9 @@ pub fn set_handled_new_tool_ids(tool_ids: Vec<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_managed_tools(tool_ids: Vec<String>) -> Result<(), String> {
-    set_managed_tools_domain(tool_ids)
+pub fn set_managed_tools(
+    tool_ids: Vec<String>,
+    before: Option<Vec<String>>,
+) -> Result<(), String> {
+    set_managed_tools_domain(tool_ids, before)
 }

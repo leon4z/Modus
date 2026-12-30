@@ -342,17 +342,27 @@ fn config_backup_dir(tool_id: &str, file_id: &str) -> PathBuf {
         .join(sanitize_backup_segment(file_id))
 }
 
-pub(crate) fn save_config_file_domain(
+/// Whether this text can be saved to this file. Nothing is written.
+pub(crate) fn check_config_file_domain(
     registry: &ToolRegistry,
-    tool_id: String,
-    file_id: String,
-    content: String,
-    expected_revision: Option<String>,
+    tool_id: &str,
+    file_id: &str,
+    content: &str,
     config: &app_config::AppConfig,
-) -> Result<ConfigFileSaveResult, String> {
-    let tool_id = super::canonical_active_tool_id(registry, config, &tool_id)?;
+) -> Result<(), String> {
+    savable(registry, tool_id, file_id, content, config).map(|_| ())
+}
+
+fn savable(
+    registry: &ToolRegistry,
+    tool_id: &str,
+    file_id: &str,
+    content: &str,
+    config: &app_config::AppConfig,
+) -> Result<(String, ToolCapability, PathBuf), String> {
+    let tool_id = super::canonical_active_tool_id(registry, config, tool_id)?;
     let (capability, projection, path) =
-        registered_config_capability_for_config(registry, &tool_id, &file_id, config)?;
+        registered_config_capability_for_config(registry, &tool_id, file_id, config)?;
     if !path.exists() {
         return Err(
             "Config file is missing; creation is not supported in this version".to_string(),
@@ -368,13 +378,13 @@ pub(crate) fn save_config_file_domain(
         return Err("Config file is not writable for this tool capability".to_string());
     }
     if tool_id == "deepseek-harness" {
-        crate::platform::tool_capabilities::mcp_sources::cordis::validate_patch(&content)?;
+        crate::platform::tool_capabilities::mcp_sources::cordis::validate_patch(content)?;
     } else if capability.id == "trae-cli-config" {
-        crate::platform::tool_capabilities::mcp_sources::validate_trae_config(&content)?;
+        crate::platform::tool_capabilities::mcp_sources::validate_trae_config(content)?;
     } else if tool_id == "openclaw" {
-        crate::adapters::openclaw::parse_config(&content)?;
+        crate::adapters::openclaw::parse_config(content)?;
     } else if tool_id == "pi-agent" {
-        if !serde_json::from_str::<serde_json::Value>(&content).is_ok_and(|v| v.is_object()) {
+        if !serde_json::from_str::<serde_json::Value>(content).is_ok_and(|v| v.is_object()) {
             return Err("Pi settings must be a JSON object".into());
         }
     } else if matches!(
@@ -384,12 +394,24 @@ pub(crate) fn save_config_file_domain(
         capability.format,
         ToolCapabilityFormat::Json | ToolCapabilityFormat::Jsonc
     ) {
-        if !parse_json_value_for_format(&capability.format, &content)?.is_object() {
+        if !parse_json_value_for_format(&capability.format, content)?.is_object() {
             return Err("Settings must be a JSON object".into());
         }
     } else {
-        validate_config_file_content(&capability.format, &content)?;
+        validate_config_file_content(&capability.format, content)?;
     }
+    Ok((tool_id, capability, path))
+}
+
+pub(crate) fn save_config_file_domain(
+    registry: &ToolRegistry,
+    tool_id: String,
+    file_id: String,
+    content: String,
+    expected_revision: Option<String>,
+    config: &app_config::AppConfig,
+) -> Result<ConfigFileSaveResult, String> {
+    let (tool_id, capability, path) = savable(registry, &tool_id, &file_id, &content, config)?;
     let snapshot = config_snapshot(&tool_id, &capability, &path)?;
     if snapshot.revision(None, &snapshot.content) != expected_revision.ok_or(STALE_EDIT)? {
         return Err(STALE_EDIT.into());

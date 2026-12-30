@@ -10,6 +10,7 @@ mod entry;
 mod files;
 mod injection;
 mod management;
+mod prepared;
 mod preview;
 mod types;
 
@@ -25,3 +26,5 @@ pub(crate) use effective_targets::*;
 pub(crate) use files::*;
 pub(crate) use injection::*;
 pub(crate) use management::*;
+pub(crate) use prepared::*;
+pub(crate) use preview::Operation;

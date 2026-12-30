@@ -906,8 +906,10 @@ fn build_skill_entry_from_sources(
         shared_sources: shared.iter().filter_map(source_entry_from_status).collect(),
         tool_statuses,
         package,
+        problems: vec![],
     };
     hash_comparable_sources(&mut entry);
+    entry.problems = problems::of(&entry);
     Ok(entry)
 }
 
@@ -2173,6 +2175,7 @@ mod tests {
                     shared_sources: vec![],
                     tool_statuses: vec![broken_status(vec![broken_source.clone()])],
                     package: None,
+                    problems: vec![],
                 },
                 SkillEntry {
                     name: "broken-with-shared".to_string(),
@@ -2182,6 +2185,7 @@ mod tests {
                     shared_sources: vec![],
                     tool_statuses: vec![broken_status(vec![broken_source, valid_shared_source])],
                     package: None,
+                    problems: vec![],
                 },
             ],
         };

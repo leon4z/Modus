@@ -109,6 +109,7 @@ const allowedBackendRoots = new Set([
   "src-tauri/src/adapters.rs",
   "src-tauri/src/app",
   "src-tauri/src/bin",
+  "src-tauri/src/cli",
   "src-tauri/src/commands",
   "src-tauri/src/domains",
   "src-tauri/src/platform",
@@ -122,7 +123,7 @@ for (const file of backendSourceFiles) {
   const ownershipRoot = parts.length >= 4 ? parts.slice(0, 3).join("/") : file;
   if (!allowedBackendRoots.has(file) && !allowedBackendRoots.has(ownershipRoot)) {
     violations.push(
-      `${file}: backend runtime code must live under app, commands, domains, platform, adapters, scenario, or bin`
+      `${file}: backend runtime code must live under app, cli, commands, domains, platform, adapters, scenario, or bin`
     );
   }
 }

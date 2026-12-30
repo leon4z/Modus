@@ -51,6 +51,16 @@ pub struct ManagedRuleSetState {
     pub source_pending: bool,
 }
 
+/// What a target needs from the user. Home, the Rules page and the command line all go by this.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleIssue {
+    Change,
+    Create,
+    /// Modus cannot write or place it on its own.
+    Exception,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ManagedRuleTargetState {
     pub tool_id: String,
@@ -70,6 +80,23 @@ pub struct ManagedRuleTargetState {
     pub current_block: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<RuleIssue>,
+}
+
+impl ManagedRuleTargetState {
+    /// The scan compares the managed section for each tool, including shared files. A different
+    /// source fingerprint alone cannot tell which files need a write.
+    pub(super) fn needs(&self) -> Option<RuleIssue> {
+        use ManagedRuleTargetClassification::*;
+        match self.classification {
+            InSync | Unmanaged => None,
+            Unresolved => Some(RuleIssue::Exception),
+            _ if !self.can_write => Some(RuleIssue::Exception),
+            _ if self.reason == ManagedRuleTargetReason::FileMissing => Some(RuleIssue::Create),
+            _ => Some(RuleIssue::Change),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -103,4 +130,41 @@ pub struct ManagedRulesActionResult {
     pub succeeded_tool_ids: Vec<String>,
     pub failed: Vec<ManagedRulesActionFailure>,
     pub state: ManagedRulesState,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_target_modus_cannot_write_is_an_exception() {
+        use ManagedRuleTargetClassification::*;
+        use ManagedRuleTargetReason::{FileMissing, ManagedBlockDrift};
+        let needs = |classification, reason, can_write| {
+            ManagedRuleTargetState {
+                tool_id: String::new(),
+                tool_name: String::new(),
+                target_path: None,
+                rule_set_ids: vec![],
+                rule_set_names: vec![],
+                classification,
+                reason,
+                can_read: true,
+                can_write,
+                source_pending: false,
+                has_managed_block: false,
+                expected_block: None,
+                current_block: None,
+                message: None,
+                issue: None,
+            }
+            .needs()
+        };
+        assert_eq!(needs(Drifted, ManagedBlockDrift, true), Some(RuleIssue::Change));
+        assert_eq!(needs(RequiresSync, FileMissing, true), Some(RuleIssue::Create));
+        assert_eq!(needs(Drifted, ManagedBlockDrift, false), Some(RuleIssue::Exception));
+        assert_eq!(needs(Unresolved, FileMissing, true), Some(RuleIssue::Exception));
+        assert_eq!(needs(InSync, ManagedBlockDrift, false), None);
+        assert_eq!(needs(Unmanaged, ManagedBlockDrift, true), None);
+    }
 }

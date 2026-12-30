@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::adapters::ToolRegistry;
+use crate::platform::lock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::State;
@@ -29,6 +30,7 @@ pub fn write_rule(
     expected_content: String,
     revision: String,
 ) -> Result<Option<String>, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     let checked = preview::verify(
         &registry,
@@ -57,6 +59,7 @@ pub fn create_rule_file(
     content: String,
     revision: String,
 ) -> Result<Option<String>, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     let checked = preview::verify(
         &registry,
@@ -76,6 +79,7 @@ pub fn create_rule_directory(
     tool_id: String,
     path: String,
 ) -> Result<(), String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     create_rule_directory_domain(&registry, tool_id, path)
 }
@@ -88,6 +92,7 @@ pub fn delete_rule_entry(
     dry_run: bool,
     revision: Option<String>,
 ) -> Result<RuleFileChangePreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     if dry_run {
         return plan_rule_delete(&registry, tool_id, path);
@@ -113,6 +118,7 @@ pub fn rename_rule_entry(
     new_name: String,
     revision: String,
 ) -> Result<String, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     let checked = preview::verify(
         &registry,
@@ -139,6 +145,7 @@ pub fn copy_rule(
     content: String,
     append: bool,
 ) -> Result<(), String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     crate::platform::tool_catalog::availability::require_tool(&source_tool_id)?;
     let op = if append {
@@ -197,8 +204,11 @@ pub fn set_default_rule_injection_baselines(
 }
 
 #[tauri::command]
-pub fn save_default_rule(rule: app_config::DefaultRule) -> Result<(), String> {
-    save_default_rule_domain(rule)
+pub fn save_default_rule(
+    rule: app_config::DefaultRule,
+    expected_content: Option<String>,
+) -> Result<(), String> {
+    save_default_rule_domain(rule, expected_content.as_deref())
 }
 
 #[tauri::command]
@@ -213,6 +223,7 @@ pub fn inject_default_rules(
     expected_path: String,
     revision: String,
 ) -> Result<String, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     let checked = preview::verify(
         &registry,
@@ -239,6 +250,7 @@ pub fn adopt_rule_management_targets(
     rule_id: String,
     tool_ids: Vec<String>,
 ) -> Result<ManagedRulesActionResult, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     adopt_rule_management_targets_domain(&registry, rule_id, tool_ids)
 }
@@ -248,6 +260,7 @@ pub fn sync_managed_rule_targets(
     registry: State<'_, Mutex<ToolRegistry>>,
     tool_ids: Vec<String>,
 ) -> Result<ManagedRulesActionResult, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     sync_managed_rule_targets_domain(&registry, tool_ids)
 }
@@ -262,6 +275,7 @@ pub fn leave_rule_management_targets(
     revision: Option<String>,
     expected_path: Option<String>,
 ) -> Result<ManagedRulesActionResult, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     let checked = if remove_managed_block && !dry_run.unwrap_or(false) {
         if tool_ids.len() != 1 || rule_id != "common_rule" {

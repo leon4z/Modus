@@ -853,12 +853,11 @@ function dashboardFixture() {
       mcp_count: index === 0 ? 2 : 0,
       hook_count: index === 0 ? 3 : 0,
       plugin_count: index === 1 ? 4 : 0,
-      hook_problems: getVisualVerificationState() === "home-problems" && tool.id === "claude-code"
-        ? [{ events: ["PostToolUse"], matcher: "Edit|Write", command: "node ~/.claude/hooks/format.js", path: "/Users/visual/.claude/settings.json",
-          origin: "personal", state: "blocked", reason: "script_missing", missing: "/Users/visual/.claude/hooks/format.js" }] : [],
+      problems: getVisualVerificationState() !== "home-problems" ? [] : tool.id === "claude-code"
+        ? [{ kind: "hooks", key: "hooks:claude-code", toolIds: [tool.id], hooks: [{ events: ["PostToolUse"], matcher: "Edit|Write", command: "node ~/.claude/hooks/format.js", path: "/Users/visual/.claude/settings.json",
+          origin: "personal", state: "blocked", reason: "script_missing", missing: "/Users/visual/.claude/hooks/format.js" }] }]
+        : index === 0 ? [{ kind: "unreadable_file", key: "file:/Users/visual/.codex/config.toml", toolIds: [tool.id], path: "/Users/visual/.codex/config.toml", view: "config" }] : [],
       config_count: index === 2 ? 0 : 2,
-      unreadable_files: getVisualVerificationState() === "home-problems" && index === 0
-        ? [{ path: "/Users/visual/.codex/config.toml", view: "config" }] : [],
     })),
   };
 }
@@ -1056,6 +1055,7 @@ function managedRulesStateFixture() {
           rule_set_ids: ["common_rule"],
           rule_set_names: ["Visual baseline rule"],
           classification: "requires_sync",
+          issue: "create",
           reason: "file_missing",
           can_read: true,
           can_write: true,
@@ -1094,6 +1094,7 @@ function managedRulesStateFixture() {
           rule_set_ids: ["common_rule"],
           rule_set_names: ["Visual baseline rule"],
           classification: "drifted",
+          issue: "change",
           reason: "pending_source",
           can_read: true,
           can_write: true,
@@ -1243,6 +1244,9 @@ const commandFixtures = {
   get_language: () => browserSearchParams().get("lang") || "en",
   get_ui_scale: () => "standard",
   set_ui_scale: () => null,
+  get_command_line: () => ({ available: true, name: "modus", path: "/opt/homebrew/bin/modus", found: true, skill: false }),
+  set_command_line: () => ({ available: true, name: "modus", path: null, found: false, skill: false }),
+  add_command_line_skill: () => [],
   get_usage_count_enabled: () => true,
   set_usage_count_enabled: () => null,
   send_usage_count: () => null,

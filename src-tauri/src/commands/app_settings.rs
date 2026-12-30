@@ -9,7 +9,7 @@ pub fn get_skill_note(skill_name: String) -> String {
 
 #[tauri::command]
 pub fn set_skill_note(skill_name: String, note: String) -> Result<(), String> {
-    skills::set_skill_note(skill_name, note)
+    skills::set_skill_note(skill_name, note, None)
 }
 
 #[tauri::command]

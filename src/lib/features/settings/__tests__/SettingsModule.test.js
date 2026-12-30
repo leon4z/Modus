@@ -36,6 +36,9 @@ const apiMocks = vi.hoisted(() => ({
   getCustomTools: vi.fn(),
   getManagedTools: vi.fn(),
   getModulePerformanceDiagnosticsEnabled: vi.fn(),
+  getCommandLine: vi.fn(),
+  setCommandLine: vi.fn(),
+  addCommandLineSkill: vi.fn(),
   getUsageCountEnabled: vi.fn(),
   setUsageCountEnabled: vi.fn(),
   getRuntimeInfo: vi.fn(),
@@ -221,6 +224,7 @@ describe("SettingsModule", () => {
     apiMocks.getCustomTools.mockResolvedValue([]);
     apiMocks.getManagedTools.mockResolvedValue(["cursor", "codex"]);
     apiMocks.getModulePerformanceDiagnosticsEnabled.mockResolvedValue(false);
+    apiMocks.getCommandLine.mockResolvedValue({ available: false, name: "modus", path: null, found: false, skill: false });
     apiMocks.getUsageCountEnabled.mockResolvedValue(true);
     apiMocks.setUsageCountEnabled.mockResolvedValue(undefined);
     apiMocks.getRuntimeInfo.mockResolvedValue({
@@ -314,6 +318,33 @@ describe("SettingsModule", () => {
     expect(toggle).not.toBeChecked();
   });
 
+  it("puts the command in the terminal and teaches it to agents", async () => {
+    const off = { available: true, name: "modus", path: null, found: false, skill: false };
+    apiMocks.getCommandLine.mockResolvedValue(off);
+    apiMocks.setCommandLine.mockRejectedValueOnce("name_taken: /usr/local/bin/modus");
+    render(SettingsModule);
+    const toggle = await screen.findByRole("checkbox", { name: "Command line tool" });
+    expect(screen.queryByRole("button", { name: "Teach agents" })).not.toBeInTheDocument();
+    await fireEvent.click(toggle);
+    expect(await screen.findByText(/another modus command: \/usr\/local\/bin\/modus/)).toBeInTheDocument();
+    await waitFor(() => expect(toggle).not.toBeChecked());
+
+    apiMocks.setCommandLine.mockResolvedValue({ ...off, path: "/opt/homebrew/bin/modus", found: true });
+    await fireEvent.click(toggle);
+    expect(await screen.findByText("Type modus in the terminal · /opt/homebrew/bin/modus")).toBeInTheDocument();
+    expect(toggle).toBeChecked();
+    apiMocks.addCommandLineSkill.mockResolvedValue(["Codex"]);
+    await fireEvent.click(screen.getByRole("button", { name: "Teach agents" }));
+    expect(await screen.findByText(/could not be linked to: Codex/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Teach agents" })).not.toBeInTheDocument();
+  });
+
+  it("does not offer the command from a build that is not an app", async () => {
+    render(SettingsModule);
+    await screen.findByRole("checkbox", { name: "Send a usage count" });
+    expect(screen.queryByRole("checkbox", { name: "Command line tool" })).not.toBeInTheDocument();
+  });
+
   it("only shows the add-tool action in the Tools section", async () => {
     render(SettingsModule);
 
@@ -342,7 +373,7 @@ describe("SettingsModule", () => {
     await fireEvent.click(within(codexRow).getByRole("checkbox"));
 
     await waitFor(() => {
-      expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["cursor"]);
+      expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["cursor"], ["cursor", "codex"]);
     });
     expect(get(toolStores.managedToolIds)).toEqual(["cursor"]);
     expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(2);
@@ -362,7 +393,7 @@ describe("SettingsModule", () => {
     await fireEvent.click(within(codexRow).getByRole("checkbox"));
 
     await waitFor(() => {
-      expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["cursor", "codex"]);
+      expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["cursor", "codex"], ["cursor"]);
     });
     expect(get(toolStores.managedToolIds)).toEqual(["cursor", "codex"]);
     expect(skillInventoryMocks.invalidateSkillInventory).toHaveBeenCalledTimes(1);
@@ -1563,7 +1594,7 @@ describe("SettingsModule", () => {
         rule_directory: "/zed/rules",
       }));
     });
-    expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["cursor", "codex", "zed"]);
+    expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["cursor", "codex", "zed"], ["cursor", "codex"]);
     expect(get(toolStores.managedToolIds)).toEqual(["cursor", "codex", "zed"]);
   });
 
@@ -1719,7 +1750,7 @@ describe("SettingsModule", () => {
     await fireEvent.click(screen.getAllByRole("checkbox")[0]);
 
     await waitFor(() => {
-      expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["codex"]);
+      expect(apiMocks.setManagedTools).toHaveBeenCalledWith(["codex"], ["cursor", "codex"]);
     });
     expect(settingsToolRow("cursor")).toHaveTextContent("/cursor");
   });

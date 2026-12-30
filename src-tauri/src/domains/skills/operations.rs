@@ -239,6 +239,23 @@ fn can_write_skill_path(registry: &ToolRegistry, skill_root: &Path, full_path: &
     })
 }
 
+/// The folder and the file, when Modus may change it.
+pub(crate) fn writable_skill_file(
+    registry: &ToolRegistry,
+    skill_path: &str,
+    relative_path: &str,
+) -> Result<(PathBuf, PathBuf), String> {
+    let skill_root = normalized_path(Path::new(skill_path));
+    let relative = relative_skill_file_path(relative_path)?;
+    let full_path = skill_root.join(&relative);
+    availability::require_path(&skill_root, false)?;
+    availability::require_path(&full_path, false)?;
+    if !can_write_skill_path(registry, &skill_root, &full_path) {
+        return Err("Skill path is not writable for current tool capabilities".to_string());
+    }
+    Ok((skill_root, full_path))
+}
+
 pub(crate) fn write_skill_file_domain(
     registry: &ToolRegistry,
     skill_path: String,
@@ -246,14 +263,7 @@ pub(crate) fn write_skill_file_domain(
     content: String,
     expected_content: String,
 ) -> Result<(), String> {
-    let skill_root = normalized_path(&std::path::PathBuf::from(&skill_path));
-    let relative = relative_skill_file_path(&relative_path)?;
-    let full_path = skill_root.join(&relative);
-    availability::require_path(&skill_root, false)?;
-    availability::require_path(&full_path, false)?;
-    if !can_write_skill_path(registry, &skill_root, &full_path) {
-        return Err("Skill path is not writable for current tool capabilities".to_string());
-    }
+    let (skill_root, full_path) = writable_skill_file(registry, &skill_path, &relative_path)?;
     if full_path.is_dir() {
         return Err("Cannot write to a directory".to_string());
     }
@@ -269,7 +279,7 @@ pub(crate) fn write_skill_file_domain(
     let backup_dir = crate::platform::env::backups_dir()
         .join("skills")
         .join(skill_root.file_name().ok_or("Invalid skill path")?)
-        .join(relative);
+        .join(relative_skill_file_path(&relative_path)?);
     snapshot.commit(&full_path, &backup_dir, &content)?;
     Ok(())
 }
@@ -2959,10 +2969,6 @@ fn cleanup_duplicate_skill_sources_with_generic_dir(
             reason: None,
         });
     }
-    crate::platform::config::update_config(|config| {
-        maybe_cleanup_deleted_skill_metadata(config, &skill_name, &delete_paths);
-        Ok(())
-    })?;
     Ok(preview)
 }
 

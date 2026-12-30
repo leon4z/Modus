@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod app_settings;
 pub mod app_updates;
+pub mod command_line;
 pub mod config;
 pub mod dashboard;
 pub mod discover;

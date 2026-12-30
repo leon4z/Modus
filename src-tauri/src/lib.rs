@@ -2,6 +2,7 @@
 
 pub(crate) mod adapters;
 pub mod app;
+pub mod cli;
 pub(crate) mod commands;
 pub(crate) mod domains;
 pub mod platform;

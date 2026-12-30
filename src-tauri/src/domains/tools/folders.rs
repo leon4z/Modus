@@ -54,6 +54,21 @@ pub(crate) fn set_tool_folder_domain(
     Ok(found)
 }
 
+/// What the folder holds, or why it is refused. The registry is left as it was.
+pub(crate) fn try_tool_folder_domain(
+    registry: &mut ToolRegistry,
+    home: &Path,
+    tool_id: &str,
+    default_folder: &str,
+    folder: &str,
+) -> Result<FolderContents, String> {
+    availability::require_tool(tool_id)?;
+    let config = app_config::load_config();
+    let found = choose(registry, home, &config, tool_id, default_folder, folder).map(|(_, found)| found);
+    registry.follow_settings(home, &config);
+    found
+}
+
 /// Leaves the registry on the new folder, or as it was when the folder is refused.
 fn choose(
     registry: &mut ToolRegistry,

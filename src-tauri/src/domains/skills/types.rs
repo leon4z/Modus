@@ -77,6 +77,28 @@ pub struct SkillEntry {
     pub tool_statuses: Vec<ToolSkillStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<crate::adapters::skills::SkillPackageInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<SkillProblem>,
+}
+
+/// Something wrong with a Skill that the user can fix.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillProblem {
+    /// `broken_link` or `different_copies`.
+    pub kind: &'static str,
+    /// Holds what was wrong, such as the content hashes, so a change is reported again after the user ignored it.
+    pub key: String,
+    pub skill: String,
+    pub name: String,
+    pub path: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    pub tool_ids: Vec<String>,
+    /// The agents that do not work as they should because of it.
+    pub agent_ids: Vec<String>,
 }
 
 #[derive(Serialize, Clone)]

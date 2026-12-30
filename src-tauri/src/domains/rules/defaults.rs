@@ -1,5 +1,6 @@
 // Purpose: Own default rule and injection baseline persistence for the Rules domain.
 
+use crate::platform::config_writeback::STALE_EDIT;
 use super::*;
 use crate::platform::tool_catalog::availability;
 
@@ -35,15 +36,33 @@ pub(crate) fn set_default_rule_injection_baselines_domain(
     .map(|_| ())
 }
 
-pub(crate) fn save_default_rule_domain(rule: app_config::DefaultRule) -> Result<(), String> {
+/// `expected` is the text the change was made from. Another one by now would be lost without a word.
+pub(crate) fn save_default_rule_domain(
+    rule: app_config::DefaultRule,
+    expected: Option<&str>,
+) -> Result<(), String> {
     if rule.id != "common_rule" {
         return Err("Custom Rules are not available".to_string());
     }
     app_config::update_config(|config| {
+        same_rule_as(config, &rule.id, expected)?;
         store_rule(config, rule);
         Ok(())
     })
     .map(|_| ())
+}
+
+fn same_rule_as(
+    config: &app_config::AppConfig,
+    id: &str,
+    expected: Option<&str>,
+) -> Result<(), String> {
+    let current = config.default_rules.iter().find(|rule| rule.id == id);
+    let current = current.map_or("", |rule| rule.content.as_str());
+    match expected {
+        Some(expected) if expected != current => Err(STALE_EDIT.into()),
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn store_rule(config: &mut app_config::AppConfig, rule: app_config::DefaultRule) {
@@ -82,4 +101,25 @@ pub(crate) fn delete_default_rule_domain(rule_id: String) -> Result<(), String> 
         Ok(())
     })
     .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_changed_elsewhere_is_not_replaced() {
+        let mut config = app_config::AppConfig::default();
+        assert!(same_rule_as(&config, "common_rule", Some("")).is_ok());
+        config.default_rules.push(app_config::DefaultRule {
+            id: "common_rule".into(),
+            name: String::new(),
+            content: "new".into(),
+            inject_to: vec![],
+            managed_targets: None,
+        });
+        assert!(same_rule_as(&config, "common_rule", Some("new")).is_ok());
+        assert!(same_rule_as(&config, "common_rule", None).is_ok());
+        assert_eq!(same_rule_as(&config, "common_rule", Some("old")).unwrap_err(), STALE_EDIT);
+    }
 }

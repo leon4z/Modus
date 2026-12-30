@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::adapters::ToolRegistry;
+use crate::platform::lock;
 use std::sync::Mutex;
 use tauri::State;
 
@@ -31,6 +32,7 @@ pub fn write_skill_file(
     content: String,
     expected_content: String,
 ) -> Result<(), String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::write_skill_file_domain(
         &registry,
@@ -90,6 +92,7 @@ pub fn install_skill_v2(
     source_path: Option<String>,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::install_skill_v2_domain(&registry, skill_name, tool_id, mode, source_path, dry_run)
 }
@@ -102,6 +105,7 @@ pub fn copy_skill_to_tool(
     source_path: String,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::copy_skill_to_tool_domain(&registry, skill_name, tool_id, source_path, dry_run)
 }
@@ -113,6 +117,7 @@ pub fn link_shared_skill_to_tool(
     tool_id: String,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::link_shared_skill_to_tool_domain(&registry, skill_name, tool_id, dry_run)
 }
@@ -125,6 +130,7 @@ pub fn rename_skill_source(
     new_skill_name: String,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::rename_skill_source_domain(&registry, skill_name, source_path, new_skill_name, dry_run)
 }
@@ -137,6 +143,7 @@ pub fn uninstall_skill_v2(
     source_path: Option<String>,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::uninstall_skill_v2_domain(&registry, skill_name, tool_id, source_path, dry_run)
 }
@@ -149,6 +156,7 @@ pub fn delete_skill_from_tool_v2(
     source_path: Option<String>,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::delete_skill_from_tool_v2_domain(
         &registry,
@@ -168,6 +176,7 @@ pub fn cleanup_duplicate_skill_sources(
     delete_source_paths: Vec<String>,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
+    let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     super::cleanup_duplicate_skill_sources_domain(
         &registry,
@@ -191,6 +200,7 @@ pub fn create_local_skill(
     name: String,
     content: String,
 ) -> Result<PathBuf, String> {
+    let _turn = lock::files()?;
     creation::save(&registry.lock().unwrap(), id, root, name, content)
 }
 #[tauri::command(async)]
@@ -200,6 +210,7 @@ pub fn create_skill_entry(
     relative: String,
     folder: bool,
 ) -> Result<(), String> {
+    let _turn = lock::files()?;
     creation::add_entry(&registry.lock().unwrap(), source, relative, folder)
 }
 #[tauri::command(async)]
@@ -209,6 +220,7 @@ pub fn change_skill_entry(
     relative: String,
     action: creation::EntryAction,
 ) -> Result<(), String> {
+    let _turn = lock::files()?;
     creation::change_entry(&registry.lock().unwrap(), &source, &relative, action)
 }
 
@@ -220,6 +232,7 @@ pub fn change_shared_source(
     remove: bool,
     expected: Option<String>,
 ) -> Result<(OperationPreview, String), String> {
+    let _turn = lock::files()?;
     creation::shared_change(
         &registry.lock().unwrap(),
         name,

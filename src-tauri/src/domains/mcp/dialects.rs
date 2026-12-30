@@ -101,6 +101,80 @@ fn remote(tool: &str, source: &str) -> Option<Remote> {
     })
 }
 
+/// The fields a tool keeps the address, the request headers and the environment of a server in.
+pub(super) struct Fields {
+    pub url: &'static str,
+    pub headers: &'static str,
+    pub env: &'static str,
+}
+
+pub(super) fn fields(tool: &str, source: &str) -> Option<Fields> {
+    remote(tool, source).map(|remote| Fields {
+        url: remote.url,
+        headers: remote.headers,
+        env: env_field(tool),
+    })
+}
+
+fn env_field(tool: &str) -> &'static str {
+    if tool == "opencode" {
+        "environment"
+    } else {
+        "env"
+    }
+}
+
+/// Reads an entry whichever tool wrote it. The second part names fields no other tool would get.
+pub(super) fn read(name: &str, entry: &Value) -> Option<(NewServer, Vec<String>)> {
+    let entry = entry.as_object()?;
+    let text = |key: &str| entry.get(key).and_then(Value::as_str);
+    let pairs = |keys: [&str; 2]| -> Option<BTreeMap<String, String>> {
+        let found = keys.iter().find_map(|key| entry.get(*key)?.as_object());
+        let own = |(key, value): (&String, &Value)| {
+            let value = match value {
+                Value::String(text) => text.clone(),
+                Value::Number(_) | Value::Bool(_) => value.to_string(),
+                _ => return None,
+            };
+            Some((key.clone(), value))
+        };
+        found.into_iter().flatten().map(own).collect()
+    };
+    let list = |value: Option<&Value>| -> Option<Vec<String>> {
+        let items = value.and_then(Value::as_array).into_iter().flatten();
+        items.map(|item| item.as_str().map(String::from)).collect()
+    };
+    let url = ["url", "serverUrl", "httpUrl"].iter().find_map(|key| text(key));
+    let events = text("type") == Some("sse") || text("transport") == Some("sse");
+    let (transport, command, args) = match (url, entry.get("command")) {
+        (Some(_), _) if events => (Transport::Sse, String::new(), vec![]),
+        (Some(_), _) => (Transport::Http, String::new(), vec![]),
+        (None, Some(Value::String(command))) => {
+            (Transport::Stdio, command.clone(), list(entry.get("args"))?)
+        }
+        (None, words @ Some(Value::Array(_))) => {
+            let mut words = list(words)?.into_iter();
+            (Transport::Stdio, words.next()?, words.collect())
+        }
+        _ => return None,
+    };
+    const KNOWN: [&str; 15] = [
+        "type", "transport", "command", "args", "env", "environment", "url", "serverUrl", "httpUrl",
+        "headers", "http_headers", "enabled", "disabled", "serverName", "tools",
+    ];
+    let more = entry.keys().filter(|key| !KNOWN.contains(&key.as_str())).cloned().collect();
+    let server = NewServer {
+        name: name.into(),
+        transport,
+        url: url.unwrap_or_default().into(),
+        headers: pairs(["headers", "http_headers"])?,
+        command,
+        args,
+        env: pairs(["env", "environment"])?,
+    };
+    Some((server, more))
+}
+
 /// Whether Modus knows how this source spells a new entry.
 pub(super) fn known(tool: &str, source: &str) -> bool {
     remote(tool, source).is_some()
@@ -138,12 +212,7 @@ pub(super) fn entry(tool: &str, source: &str, server: &NewServer) -> Result<Valu
             }
         }
         if !server.env.is_empty() {
-            let key = if tool == "opencode" {
-                "environment"
-            } else {
-                "env"
-            };
-            put(key, json!(server.env));
+            put(env_field(tool), json!(server.env));
         }
     } else {
         let sse = server.transport == Transport::Sse;

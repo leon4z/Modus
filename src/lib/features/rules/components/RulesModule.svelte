@@ -1532,7 +1532,9 @@
 
   function cancelCommonRuleEdit() {
     isCommonRuleEditing = false;
-    commonRuleContent = commonRuleEditSnapshot;
+    // It may have changed elsewhere since editing began.
+    commonRuleContent = commonRuleOriginal;
+    commonRuleEditSnapshot = commonRuleOriginal;
   }
   let ruleEditorSaving = $state(false);
   /** false = 只读（切换源码/阅读 + 编辑）；true = 编辑中（取消 + 保存） */
@@ -1996,6 +1998,7 @@
         // Only overwrite textarea if no unsaved edits
         if (commonRuleContent === commonRuleOriginal) {
           commonRuleContent = c;
+          commonRuleEditSnapshot = c;
         }
         commonRuleOriginal = c;
       }
@@ -2457,7 +2460,7 @@
   async function saveCommonRule() {
     commonRuleSaving = true;
     try {
-      await saveDefaultRule({ id: "common_rule", name: $t("rules.global.title"), content: commonRuleContent, inject_to: [] });
+      await saveDefaultRule({ id: "common_rule", name: $t("rules.global.title"), content: commonRuleContent, inject_to: [] }, commonRuleEditSnapshot);
       await logAppEvent({
         level: "info",
         category: "rules",
@@ -2477,7 +2480,7 @@
         result: "failed",
         error: String(e),
       });
-      commonRuleMsg = $t("global.msg.save_failed", { err: e });
+      commonRuleMsg = String(e) === "configuration_changed" ? $t("rules.msg.source_changed") : $t("global.msg.save_failed", { err: e });
     }
     finally { commonRuleSaving = false; }
   }

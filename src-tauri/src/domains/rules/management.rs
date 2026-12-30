@@ -542,6 +542,7 @@ pub(crate) fn get_managed_rules_state_for_config(
                 message: Some(
                     "Rule target support is not readable from the declared capability".to_string(),
                 ),
+                issue: None,
             });
             continue;
         }
@@ -581,6 +582,7 @@ pub(crate) fn get_managed_rules_state_for_config(
                     expected_block,
                     current_block: None,
                     message: Some(err.to_string()),
+                    issue: None,
                 });
                 continue;
             }
@@ -626,9 +628,13 @@ pub(crate) fn get_managed_rules_state_for_config(
             expected_block,
             current_block,
             message,
+            issue: None,
         });
     }
 
+    for target in &mut targets {
+        target.issue = target.needs();
+    }
     let summary = summarize_managed_state(&rule_sets, &targets);
     ManagedRulesState {
         rule_sets,
@@ -670,6 +676,19 @@ fn summarize_managed_state(
     summary
 }
 
+/// Changes only who the rule goes to. The checks before it take a while, and other settings may be saved meanwhile.
+fn save_targets(rule_id: &str, targets: Vec<String>) -> Result<app_config::AppConfig, String> {
+    app_config::update_config(|config| {
+        let rule = config
+            .default_rules
+            .iter_mut()
+            .find(|rule| rule.id == rule_id)
+            .ok_or_else(|| format!("Rule set not found: {rule_id}"))?;
+        rule.managed_targets = Some(targets);
+        Ok(())
+    })
+}
+
 pub(crate) fn adopt_rule_management_targets_domain(
     registry: &ToolRegistry,
     rule_id: String,
@@ -702,8 +721,7 @@ pub(crate) fn adopt_rule_management_targets_domain(
                 .iter()
                 .map(|tool_id| canonical_tool_id(tool_id, &all_tool_ids)),
         );
-        config.default_rules[rule_index].managed_targets = Some(unique_sorted(targets));
-        app_config::save_config(&config)?;
+        config = save_targets(&rule_id, unique_sorted(targets))?;
     }
     let state = get_managed_rules_state_for_config(registry, &config);
     Ok(ManagedRulesActionResult {
@@ -866,8 +884,7 @@ pub(crate) fn leave_rule_management_targets_domain(
                 .into_iter()
                 .filter(|tool_id| !remove_set.contains(tool_id))
                 .collect();
-        config.default_rules[rule_index].managed_targets = Some(unique_sorted(remaining));
-        app_config::save_config(&config)?;
+        config = save_targets(&rule_id, unique_sorted(remaining))?;
     }
     let state = if dry_run {
         get_managed_rules_state_for_config(registry, &config)
@@ -957,7 +974,7 @@ pub(super) fn validate_writable_target(
     }
 }
 
-fn update_baselines_after_successful_sync(succeeded_tool_ids: &[String]) -> Result<(), String> {
+pub(super) fn update_baselines_after_successful_sync(succeeded_tool_ids: &[String]) -> Result<(), String> {
     app_config::update_config(|config| {
         let all_tool_ids = {
             let registry = ToolRegistry::new();

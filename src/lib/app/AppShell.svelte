@@ -18,6 +18,7 @@
   import { confirmDiscard, hasUnsavedChanges, setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
   import { listenForHeldQuit, quitDiscardingChanges, setUnsavedChanges } from "$lib/app/quitGuard.js";
   import { shortcutAction } from "$lib/app/shortcuts.js";
+  import { lastOutsideChange } from "$lib/shared/api/outsideChange.js";
   import { takeOpenedElsewhere } from "$lib/shared/api/openFile.js";
   import { normalizePrimaryView } from "$lib/app/views.js";
   import { loadTools, activeView, activeToolId, detectedTools, managedToolIds, appInitialized, theme } from "$lib/features/tools/index.js";
@@ -109,6 +110,7 @@
   });
   const SIDEBAR_COLLAPSED_KEY = "modus.sidebar.collapsed";
   const FOCUS_DISCOVERY_COOLDOWN_MS = 30000;
+  const OUTSIDE_CHANGE_INTERVAL_MS = 2_000;
   const SKILL_INVENTORY_PREWARM_DELAY_MS = 250;
   const APP_UPDATE_STARTUP_DELAY_MS = 800;
   const APP_UPDATE_BACKGROUND_CHECK_COOLDOWN_MS = 30 * 60 * 1000;
@@ -121,6 +123,8 @@
     "restart_needed",
   ]);
   let lastFocusDiscoveryAt = Date.now();
+  /** @type {string | null} */
+  let seenOutsideChange = null;
   let lastAppUpdateStartupCheckAt = 0;
   let appUpdateStartupCheckInFlight = false;
   let appUpdateStateLoaded = false;
@@ -320,12 +324,31 @@
       }
     }
 
+    /** An agent often runs the command line while this window stays in front, so focus alone is not enough. */
+    async function noticeOutsideChange() {
+      if (!windowActive || !$appInitialized || $hasUnsavedChanges || showNewToolsPrompt) return;
+      const change = await lastOutsideChange().catch(() => null);
+      if (cancelled || typeof change !== "string") return;
+      const first = seenOutsideChange === null;
+      if (change === seenOutsideChange) return;
+      seenOutsideChange = change;
+      if (first) return;
+      invalidateSkillInventory();
+      const managed = await getManagedTools().catch(() => null);
+      if (cancelled) return;
+      if (managed) managedToolIds.set(managed);
+      await loadTools();
+      if (!cancelled) refreshCurrentModule();
+    }
+
     function handleWindowBlur() {
       windowActive = false;
     }
 
     startup();
     windowActive = document.hasFocus();
+    void noticeOutsideChange();
+    const outsideTimer = setInterval(() => void noticeOutsideChange(), OUTSIDE_CHANGE_INTERVAL_MS);
     window.addEventListener("focus", handleWindowFocus);
     window.addEventListener("blur", handleWindowBlur);
     return () => {
@@ -333,6 +356,7 @@
       cancelSkillInventoryPrewarm();
       cancelAppUpdateStartupCheck();
       cancelAppUpdateKeepwarm();
+      clearInterval(outsideTimer);
       window.removeEventListener("focus", handleWindowFocus);
       window.removeEventListener("blur", handleWindowBlur);
     };
@@ -442,7 +466,7 @@
     const newSelected = Object.entries(onboardingSelections).filter(([_, v]) => v).map(([k]) => k);
     const promptToolIds = newToolsDetected.map((/** @type {any} */ tool) => tool.id);
     const merged = [...new Set([...current, ...newSelected])];
-    await setManagedTools(merged);
+    await setManagedTools(merged, current);
     await persistHandledNewToolIds(promptToolIds);
     managedToolIds.set(merged);
     invalidateSkillInventory();

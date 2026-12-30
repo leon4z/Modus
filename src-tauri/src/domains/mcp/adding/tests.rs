@@ -133,6 +133,50 @@ fn every_tool_takes_new_entries_and_gives_them_back() {
 }
 
 #[test]
+fn every_tool_takes_a_change_and_gives_a_server_to_others() {
+    for (tool, capability) in declared() {
+        let written = |server: &NewServer| {
+            let entry = dialects::entry(tool, &capability.id, server).unwrap();
+            let content = entries::insert(&capability, "", &server.name, &entry).unwrap();
+            entries::read(&capability, &content, &server.name).unwrap()
+        };
+        let read = |entry: &Value, name: &str| {
+            let (server, more) = dialects::read(name, entry).unwrap_or_else(|| panic!("{tool}: {entry}"));
+            assert!(more.is_empty(), "{tool}: {more:?}");
+            server
+        };
+        let (mut web, mut loc) = (written(&http()), written(&stdio()));
+        let given = read(&web, "web");
+        assert!((given.url, given.headers) == (http().url, http().headers), "{tool}");
+        let given = read(&loc, "loc");
+        assert!((given.args, given.env) == (stdio().args, stdio().env), "{tool}");
+
+        let edit = Edit {
+            url: Some("https://example.org/v2".into()),
+            headers: [("X-New".to_string(), "FAKE2".to_string())].into(),
+            ..Edit::default()
+        };
+        let kept = change(tool, &capability.id, &mut web, &edit).unwrap();
+        assert_eq!(kept, ["X-Key"], "{tool}: an old key now goes to a new address");
+        let given = read(&web, "web");
+        assert_eq!((given.url.as_str(), given.headers.len()), ("https://example.org/v2", 2), "{tool}");
+        let edit = Edit { drop_secrets: true, ..edit };
+        assert!(change(tool, &capability.id, &mut web, &edit).unwrap().is_empty());
+        assert_eq!(read(&web, "web").headers.into_keys().collect::<Vec<_>>(), ["X-New"], "{tool}");
+
+        let edit = Edit { args: Some(vec!["other".into()]), remove: vec!["API_KEY".into()], ..Edit::default() };
+        assert!(change(tool, &capability.id, &mut loc, &edit).unwrap().is_empty());
+        let given = read(&loc, "loc");
+        assert!(given.args == ["other"] && given.env.is_empty() && given.command == "npx", "{tool}");
+
+        let wrong = |entry: &mut Value, edit: Edit| change(tool, &capability.id, entry, &edit).unwrap_err();
+        assert_eq!(wrong(&mut loc, Edit { url: Some("https://a.dev".into()), ..Edit::default() }), "mcp_other_kind");
+        assert_eq!(wrong(&mut web, Edit { url: Some("http://a.dev".into()), ..Edit::default() }), "mcp_invalid");
+        assert_eq!(wrong(&mut web, Edit { remove: vec!["nope".into()], ..Edit::default() }), "mcp_no_such_value");
+    }
+}
+
+#[test]
 fn an_old_online_transport_is_refused_where_the_tool_has_none() {
     let mut server = http();
     server.transport = Transport::Sse;

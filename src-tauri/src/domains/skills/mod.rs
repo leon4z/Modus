@@ -21,6 +21,7 @@ pub(crate) mod creation;
 mod inventory;
 mod operations;
 mod preview;
+mod problems;
 pub(crate) mod repositories;
 mod sources;
 mod types;

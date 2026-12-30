@@ -8,6 +8,8 @@ use crate::platform::config::AppConfig;
 use crate::platform::config_writeback::{create_private, Snapshot, STALE_EDIT};
 use crate::platform::tool_capabilities::mcp_sources::{self, entries};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const LONGEST_VALUE: usize = 8 * 1024;
@@ -291,18 +293,13 @@ pub(crate) fn preview(
     targets
         .iter()
         .map(|target| {
-            let (tool, source) = find(registry, target, config)?;
-            let server = for_tool(&tool, &covered);
-            let (snapshot, saved) = plan(registry, &tool, &source, &server, config)?;
-            let content =
-                mcp_sources::extract_capability_fragment(&source.capability, &saved, &server.name)
-                    .map_err(|_| entries::NOT_PRESERVED)?;
+            let prepared = prepare(registry, &covered, target, config)?;
             Ok(AddPreview {
-                tool_id: tool,
-                source_id: source.capability.id,
-                path: source.path.to_string_lossy().to_string(),
-                content: outdented(&content),
-                creates: snapshot.is_none(),
+                content: outdented(&prepared.entry()?),
+                creates: prepared.creates(),
+                tool_id: prepared.tool,
+                source_id: prepared.source_id,
+                path: prepared.path.to_string_lossy().to_string(),
             })
         })
         .collect()
@@ -336,23 +333,62 @@ fn for_tool(tool: &str, server: &NewServer) -> NewServer {
     server
 }
 
-fn add_one(
+/// One entry as it was checked. Writing uses exactly this, so nothing is worked out twice.
+pub(crate) struct Prepared {
+    pub tool: String,
+    pub source_id: String,
+    pub path: PathBuf,
+    name: String,
+    capability: ToolCapability,
+    snapshot: Option<Snapshot>,
+    saved: String,
+}
+
+pub(crate) fn prepare(
     registry: &ToolRegistry,
     server: &NewServer,
     target: &AddTarget,
     config: &AppConfig,
-) -> Result<PathBuf, String> {
+) -> Result<Prepared, String> {
+    check(server)?;
     let (tool, source) = find(registry, target, config)?;
     let server = for_tool(&tool, server);
     let (snapshot, saved) = plan(registry, &tool, &source, &server, config)?;
-    match snapshot {
-        Some(snapshot) => {
-            let backups = mcp_backup_dir(&tool, &source.capability.id);
-            snapshot.commit(&source.path, &backups, &saved)?;
-        }
-        None => create_private(&source.path, &saved)?,
+    Ok(Prepared {
+        tool,
+        source_id: source.capability.id.clone(),
+        path: source.path,
+        capability: source.capability,
+        name: server.name,
+        snapshot,
+        saved,
+    })
+}
+
+impl Prepared {
+    fn entry(&self) -> Result<String, String> {
+        mcp_sources::extract_capability_fragment(&self.capability, &self.saved, &self.name)
+            .map_err(|_| entries::NOT_PRESERVED.into())
     }
-    Ok(source.path)
+
+    pub fn creates(&self) -> bool {
+        self.snapshot.is_none()
+    }
+
+    /// The whole file before and after, secrets included. Only for telling plans apart.
+    pub fn contents(&self) -> (Option<&str>, &str) {
+        (self.snapshot.as_ref().map(|old| old.content.as_str()), &self.saved)
+    }
+
+    pub fn write(&self) -> Result<(), String> {
+        match &self.snapshot {
+            Some(snapshot) => {
+                let backups = mcp_backup_dir(&self.tool, &self.source_id);
+                snapshot.commit(&self.path, &backups, &self.saved).map(|_| ())
+            }
+            None => create_private(&self.path, &self.saved),
+        }
+    }
 }
 
 /// Each file on its own, so one that fails does not undo the others.
@@ -366,7 +402,9 @@ pub(crate) fn add(
     Ok(targets
         .iter()
         .map(|target| {
-            let (path, error) = match add_one(registry, server, target, config) {
+            let written = prepare(registry, server, target, config)
+                .and_then(|prepared| prepared.write().map(|()| prepared.path));
+            let (path, error) = match written {
                 Ok(path) => (Some(path.to_string_lossy().to_string()), None),
                 Err(error) => (None, Some(error)),
             };
@@ -380,14 +418,12 @@ pub(crate) fn add(
         .collect())
 }
 
-/// Removes the entry as it was when it was opened. Returns the backup of the file.
-pub(crate) fn remove(
+/// The file an entry is in, also for tools that take no new ones.
+fn locate(
     registry: &ToolRegistry,
     target: &AddTarget,
-    name: &str,
-    revision: &str,
     config: &AppConfig,
-) -> Result<String, String> {
+) -> Result<(String, Source, Snapshot), String> {
     let tool = crate::domains::tools::canonical_active_tool_id(registry, config, &target.tool_id)
         .map_err(|_| "mcp_unsupported")?;
     let (capability, path) = writable_mcp_sources(registry, &tool, config)
@@ -396,20 +432,184 @@ pub(crate) fn remove(
         .ok_or("mcp_unsupported")?;
     let snapshot =
         entry_snapshot(&tool, &capability, &path).map_err(|_| "mcp_unreadable".to_string())?;
-    let fragment = mcp_sources::extract_capability_fragment(&capability, &snapshot.content, name)
-        .map_err(|_| STALE_EDIT)?;
-    if entry_revision(&snapshot, &capability, name, &snapshot.content, &fragment) != revision {
-        return Err(STALE_EDIT.into());
-    }
-    let saved = entries::remove(&capability, &snapshot.content, name).map_err(|error| {
+    Ok((tool, Source { capability, path }, snapshot))
+}
+
+fn without(capability: &ToolCapability, content: &str, name: &str) -> Result<String, String> {
+    entries::remove(capability, content, name).map_err(|error| {
         // Whatever stops the edit of one entry can still be done in the whole file.
         match short(error) {
             error if error == STALE_EDIT => error,
             _ => entries::NOT_PRESERVED.into(),
         }
-    })?;
+    })
+}
+
+/// Removes the entry as it was when it was opened. Returns the backup of the file.
+pub(crate) fn remove(
+    registry: &ToolRegistry,
+    target: &AddTarget,
+    name: &str,
+    revision: &str,
+    config: &AppConfig,
+) -> Result<String, String> {
+    let (tool, Source { capability, path }, snapshot) = locate(registry, target, config)?;
+    let fragment = mcp_sources::extract_capability_fragment(&capability, &snapshot.content, name)
+        .map_err(|_| STALE_EDIT)?;
+    if entry_revision(&snapshot, &capability, name, &snapshot.content, &fragment) != revision {
+        return Err(STALE_EDIT.into());
+    }
+    let saved = without(&capability, &snapshot.content, name)?;
     let backup = snapshot.commit(&path, &mcp_backup_dir(&tool, &target.source_id), &saved)?;
     Ok(backup.to_string_lossy().to_string())
+}
+
+pub(crate) fn prepare_removal(
+    registry: &ToolRegistry,
+    target: &AddTarget,
+    name: &str,
+    config: &AppConfig,
+) -> Result<Prepared, String> {
+    let (tool, Source { capability, path }, snapshot) = locate(registry, target, config)?;
+    entries::read(&capability, &snapshot.content, name)?;
+    let saved = without(&capability, &snapshot.content, name)?;
+    Ok(Prepared {
+        tool,
+        source_id: capability.id.clone(),
+        path,
+        name: name.into(),
+        capability,
+        snapshot: Some(snapshot),
+        saved,
+    })
+}
+
+/// What a server of one tool is set up with, secrets included, to give it to other tools.
+pub(crate) fn read_server(
+    registry: &ToolRegistry,
+    target: &AddTarget,
+    name: &str,
+    config: &AppConfig,
+) -> Result<(NewServer, Vec<String>), String> {
+    let (_, source, snapshot) = locate(registry, target, config)?;
+    let entry = entries::read(&source.capability, &snapshot.content, name)?;
+    dialects::read(name, &entry).ok_or_else(|| "mcp_not_portable".into())
+}
+
+/// What to change about an entry. Everything that is not named stays as it is.
+#[derive(Clone, Default)]
+pub(crate) struct Edit {
+    pub url: Option<String>,
+    pub command: Option<String>,
+    pub args: Option<Vec<String>>,
+    pub env: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
+    /// Names of headers or environment variables.
+    pub remove: Vec<String>,
+    /// Takes out every header and variable that is not set in the same step.
+    pub drop_secrets: bool,
+}
+
+/// Also returns the names of values that another address or program would now receive.
+pub(crate) fn prepare_edit(
+    registry: &ToolRegistry,
+    target: &AddTarget,
+    name: &str,
+    edit: &Edit,
+    config: &AppConfig,
+) -> Result<(Prepared, Vec<String>), String> {
+    let (tool, Source { capability, path }, snapshot) = locate(registry, target, config)?;
+    let mut entry = entries::read(&capability, &snapshot.content, name)?;
+    let kept = change(&tool, &capability.id, &mut entry, edit)?;
+    let rest = without(&capability, &snapshot.content, name)?;
+    let saved = entries::insert(&capability, &rest, name, &entry).map_err(short)?;
+    let parsed = mcp_sources::parse_mcp_source_content(&capability, &saved)
+        .map_err(|_| entries::NOT_PRESERVED)?;
+    if !parsed.servers.iter().any(|found| found.name == name) {
+        return Err(entries::NOT_PRESERVED.into());
+    }
+    let prepared = Prepared {
+        tool,
+        source_id: capability.id.clone(),
+        path,
+        name: name.into(),
+        capability,
+        snapshot: Some(snapshot),
+        saved,
+    };
+    Ok((prepared, kept))
+}
+
+fn change(tool: &str, source: &str, entry: &mut Value, edit: &Edit) -> Result<Vec<String>, String> {
+    const INVALID: &str = "mcp_invalid";
+    let text = |value: &String| value.len() <= LONGEST_VALUE && !value.chars().any(char::is_control);
+    let pairs = edit.env.iter().chain(&edit.headers).flat_map(|(key, value)| [key, value]);
+    let words = pairs.chain(edit.args.iter().flatten()).chain(&edit.url).chain(&edit.command);
+    if !words.into_iter().all(text) {
+        return Err(INVALID.into());
+    }
+    let spelled = dialects::fields(tool, source).ok_or("mcp_unsupported")?;
+    let entry = entry.as_object_mut().ok_or("mcp_unreadable")?;
+    let used = |entry: &Map<String, Value>, known: [&'static str; 3], own: &'static str| {
+        known.into_iter().find(|key| entry.contains_key(*key)).unwrap_or(own)
+    };
+    let url = used(entry, ["url", "serverUrl", "httpUrl"], spelled.url);
+    let online = entry.contains_key(url);
+    let local = edit.command.is_some() || edit.args.is_some() || !edit.env.is_empty();
+    if (online && local) || (!online && (edit.url.is_some() || !edit.headers.is_empty())) {
+        return Err("mcp_other_kind".into());
+    }
+    if let Some(address) = &edit.url {
+        if !reqwest::Url::parse(address).is_ok_and(|url| url.scheme() == "https") {
+            return Err(INVALID.into());
+        }
+        entry.insert(url.into(), address.clone().into());
+    }
+    if edit.command.as_ref().is_some_and(|command| command.trim().is_empty()) {
+        return Err(INVALID.into());
+    }
+    // OpenCode keeps the program and its arguments in one list.
+    if let Some(Value::Array(words)) = entry.get_mut("command") {
+        if let Some(command) = &edit.command {
+            words.splice(..words.len().min(1), [Value::from(command.as_str())]);
+        }
+        if let Some(args) = &edit.args {
+            words.truncate(1);
+            words.extend(args.iter().map(|arg| Value::from(arg.as_str())));
+        }
+    } else {
+        if let Some(command) = &edit.command {
+            entry.insert("command".into(), command.clone().into());
+        }
+        if let Some(args) = &edit.args {
+            entry.insert("args".into(), serde_json::json!(args));
+        }
+    }
+    let headers = used(entry, ["headers", "http_headers", "headers"], spelled.headers);
+    let env = used(entry, ["env", "environment", "env"], spelled.env);
+    let mut kept = Vec::new();
+    let mut missing: Vec<&String> = edit.remove.iter().collect();
+    for (field, set) in [(headers, &edit.headers), (env, &edit.env)] {
+        let mut values = match entry.get(field) {
+            Some(Value::Object(values)) => values.clone(),
+            None | Some(Value::Null) => Map::new(),
+            Some(_) => return Err("mcp_unreadable".into()),
+        };
+        missing.retain(|name| !values.contains_key(*name));
+        values.retain(|name, _| !edit.remove.contains(name) && !edit.drop_secrets);
+        kept.extend(values.keys().filter(|name| !set.contains_key(*name)).cloned());
+        values.extend(set.iter().map(|(name, value)| (name.clone(), value.clone().into())));
+        if values.is_empty() {
+            entry.remove(field);
+        } else {
+            entry.insert(field.into(), Value::Object(values));
+        }
+    }
+    if !missing.is_empty() {
+        return Err("mcp_no_such_value".into());
+    }
+    let moved = edit.url.is_some() || edit.command.is_some() || edit.args.is_some();
+    Ok(if moved { kept } else { vec![] })
 }
 
 #[cfg(test)]

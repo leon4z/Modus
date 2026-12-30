@@ -32,14 +32,16 @@ import {
 } from "$lib/shared/diagnostics/modulePerformance.js";
 import { locale } from "$lib/shared/i18n/index.js";
 
-/** @param {string} first @param {string} second */
-function differentSkill(first, second) {
+/** @param {string} first @param {string} second @param {string} [name] */
+function differentSkill(first, second, name = "tidy") {
   return {
-    name: "tidy",
+    name,
     tool_statuses: [
       { tool_id: "codex", status: "variant_installed_file", path: "/codex/tidy", content_hash: first },
       { tool_id: "claude-code", status: "variant_installed_file", path: "/claude/tidy", content_hash: second },
     ],
+    problems: first === second ? [] : [{ kind: "different_copies", key: `different:${name}:${first},${second}`, skill: name, name, path: "", count: 2,
+      paths: ["/codex/tidy", "/claude/tidy"], toolIds: ["codex", "claude-code"], agentIds: [] }],
   };
 }
 
@@ -50,7 +52,6 @@ function dashboardData(toolIds) {
       tool_id: toolId,
       tool_name: toolId === "openclaw" ? "OpenClaw" : toolId === "claude-code" ? "Claude Code" : toolId === "my-tool" ? "My Tool" : "Codex",
       detected: true,
-      primary_config_health: "ok",
       rule_count: 1,
       skill_count: 2,
       mcp_count: 3,
@@ -174,7 +175,7 @@ describe("Dashboard", () => {
 
   it("lists agents as cards or as a table, with the problems of each", async () => {
     apiMocks.getDashboard.mockReset();
-    apiMocks.getDashboard.mockResolvedValue({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], custom_path_missing: true }] });
+    apiMocks.getDashboard.mockResolvedValue({ ...dashboardData(["codex"]), tools: [{ ...dashboardData(["codex"]).tools[0], problems: [{ kind: "config_missing", key: "config:codex", toolIds: ["codex"] }] }] });
     render(Dashboard);
     expect(await screen.findByText("1 to handle")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -198,9 +199,9 @@ describe("Dashboard", () => {
     /** @param {string} missing */
     const broken = (missing) => ({
       ...dashboardData(["codex"]),
-      tools: [{ ...dashboardData(["codex"]).tools[0], hook_problems: [
+      tools: [{ ...dashboardData(["codex"]).tools[0], problems: [{ kind: "hooks", key: `hooks:${missing}`, toolIds: ["codex"], hooks: [
         { events: ["Stop"], command: missing, path: "/hooks.json", origin: "personal", state: "blocked", reason: "script_missing", missing },
-      ] }],
+      ] }] }],
     });
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue(broken("/a.sh"));
@@ -314,7 +315,7 @@ describe("Dashboard", () => {
     apiMocks.getDashboard.mockReset();
     apiMocks.getDashboard.mockResolvedValue({
       ...dashboardData(["codex", "openclaw"]),
-      tools: [{ ...dashboardData(["codex"]).tools[0], primary_config_health: "unreadable" }, dashboardData(["openclaw"]).tools[0]],
+      tools: [{ ...dashboardData(["codex"]).tools[0], problems: [{ kind: "config_unreadable", key: "config:codex", toolIds: ["codex"] }] }, dashboardData(["openclaw"]).tools[0]],
     });
 
     render(Dashboard);
@@ -363,7 +364,7 @@ describe("Dashboard", () => {
   });
 
   it("folds problems of the same kind into one row", async () => {
-    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b"), { ...differentSkill("a", "b"), name: "other" }] });
+    skillsApiMocks.scanSkillInventory.mockResolvedValue({ skills: [differentSkill("a", "b"), differentSkill("a", "b", "other")] });
     invalidateSkillInventory();
     render(Dashboard);
 

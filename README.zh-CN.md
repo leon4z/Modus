@@ -148,6 +148,7 @@
 - [技能](docs/skills.md)
 - [发现](docs/discover.md)
 - [MCP](docs/mcp.md)
+- [命令行](docs/command-line.md)
 - [设置](docs/settings.md)
 - [更新日志](docs/changelog.md)
 

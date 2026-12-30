@@ -101,9 +101,10 @@ export async function setDefaultRuleInjectionBaselines(baselines) {
 
 /**
  * @param {object} rule
+ * @param {string} [expectedContent] The text the change was made from. Fails when it is another one by now.
  */
-export async function saveDefaultRule(rule) {
-  return invoke("save_default_rule", { rule });
+export async function saveDefaultRule(rule, expectedContent) {
+  return invoke("save_default_rule", { rule, expectedContent });
 }
 
 /**

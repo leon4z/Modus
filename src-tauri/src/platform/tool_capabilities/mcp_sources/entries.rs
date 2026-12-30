@@ -14,6 +14,7 @@ use std::ops::Range;
 pub(crate) const EXISTS: &str = "mcp_exists";
 pub(crate) const NOT_PRESERVED: &str = "mcp_not_preserved";
 const UNREADABLE: &str = "mcp_unreadable";
+const GONE: &str = "mcp_gone";
 
 /// One step from the root of a file to something in it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -86,6 +87,19 @@ pub(crate) fn value(format: &ToolCapabilityFormat, content: &str) -> Result<Valu
         }
         _ => Err(UNREADABLE.into()),
     }
+}
+
+/// One entry as the file has it, secrets included.
+pub(crate) fn read(capability: &ToolCapability, content: &str, name: &str) -> Result<Value, String> {
+    if let Some(source) = cordis::Source::for_capability(capability) {
+        let mut entries = source.entries(content).map_err(|_| UNREADABLE)?;
+        return entries.values.remove(name).ok_or_else(|| GONE.into());
+    }
+    let path = section(capability, content)?;
+    let whole = value(&capability.format, content)?;
+    let servers = path.iter().try_fold(&whole, |value, key| value.get(key));
+    let entry = servers.and_then(|servers| servers.get(name));
+    entry.cloned().ok_or_else(|| GONE.into())
 }
 
 pub(crate) fn insert(

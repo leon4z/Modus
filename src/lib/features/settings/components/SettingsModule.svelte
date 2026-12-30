@@ -33,6 +33,7 @@
     Plus,
     RotateCcw,
     Settings2,
+    SquareTerminal,
     Wrench,
     X,
   } from "lucide-svelte";
@@ -53,6 +54,9 @@
   import {
     getRuntimeInfo,
     getModulePerformanceDiagnosticsEnabled,
+    addCommandLineSkill,
+    getCommandLine,
+    setCommandLine,
     getUsageCountEnabled,
     setUsageCountEnabled,
     getTranslationProviderConfig,
@@ -113,6 +117,8 @@
   let modulePerformanceDiagnosticsEnabled = $state(false);
   let usageCountEnabled = $state(/** @type {boolean | null} */ (null));
   let usageCountSaving = $state(false);
+  let commandLine = $state(/** @type {Awaited<ReturnType<typeof getCommandLine>> | null} */ (null));
+  let commandLineSaving = $state(false);
   let modulePerformancePreferenceVersion = 0;
   let translationProviderConfig = $state(defaultTranslationProviderConfig());
   let translationProviderOriginal = $state(defaultTranslationProviderConfig());
@@ -189,6 +195,8 @@
   onMount(() => {
     void loadSettingsData({ reason: "entry" });
     void loadAppUpdateState().catch(() => {});
+    // Asks the shell for its folders, so the rest of the page does not wait for it.
+    void getCommandLine().then((found) => (commandLine = found)).catch(() => {});
   });
 
   /** @param {any} event */
@@ -641,6 +649,51 @@
     }
   }
 
+  /** @param {any} error */
+  function commandLineProblem(error) {
+    const [code, ...detail] = String(error).split(": ");
+    const known = ["name_taken", "not_installed", "skill_exists", "busy"].includes(code);
+    return known
+      ? $t("settings.command_line.problem." + code, { name: commandLine?.name, path: formatPath(detail.join(": ")) })
+      : $t("settings.command_line.failed", { err: error });
+  }
+
+  /** @param {string} action @param {() => Promise<void>} work */
+  async function changeCommandLine(action, work) {
+    commandLineSaving = true;
+    try {
+      await work();
+      logSettingsEvent({ action, result: "ok" });
+    } catch (/** @type {any} */ error) {
+      logSettingsEvent({ action, result: "failed", error });
+      settingsMsg = commandLineProblem(error);
+      setTimeout(() => (settingsMsg = ""), 6000);
+    } finally {
+      commandLineSaving = false;
+    }
+  }
+
+  /** @param {HTMLInputElement} input */
+  async function toggleCommandLine(input) {
+    const enabled = input.checked;
+    await changeCommandLine("settings_command_line_update", async () => {
+      commandLine = await setCommandLine(enabled);
+    });
+    input.checked = Boolean(commandLine?.path);
+  }
+
+  async function teachAgents() {
+    await changeCommandLine("settings_command_line_skill", async () => {
+      const missing = await addCommandLineSkill();
+      if (commandLine) commandLine.skill = true;
+      invalidateSkillInventory();
+      if (missing.length > 0) {
+        settingsMsg = $t("settings.command_line.not_linked", { agents: missing.join($t("settings.command_line.separator")) });
+        setTimeout(() => (settingsMsg = ""), 6000);
+      }
+    });
+  }
+
   /** @param {string} scale */
   function selectUiScale(scale) {
     void changeUiScale(scale)
@@ -663,7 +716,8 @@
 
   /** @param {string} toolId */
   async function toggleManaged(toolId) {
-    let nextIds = [...$managedToolIds];
+    const before = $managedToolIds;
+    let nextIds = [...before];
     if (nextIds.includes(toolId)) {
       nextIds = nextIds.filter((id) => id !== toolId);
     } else {
@@ -672,7 +726,7 @@
     managedToolIds.set(nextIds);
     invalidateSkillInventory();
     try {
-      await setManagedTools(nextIds);
+      await setManagedTools(nextIds, before);
       invalidateSkillInventory();
       logSettingsEvent({ action: "settings_tool_management_update", result: "ok", toolId });
     } catch (/** @type {any} */ error) {
@@ -806,7 +860,8 @@
   /** @param {any[]} nextTools @param {any[]} previousTools */
   async function syncManagedCustomToolsForSources(nextTools, previousTools = []) {
     const previousById = new Map(previousTools.map((tool) => [tool.id, tool]));
-    const nextManagedIds = [...$managedToolIds];
+    const before = $managedToolIds;
+    const nextManagedIds = [...before];
     for (const tool of nextTools) {
       const hasFeatureSource = customToolHasFeatureSource(tool);
       if (!hasFeatureSource) {
@@ -823,7 +878,7 @@
     if (sameStringList(nextManagedIds, $managedToolIds)) return;
     managedToolIds.set(nextManagedIds);
     invalidateSkillInventory();
-    await setManagedTools(nextManagedIds);
+    await setManagedTools(nextManagedIds, before);
     invalidateSkillInventory();
   }
 
@@ -1416,6 +1471,39 @@
             </div>
           </div>
           <div class="settings-divider"></div>
+
+          {#if commandLine?.available}
+            <div class="settings-list-row">
+              <div class="settings-row-left">
+                <div class="settings-icon"><SquareTerminal size={18} /></div>
+                <div class="settings-info">
+                  <div class="settings-title">{$t("settings.title.command_line")}</div>
+                  <div class="settings-desc">{commandLine.path
+                    ? $t(commandLine.found ? "settings.command_line.on" : "settings.command_line.not_found", { name: commandLine.name, path: formatPath(commandLine.path) })
+                    : $t("settings.desc.command_line", { name: commandLine.name })}</div>
+                  {#if commandLine.path && commandLine.skill}
+                    <div class="settings-desc">{$t("settings.command_line.skill_added", { name: commandLine.name })}</div>
+                  {/if}
+                </div>
+              </div>
+              <div class="settings-row-right">
+                {#if commandLine.path && !commandLine.skill}
+                  <button type="button" class="btn btn-cancel" disabled={commandLineSaving} title={$t("settings.command_line.skill_desc", { name: commandLine.name })} onclick={teachAgents}>{$t("settings.command_line.add_skill")}</button>
+                {/if}
+                <label class="st-toggle">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(commandLine.path)}
+                    aria-label={$t("settings.title.command_line")}
+                    disabled={commandLineSaving}
+                    onchange={(event) => toggleCommandLine(/** @type {HTMLInputElement} */ (event.currentTarget))}
+                  />
+                  <span class="st-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="settings-divider"></div>
+          {/if}
 
           <div class="settings-list-row">
             <div class="settings-row-left">

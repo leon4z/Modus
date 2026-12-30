@@ -143,13 +143,14 @@ describe("AgentsModule", () => {
   });
 
   it("starts with the problems of this agent and only those", async () => {
-    const tool = { detected: true, primary_config_health: "ok" };
     overviewApi.getDashboard.mockResolvedValue({ tools: [
-      { ...tool, tool_id: "claude-code", hook_problems: [{ events: ["Stop"], command: "a", path: "/s.json", reason: "script_missing", missing: "/a.sh" }] },
-      { ...tool, tool_id: "codex", custom_path_missing: true },
+      { tool_id: "claude-code", detected: true, problems: [{ kind: "hooks", key: "hooks:claude-code", toolIds: ["claude-code"],
+        hooks: [{ events: ["Stop"], command: "a", path: "/s.json", reason: "script_missing", missing: "/a.sh" }] }] },
+      { tool_id: "codex", detected: true, problems: [{ kind: "config_missing", key: "config:codex", toolIds: ["codex"] }] },
     ] });
     overviewApi.scanProblemSources.mockResolvedValue({ ruleTargets: [], skills: [
-      { name: "gone", tool_statuses: [{ tool_id: "claude-code", status: "broken_symlink", path: "/home/.claude/skills/gone" }] },
+      { name: "gone", tool_statuses: [{ tool_id: "claude-code", status: "broken_symlink", path: "/home/.claude/skills/gone" }],
+        problems: [{ kind: "broken_link", key: "broken:gone", skill: "gone", name: "gone", path: "/home/.claude/skills/gone", toolIds: ["claude-code"], agentIds: ["claude-code"] }] },
     ] });
     render(AgentsModule);
     expect(await screen.findByRole("heading", { name: "Needs attention 2" })).toBeInTheDocument();
@@ -171,7 +172,8 @@ describe("AgentsModule", () => {
     overviewApi.scanProblemSources.mockResolvedValue({ ruleTargets: [], skills: [{ name: "tidy", tool_statuses: [
       { tool_id: "claude-code", status: "variant_installed_file", path: "/home/.claude/skills/tidy", content_hash: "a" },
       { tool_id: "codex", status: "variant_installed_file", path: "/home/.codex/skills/tidy", content_hash: "b" },
-    ] }] });
+    ], problems: [{ kind: "different_copies", key: "different:tidy:a,b", skill: "tidy", name: "tidy", path: "", count: 2,
+      paths: ["/home/.claude/skills/tidy", "/home/.codex/skills/tidy"], toolIds: ["claude-code", "codex"], agentIds: [] }] }] });
     render(AgentsModule);
     await fireEvent.click(await screen.findByRole("button", { name: "Personal 1 · 1 with other versions" }));
     expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
@@ -752,7 +754,7 @@ describe("AgentsModule", () => {
     });
 
     it("opens the file a problem is about", async () => {
-      overviewApi.getDashboard.mockResolvedValue({ tools: [{ tool_id: "claude-code", detected: true, primary_config_health: "ok", unreadable_files: [{ path: settings.path, view: "config" }] }] });
+      overviewApi.getDashboard.mockResolvedValue({ tools: [{ tool_id: "claude-code", detected: true, problems: [{ kind: "unreadable_file", key: "file", toolIds: ["claude-code"], path: settings.path, view: "config" }] }] });
       render(AgentsModule);
       const row = (await screen.findByText(/cannot be read/)).closest("li, .row, div");
       await fireEvent.click(within(/** @type {HTMLElement} */ (row?.parentElement)).getAllByRole("button")[0]);

@@ -138,13 +138,29 @@ pub(crate) fn set_handled_new_tool_ids_domain(tool_ids: Vec<String>) -> Result<(
     .map(|_| ())
 }
 
-pub(crate) fn set_managed_tools_domain(tool_ids: Vec<String>) -> Result<(), String> {
+/// `before` is the list the choice was made from. Only what differs from it changes, so tools
+/// that were turned on or off elsewhere in the meantime stay that way.
+pub(crate) fn set_managed_tools_domain(
+    tool_ids: Vec<String>,
+    before: Option<Vec<String>>,
+) -> Result<(), String> {
     app_config::update_config(|config| {
-        config.managed_tools = update_selections(&config.managed_tools, tool_ids);
+        let current = visible_selections(&config.managed_tools);
+        let next = apply_choice(&current, before.as_deref().unwrap_or(&current), &tool_ids);
+        config.managed_tools = update_selections(&config.managed_tools, next);
         config.initialized = true;
         Ok(())
     })
     .map(|_| ())
+}
+
+fn apply_choice(current: &[String], before: &[String], chosen: &[String]) -> Vec<String> {
+    let before = canonical_managed_tool_ids(before);
+    let chosen = canonical_managed_tool_ids(chosen);
+    let mut next = canonical_managed_tool_ids(current);
+    next.retain(|id| chosen.contains(id) || !before.contains(id));
+    next.extend(chosen.into_iter().filter(|id| !before.contains(id)));
+    canonical_managed_tool_ids(&next)
 }
 
 #[cfg(test)]
@@ -190,6 +206,16 @@ mod tests {
         fn write_rule(&self, _path: &str, _content: &str) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_choice_keeps_what_changed_elsewhere_meanwhile() {
+        let ids = |text: &str| text.split_whitespace().map(String::from).collect::<Vec<_>>();
+        // kiro was turned on and codex off elsewhere, then the user turned zcode on in the old list.
+        let next = apply_choice(&ids("cursor kiro"), &ids("cursor codex"), &ids("cursor codex zcode"));
+        assert_eq!(next, ids("cursor kiro zcode"));
+        assert_eq!(apply_choice(&ids("cursor kiro"), &ids("cursor"), &[]), ids("kiro"));
+        assert_eq!(apply_choice(&[], &[], &ids("claude_code")), ids("claude-code"));
     }
 
     #[test]

@@ -132,6 +132,19 @@ pub enum Removable {
 }
 
 impl Hook {
+    /// The same as long as the same thing is wrong with the same hook.
+    pub(crate) fn problem_key(&self) -> String {
+        let reason = serde_json::to_value(self.reason).unwrap_or_default();
+        [
+            reason.as_str().unwrap_or_default(),
+            &self.path,
+            &self.events.join(","),
+            &self.matcher,
+            &self.command,
+        ]
+        .join("|")
+    }
+
     /// Something the user can fix, unlike a hook that is only switched off.
     pub(super) fn is_problem(&self) -> bool {
         matches!(

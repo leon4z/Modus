@@ -1,6 +1,5 @@
 // Purpose: Compose the desktop runtime and desktop command registration.
 
-use crate::adapters::ToolRegistry;
 use crate::commands;
 use crate::platform::tool_catalog::availability;
 use std::sync::Mutex;
@@ -67,6 +66,7 @@ fn hide_glass_rim(window: &tauri::WebviewWindow) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     crate::platform::logging::record_panics();
+    crate::platform::running::announce();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -89,10 +89,7 @@ pub fn run() {
                     .map(|root| root.join(availability::RESOURCE_NAME))
                     .map_err(|err| err.to_string())
             };
-            availability::initialize(policy);
-            let registry = ToolRegistry::new();
-            registry.register_native_sources();
-            app.manage(Mutex::new(registry));
+            app.manage(Mutex::new(super::startup::open_registry(policy)));
             let window = app.get_webview_window("main").unwrap();
 
             #[cfg(target_os = "macos")]
@@ -225,6 +222,10 @@ pub fn run() {
             commands::settings::set_usage_count_enabled,
             commands::settings::get_damaged_config_copy,
             commands::usage_count::send_usage_count,
+            commands::command_line::get_command_line,
+            commands::command_line::set_command_line,
+            commands::command_line::add_command_line_skill,
+            crate::platform::outside::last_outside_change,
             commands::settings::get_runtime_info,
             commands::settings::get_skill_performance_diagnostics_enabled,
             commands::settings::set_skill_performance_diagnostics_enabled,

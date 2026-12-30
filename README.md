@@ -148,6 +148,7 @@ No. Modus does not proxy model requests or manage model accounts and subscriptio
 - [Skills](docs/skills.md)
 - [Discover](docs/discover.md)
 - [MCP](docs/mcp.md)
+- [Command line](docs/command-line.md)
 - [Settings](docs/settings.md)
 - [Changelog](docs/changelog.md)
 

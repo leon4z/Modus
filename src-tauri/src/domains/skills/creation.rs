@@ -122,7 +122,8 @@ pub(super) fn copy_new(source: &Path, target: &Path) -> Result<(), String> {
     stage(target, |temp| copy_tree(source, Some(temp)))
 }
 
-fn create(root: &Path, name: &str, content: &str) -> Result<PathBuf, String> {
+/// Whether a new skill has a name and a header agents accept.
+pub(crate) fn check_new(name: &str, content: &str) -> Result<(), String> {
     if name.is_empty()
         || name.len() > 64
         || name.starts_with('-')
@@ -145,6 +146,11 @@ fn create(root: &Path, name: &str, content: &str) -> Result<PathBuf, String> {
     {
         return Err("invalid_skill".into());
     }
+    Ok(())
+}
+
+fn create(root: &Path, name: &str, content: &str) -> Result<PathBuf, String> {
+    check_new(name, content)?;
     let target = root.join(name);
     stage(&target, |dir| {
         fs::write(dir.join("SKILL.md"), content).map_err(|e| e.to_string())
@@ -287,7 +293,7 @@ fn write_files(dir: &Path, files: &[NewFile]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn save(
+pub(crate) fn save(
     registry: &ToolRegistry,
     id: String,
     root: PathBuf,
@@ -330,7 +336,7 @@ pub enum EntryAction {
     Trash { folder: bool },
 }
 
-pub(super) fn change_entry(
+pub(crate) fn change_entry(
     registry: &ToolRegistry,
     source: &Path,
     relative: &str,
@@ -371,7 +377,7 @@ pub(super) fn change_entry(
     }
 }
 
-pub(super) fn add_entry(
+pub(crate) fn add_entry(
     registry: &ToolRegistry,
     source: PathBuf,
     relative: String,
@@ -390,7 +396,38 @@ pub(super) fn add_entry(
     .map_err(|e| e.to_string())
 }
 
-pub(super) fn shared_change(
+/// Whether a file can be added to a Skill at this place.
+pub(crate) fn check_new_file(
+    registry: &ToolRegistry,
+    source: &Path,
+    relative: &str,
+) -> Result<(), String> {
+    check_entry(registry, source, relative)?;
+    ensure_vacant(&source.join(relative))
+}
+
+/// Adds a file with its text, or nothing at all.
+pub(crate) fn add_file(
+    registry: &ToolRegistry,
+    source: &Path,
+    relative: &str,
+    content: &str,
+) -> Result<(), String> {
+    check_new_file(registry, source, relative)?;
+    let path = source.join(relative);
+    let parent = path.parent().ok_or("unsafe_path")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let temp = tempfile::Builder::new()
+        .prefix(".modus-skill-")
+        .tempdir_in(parent)
+        .map_err(|e| e.to_string())?;
+    let staged = temp.path().join("file");
+    fs::write(&staged, content).map_err(|e| e.to_string())?;
+    ensure_vacant(&path)?;
+    move_exclusive(&staged, &path)
+}
+
+pub(crate) fn shared_change(
     registry: &ToolRegistry,
     name: String,
     path: PathBuf,
@@ -643,6 +680,12 @@ mod tests {
         for name in ["SKILL.md", "../outside", "a/b", ".hidden"] {
             assert!(change("refs/guide.md", Rename(name.into())).is_err());
         }
+        let write = |relative, text| add_file(&registry, &path, relative, text);
+        write("new/deep/a.md", "whole").unwrap();
+        assert_eq!(fs::read_to_string(path.join("new/deep/a.md")).unwrap(), "whole");
+        assert_eq!(fs::read_dir(path.join("new/deep")).unwrap().count(), 1);
+        assert!(write("new/deep/a.md", "again").is_err() && write("../x.md", "").is_err());
+        fs::remove_dir_all(path.join("new")).unwrap();
         add("refs/other", false).unwrap();
         assert!(change("refs/guide.md", Rename("other".into())).is_err());
         change("refs/guide.md", Rename("guide2.md".into())).unwrap();

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adapters::{DetectedTool, PrimaryConfigHealth, RuleFormat, RuleSource, ToolRegistry};
-use crate::domains::agents::{overview, Overview};
+use crate::domains::agents::{overview, Hook, Overview};
 use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
@@ -79,16 +79,18 @@ pub(crate) fn get_dashboard_for_config(
             tool_name: tool.name.clone(),
             icon: tool.icon.clone(),
             detected: tool.detected,
-            primary_config_health: tool.primary_config_health,
-            custom_path_missing: custom_path_missing(tool, config),
             rule_count: found.rules,
             skill_count: found.skills,
             config_count,
             mcp_count: found.mcp,
             hook_count: found.hooks,
             plugin_count: found.plugins,
-            hook_problems: found.hook_problems,
-            unreadable_files: unreadable_files(registry, tool, &config_files, config),
+            problems: problems(
+                tool,
+                custom_path_missing(tool, config),
+                unreadable_files(registry, tool, &config_files, config),
+                found.hook_problems,
+            ),
         });
     }
 
@@ -100,6 +102,46 @@ pub(crate) fn get_dashboard_for_config(
         total_mcp,
         detected_count,
     }
+}
+
+fn problems(
+    tool: &DetectedTool,
+    custom_path_missing: bool,
+    files: Vec<UnreadableFile>,
+    hooks: Vec<Hook>,
+) -> Vec<ToolProblem> {
+    if !tool.detected {
+        return vec![];
+    }
+    let problem = |kind, key| ToolProblem {
+        kind,
+        key,
+        tool_ids: vec![tool.id.clone()],
+        ..ToolProblem::default()
+    };
+    let mut found = Vec::new();
+    // A missing default folder only means the agent has not been opened yet.
+    let config = if tool.primary_config_health == PrimaryConfigHealth::Unreadable {
+        Some("config_unreadable")
+    } else {
+        custom_path_missing.then_some("config_missing")
+    };
+    found.extend(config.map(|kind| problem(kind, format!("config:{}", tool.id))));
+    found.extend(files.into_iter().map(|file| ToolProblem {
+        view: Some(file.view),
+        path: Some(file.path.clone()),
+        ..problem("unreadable_file", format!("file:{}", file.path))
+    }));
+    if !hooks.is_empty() {
+        let mut keys: Vec<_> = hooks.iter().map(Hook::problem_key).collect();
+        keys.sort();
+        found.push(ToolProblem {
+            key: format!("hooks:{}:{}", tool.id, keys.join("\n")),
+            hooks,
+            ..problem("hooks", String::new())
+        });
+    }
+    found
 }
 
 /// For agents whose loading rules Modus does not know.
@@ -167,7 +209,7 @@ fn dashboard_rule_file_count(rule_sources: &[RuleSource]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapters::{PrimaryConfigHealth, RuleFormat, RuleSource, ToolAdapter};
+    use crate::adapters::{RuleFormat, RuleSource, ToolAdapter};
     use std::path::PathBuf;
 
     struct DashboardTestAdapter {
@@ -377,19 +419,17 @@ mod tests {
         assert_eq!(dashboard.tools[0].skill_count, 1);
         assert_eq!(dashboard.tools[0].config_count, 1);
         assert_eq!(dashboard.tools[0].mcp_count, 1);
-        assert_eq!(dashboard.tools[0].unreadable_files, []);
+        assert!(dashboard.tools[0].problems.is_empty());
         assert_eq!(dashboard.detected_count, 1);
 
         std::fs::write(&mcp_config, "{ broken").unwrap();
         std::fs::write(&tool_config, "// a comment is fine\n{}").unwrap();
         let dashboard = get_dashboard_for_config(&registry, &config);
-        assert_eq!(
-            dashboard.tools[0].unreadable_files,
-            [UnreadableFile {
-                path: mcp_config.to_string_lossy().to_string(),
-                view: "mcp",
-            }]
-        );
+        let [problem] = &dashboard.tools[0].problems[..] else {
+            panic!("one file is broken");
+        };
+        assert_eq!((problem.kind, problem.view), ("unreadable_file", Some("mcp")));
+        assert_eq!(problem.key, format!("file:{}", mcp_config.display()));
     }
 
     #[test]
@@ -475,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_exposes_missing_primary_config_health_for_present_tool() {
+    fn an_agent_that_was_never_opened_is_no_problem() {
         let tmp = tempfile::tempdir().unwrap();
         let registry =
             ToolRegistry::from_adapters_for_tests(vec![Box::new(DashboardHealthAdapter {
@@ -490,12 +530,8 @@ mod tests {
         let dashboard = get_dashboard_for_config(&registry, &config);
 
         assert_eq!(dashboard.tools.len(), 1);
-        assert_eq!(
-            dashboard.tools[0].primary_config_health,
-            PrimaryConfigHealth::Missing
-        );
         // Installed but never opened, which is nothing to fix.
-        assert!(!dashboard.tools[0].custom_path_missing);
+        assert!(dashboard.tools[0].problems.is_empty());
         assert_eq!(dashboard.detected_count, 1);
     }
 
@@ -510,7 +546,7 @@ mod tests {
             config.managed_tools = vec!["pi-agent".into(), "mine".into()];
             change(&mut config);
             let tools = get_dashboard_for_config(registry, &config).tools;
-            tools.iter().any(|tool| tool.custom_path_missing)
+            tools.iter().flat_map(|tool| &tool.problems).any(|problem| problem.kind == "config_missing")
         };
         let untouched = ToolRegistry::for_moved_test(pi(), tmp.path(), &[]);
         let moved = ToolRegistry::for_moved_test(pi(), tmp.path(), &[(".pi/agent", "gone")]);

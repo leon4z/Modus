@@ -1,0 +1,145 @@
+// Purpose: What every command starts from: the agents, the settings and how it may go ahead.
+
+use super::plan::{self, Consent, Plan};
+use super::reply::{Failure, Reply};
+use crate::adapters::{DetectedTool, ToolRegistry};
+use crate::domains::tools::active_managed_tool_ids;
+use crate::platform::config::{load_config, AppConfig};
+use crate::platform::tool_catalog::normalization::canonical_tool_id;
+use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+/// Larger than any rule or configuration file Modus opens.
+const LONGEST_INPUT: u64 = 4 * 1024 * 1024;
+
+pub(super) struct Context {
+    pub registry: Mutex<ToolRegistry>,
+    pub version: String,
+    pub consent: Consent,
+}
+
+#[derive(clap::Args)]
+pub(super) struct Agents {
+    /// Agent id such as `claude-code`. Several with commas, or `all` for every enabled agent
+    #[arg(long = "agent", short = 'a', value_name = "ID", value_delimiter = ',')]
+    ids: Vec<String>,
+}
+
+impl Agents {
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    pub fn all(&self) -> bool {
+        self.ids.iter().any(|id| id == "all")
+    }
+
+    pub fn just(id: &str) -> Self {
+        Self { ids: vec![id.into()] }
+    }
+}
+
+impl Context {
+    /// Only one thread runs here, so waiting for the registry would mean waiting forever.
+    pub fn registry(&self) -> MutexGuard<'_, ToolRegistry> {
+        self.registry.try_lock().expect("the registry is already in use")
+    }
+
+    pub fn config(&self) -> AppConfig {
+        load_config()
+    }
+
+    pub fn change<'a>(&self, build: impl Fn() -> Result<Plan<'a>, Failure>) -> Result<Reply, Failure> {
+        plan::propose(&self.consent, true, build)
+    }
+
+    /// For changes that download or run programs. Whatever they write themselves takes the lock.
+    pub fn change_unlocked<'a>(&self, build: impl Fn() -> Result<Plan<'a>, Failure>) -> Result<Reply, Failure> {
+        plan::propose(&self.consent, false, build)
+    }
+
+    /// Enabled agents that are on this Mac.
+    pub fn enabled(&self) -> Vec<DetectedTool> {
+        let config = self.config();
+        let tools = self.registry().detect_all_for_config(&config);
+        let active = active_managed_tool_ids(&tools, &config);
+        tools.into_iter().filter(|tool| tool.detected && active.contains(&tool.id)).collect()
+    }
+
+    /// The agents that were asked for. Nobody asked for means all, for commands that only look.
+    pub fn agents(&self, asked: &Agents) -> Result<Vec<DetectedTool>, Failure> {
+        let enabled = self.enabled();
+        if asked.is_empty() || asked.all() {
+            return Ok(enabled);
+        }
+        let mut found = Vec::new();
+        for id in &asked.ids {
+            let id = canonical_tool_id(id.trim());
+            let Some(tool) = enabled.iter().find(|tool| tool.id == id) else {
+                let ids: Vec<_> = enabled.iter().map(|tool| tool.id.as_str()).collect();
+                return Err(Failure::usage(
+                    "unknown_agent",
+                    format!("`{id}` is not an enabled agent. Enabled: {}. Turn others on with `modus agent enable`.", ids.join(", ")),
+                ));
+            };
+            if !found.iter().any(|known: &DetectedTool| known.id == id) {
+                found.push(tool.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// For commands that change something, which never guess where.
+    pub fn chosen_agents(&self, asked: &Agents) -> Result<Vec<DetectedTool>, Failure> {
+        if asked.is_empty() {
+            return Err(Failure::usage("no_agent", "Say which agents with --agent ID, or --agent all."));
+        }
+        self.agents(asked)
+    }
+
+    /// For things that belong to a single agent.
+    pub fn one_agent(&self, asked: &Agents) -> Result<DetectedTool, Failure> {
+        match &self.chosen_agents(asked)?[..] {
+            [tool] => Ok(tool.clone()),
+            _ => Err(Failure::usage("one_agent", "Choose one agent with --agent ID.")),
+        }
+    }
+}
+
+/// Text for a file: from `file`, or from standard input when that is `-` or missing.
+pub(super) fn input(file: Option<&Path>) -> Result<String, Failure> {
+    let bytes = match file.filter(|file| *file != Path::new("-")) {
+        Some(file) => {
+            let size = std::fs::metadata(file).map_err(|_| {
+                Failure::usage("unreadable", format!("{} cannot be read.", file.display()))
+            })?;
+            if size.len() > LONGEST_INPUT {
+                return Err("too_large".into());
+            }
+            std::fs::read(file).map_err(|_| Failure::from("unreadable"))?
+        }
+        None => {
+            if std::io::stdin().is_terminal() {
+                return Err(Failure::usage("no_input", "Pass the text with --file PATH or on standard input."));
+            }
+            let mut bytes = Vec::new();
+            std::io::stdin().take(LONGEST_INPUT + 1).read_to_end(&mut bytes).map_err(|_| Failure::from("unreadable"))?;
+            if bytes.len() as u64 > LONGEST_INPUT {
+                return Err("too_large".into());
+            }
+            bytes
+        }
+    };
+    String::from_utf8(bytes).map_err(|_| "not_text".into())
+}
+
+/// A path as the user typed it, from the folder they are in.
+pub(super) fn absolute(path: &str) -> PathBuf {
+    let path = PathBuf::from(shellexpand::tilde(path).to_string());
+    if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    }
+}

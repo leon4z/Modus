@@ -8,6 +8,7 @@ Modus manages the local files used by your AI coding tools. Start with the [inst
 - [Inspect, install or remove a Skill](./skills.md)
 - [Find and add new Skills](./discover.md)
 - [View or edit an MCP entry](./mcp.md)
+- [Let an agent manage all this with the `modus` command](./command-line.md)
 - [Change preferences, manage tools or check for updates](./settings.md)
 
 See the [changelog](./changelog.md) for release history.

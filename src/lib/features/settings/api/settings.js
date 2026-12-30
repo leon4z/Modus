@@ -59,6 +59,23 @@ export async function sendUsageCount() {
   return invoke("send_usage_count");
 }
 
+/** @returns {Promise<{ available: boolean, name: string, path: string | null, found: boolean, skill: boolean }>} */
+export async function getCommandLine() {
+  return invoke("get_command_line");
+}
+
+/**
+ * @param {boolean} enabled
+ */
+export async function setCommandLine(enabled) {
+  return invoke("set_command_line", { enabled });
+}
+
+/** Returns the names of agents the Skill could not be linked to. */
+export async function addCommandLineSkill() {
+  return invoke("add_command_line_skill");
+}
+
 /** Where a config file that could not be read was copied to, or null. */
 export async function getDamagedConfigCopy() {
   return invoke("get_damaged_config_copy");

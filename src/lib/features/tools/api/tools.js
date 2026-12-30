@@ -77,7 +77,8 @@ export async function setHandledNewToolIds(toolIds) {
 
 /**
  * @param {string[]} toolIds
+ * @param {string[]} [before] The list the choice was made from. Only the difference is saved.
  */
-export async function setManagedTools(toolIds) {
-  return invoke("set_managed_tools", { toolIds });
+export async function setManagedTools(toolIds, before) {
+  return invoke("set_managed_tools", { toolIds, before });
 }

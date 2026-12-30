@@ -1,8 +1,8 @@
 // Purpose: Product-domain module for MCP source listing and entry-level edits.
 
-mod adding;
+pub(crate) mod adding;
 mod commands;
-mod dialects;
+pub(crate) mod dialects;
 mod listing;
 
 pub use commands::*;

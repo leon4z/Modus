@@ -55,6 +55,7 @@ pub fn save_mcp_server_config_fragment(
     content: String,
     expected_revision: Option<String>,
 ) -> Result<McpServerConfigSaveResult, String> {
+    let _turn = crate::platform::lock::files()?;
     let registry = registry.lock().unwrap();
     save_mcp_server_config_fragment_domain(
         &registry, tool_id, source_id, server_name, content, expected_revision,
@@ -88,6 +89,7 @@ pub fn mcp_add(
     server: NewServer,
     targets: Vec<AddTarget>,
 ) -> Result<Vec<AddOutcome>, String> {
+    let _turn = crate::platform::lock::files()?;
     let config = crate::platform::config::load_config();
     adding::add(&registry.lock().unwrap(), &server, &targets, &config)
 }
@@ -106,6 +108,7 @@ pub fn mcp_remove(
     server_name: String,
     expected_revision: String,
 ) -> Result<String, String> {
+    let _turn = crate::platform::lock::files()?;
     let config = crate::platform::config::load_config();
     let target = AddTarget { tool_id, source_id };
     adding::remove(

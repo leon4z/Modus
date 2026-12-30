@@ -482,7 +482,7 @@ pub(super) fn name(text: &str) -> String {
 }
 
 /// Removes what may be a password, a key or a private address.
-pub(super) fn masked(command: &str) -> String {
+pub(crate) fn masked(command: &str) -> String {
     const HIDDEN: &str = "•••";
     macro_rules! pattern {
         ($text:expr) => {{

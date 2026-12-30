@@ -37,7 +37,7 @@ pub struct Preview {
     /// The built-in folder and the one in use.
     workbuddy_root: Option<(PathBuf, PathBuf)>,
     #[serde(skip)]
-    injection_content: Option<String>,
+    pub(super) injection_content: Option<String>,
     pub managed_paths: Vec<PathBuf>,
     pub revision: String,
     pub identity: String,

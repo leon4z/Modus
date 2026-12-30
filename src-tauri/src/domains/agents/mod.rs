@@ -16,6 +16,8 @@ mod sources;
 mod types;
 mod written;
 
+pub(crate) use hooks::masked;
+
 pub use commands::*;
 pub use types::*;
 

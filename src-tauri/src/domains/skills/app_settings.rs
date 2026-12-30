@@ -14,8 +14,17 @@ pub fn get_skill_note(skill_name: String) -> String {
         .unwrap_or_default()
 }
 
-pub fn set_skill_note(skill_name: String, note: String) -> Result<(), String> {
+/// `expected` is the note the change was made from. Another one by now would be lost without a word.
+pub fn set_skill_note(
+    skill_name: String,
+    note: String,
+    expected: Option<&str>,
+) -> Result<(), String> {
     app_config::update_config(|config| {
+        let current = config.skill_notes.get(&skill_name).map_or("", String::as_str);
+        if expected.is_some_and(|expected| expected != current) {
+            return Err(crate::platform::config_writeback::STALE_EDIT.into());
+        }
         if note.is_empty() {
             config.skill_notes.remove(&skill_name);
         } else {
