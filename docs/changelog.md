@@ -1,5 +1,14 @@
 # Modus Changelog
 
+## 1.0.22 - 2026-12-30
+
+- New `modus` command, so that your agents can tidy up for you. Select **Install** next to **Command line tool** in Settings → **General**. This adds the command and a small Skill that tells agents how to use it. Then ask an agent, for example, "Use Modus to check what is wrong with my Skills."
+- The command shows and changes rules, Skills, MCP servers, plugins, hooks and config files. Each change first shows what it would do and a code, and only happens when the command runs again with that code. If a file changed in between, it stops. It does not accept keys, and shows only their names unless you ask for a config file as it is. See the [guide](./command-line.md).
+- `modus check` lists what is broken. It also suggests Skills and MCP servers you can remove because an agent already gets the same from the shared folder or from a plugin.
+- When a command changes something, an open Modus window shows it and keeps what you have not saved.
+- Home and the Agents page now say when a plugin comes from a folder on this Mac that no longer exists and the agent cannot get it back. This works for Claude Code, Codex, Grok Build, OpenCode and Pi Agent.
+- The Agents page no longer marks an MCP server as overridden when two clients of one agent each have their own with the same name, such as the app and the IDE of Qoder.
+
 ## 1.0.21 - 2026-12-29
 
 - Modus now sends its version number to the Modus website, at most once a day while you use it, so that we can estimate how many people use it. Nothing else is in the message, and the count is stored without IP addresses. To stop it, turn off **Send a usage count** in Settings → **General**.

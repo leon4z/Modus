@@ -54,6 +54,10 @@ Search and install Skills, MCP servers and plugins in Discover, start from the p
   </tr>
 </table>
 
+## Or ask an agent to tidy up
+
+Install the command line tool in Settings, then ask any agent: “Use Modus to check what is wrong with my Skills.” It can find broken links and copies you do not need, and change rules, Skills, MCP servers, plugins, hooks and config files for you. Each change is shown before it is made. The Skill that comes with it tells the agent to ask you before it deletes, uninstalls or installs something from the internet. [How it works](docs/command-line.md)
+
 ## You approve every change
 
 - **Review before writing**: Syncing rules, installing or deleting Skills and adding MCP servers list the affected files first and wait for you to confirm.
@@ -134,7 +138,7 @@ Backups are in `~/.modus/backups/`. Find the file and copy it back. Deleted Skil
 Modus goes online to check for updates and download them. Searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories are downloaded from GitHub, plugin lists and plugins from GitHub or the company behind the agent, and installing a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation. Once a day at most, when you use Modus, it sends its version number to the Modus website, so that we can estimate how many people use it. The count is stored without your IP address or anything that identifies you, and you can turn it off in Settings → General.
 
 **How do I uninstall it?**<br>
-Quit Modus and move it to the Trash. Rules and Skills you already synced stay in place and keep working. To remove the rules too, open **Rules → Injection targets** before uninstalling, stop syncing and choose to remove the injected rules. Settings and backups are in `~/.modus/`, which you can delete when you no longer need them.
+If you installed the command line tool, uninstall it in Settings → General first. Then quit Modus and move it to the Trash. Rules and Skills you already synced stay in place and keep working. To remove the rules too, open **Rules → Injection targets** before uninstalling, stop syncing and choose to remove the injected rules. Settings and backups are in `~/.modus/`, which you can delete when you no longer need them.
 
 **Can I switch models or accounts with Modus?**<br>
 No. Modus does not proxy model requests or manage model accounts and subscriptions.
