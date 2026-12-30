@@ -98,7 +98,12 @@ Support is based on each tool's official documentation and testing on macOS.
 
 ## Install
 
-1. Download the `.dmg` from [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) and drag Modus to Applications.
+1. Download the `.dmg` from [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) and drag Modus to Applications, or install it with Homebrew:
+
+   ```bash
+   brew install --cask leon4z/tap/modus
+   ```
+
 2. Choose the tools to manage when you first open it. This step does not change any of their files.
 
 Modus requires a Mac with Apple silicon and macOS 13.1 or later. System translation requires macOS 15 or later.

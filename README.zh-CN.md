@@ -98,7 +98,12 @@
 
 ## 安装
 
-1. 从 [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) 下载 `.dmg`，把 Modus 拖进“应用程序”。
+1. 从 [GitHub Releases](https://github.com/leon4z/Modus/releases/latest) 下载 `.dmg`，把 Modus 拖进“应用程序”。也可以用 Homebrew 安装：
+
+   ```bash
+   brew install --cask leon4z/tap/modus
+   ```
+
 2. 首次打开时，选择要管理的工具。这一步不会修改这些工具的文件。
 
 需要 Apple 芯片的 Mac 和 macOS 13.1 或更高版本。系统翻译需要 macOS 15 或更高版本。
