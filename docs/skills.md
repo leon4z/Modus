@@ -1,5 +1,7 @@
 # Skills
 
+[简体中文](./skills.zh-CN.md)
+
 Skills helps the user inspect and manage local Skill folders used by supported AI coding tools.
 
 Create and manage local Skills in the shared folder or in a supported tool’s own folder.

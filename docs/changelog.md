@@ -1,5 +1,7 @@
 # Modus Changelog
 
+[简体中文](./changelog.zh-CN.md)
+
 ## 1.0.22 - 2026-12-30
 
 - New `modus` command, so that your agents can tidy up for you. Select **Install** next to **Command line tool** in Settings → **General**. This adds the command and a small Skill that tells agents how to use it. Then ask an agent, for example, "Use Modus to check what is wrong with my Skills."

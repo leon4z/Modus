@@ -1,5 +1,7 @@
 # Modus guide
 
+[简体中文](./README.zh-CN.md)
+
 Modus manages the local files used by your AI coding tools. Start with the [installation guide](../README.md) or choose a task below.
 
 - [See what needs attention](./dashboard.md)

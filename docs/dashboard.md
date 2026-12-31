@@ -1,5 +1,7 @@
 # Home
 
+[简体中文](./dashboard.zh-CN.md)
+
 Home shows the agents Modus manages and anything that needs your attention.
 
 ## Needs attention

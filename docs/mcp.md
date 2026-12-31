@@ -1,5 +1,7 @@
 # MCP
 
+[简体中文](./mcp.zh-CN.md)
+
 MCP helps the user inspect, edit and remove local MCP configuration entries for supported AI coding tools.
 
 The module is focused on configuration text. It shows what Modus can read from local MCP configuration files and lets the user edit supported entries without taking over server lifecycle management.

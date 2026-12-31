@@ -1,5 +1,7 @@
 # Command Line
 
+[简体中文](./command-line.zh-CN.md)
+
 `modus` does in a terminal what you do in the app. You can use it yourself, but it is mainly there so that an AI agent on your Mac can tidy up for you. For example, ask it to find Skills you have twice, or to give every agent the same MCP servers.
 
 It is part of the app and uses the same settings, so there is nothing else to install. The app does not have to be open.

@@ -1,5 +1,7 @@
 # Agents
 
+[简体中文](./agents.zh-CN.md)
+
 See which rules, Skills, MCP servers, hooks and plugins an agent can use, and why others are not available. Edit its config files here too. For an agent you added yourself, only the config files are listed, because Modus does not know its loading rules.
 
 ## Choose a project

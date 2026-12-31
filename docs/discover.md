@@ -1,5 +1,7 @@
 # Discover
 
+[简体中文](./discover.zh-CN.md)
+
 Discover helps you find new Skills, MCP servers and plugins, and check them before you install them. Each has its own tab, and a fourth shows who publishes them. When you go to another page and come back, Discover is as you left it.
 
 ## Publishers

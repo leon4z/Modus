@@ -1,5 +1,7 @@
 # Rules
 
+[简体中文](./rules.zh-CN.md)
+
 Rules helps the user manage local instruction content for supported AI coding tools.
 
 The module separates two ideas that are easy to mix up:

@@ -13,7 +13,7 @@
 ![已通过 Apple 公证](https://img.shields.io/badge/Apple-%E5%B7%B2%E5%85%AC%E8%AF%81-brightgreen)
 ![Apple 芯片，macOS 13.1 或更高版本](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%2013.1%2B%20%7C%20Apple%20%E8%8A%AF%E7%89%87-lightgrey)
 
-[**下载 macOS 版**](https://github.com/leon4z/Modus/releases/latest) · [官网](https://modus.byleon.app/zh/) · [使用文档](docs/README.md) · [更新日志](docs/changelog.md) · [English](README.md)
+[**下载 macOS 版**](https://github.com/leon4z/Modus/releases/latest) · [官网](https://modus.byleon.app/zh/) · [使用文档](docs/README.zh-CN.md) · [更新日志](docs/changelog.zh-CN.md) · [English](README.md)
 
 </div>
 
@@ -56,7 +56,7 @@
 
 ## 也可以让 Agent 来整理
 
-在设置里安装命令行工具，然后直接对智能体说：“用 Modus 看看我的技能有什么问题。”它能找出失效的链接和多余的副本，也能替你修改规则、技能、MCP、插件、Hooks 和配置文件。每次修改都会先列出要改什么，再执行。随附的技能会要求它在删除、卸载或安装网上的内容之前先问你。[使用说明（英文）](docs/command-line.md)
+在设置里安装命令行工具，然后直接对智能体说：“用 Modus 看看我的技能有什么问题。”它能找出失效的链接和多余的副本，也能替你修改规则、技能、MCP、插件、Hooks 和配置文件。每次修改都会先列出要改什么，再执行。随附的技能会要求它在删除、卸载或安装网上的内容之前先问你。[使用说明](docs/command-line.zh-CN.md)
 
 ## 改动前，你说了算
 
@@ -145,16 +145,16 @@
 
 ## 文档
 
-- [公开文档](docs/README.md)
-- [首页](docs/dashboard.md)
-- [智能体](docs/agents.md)
-- [规则](docs/rules.md)
-- [技能](docs/skills.md)
-- [发现](docs/discover.md)
-- [MCP](docs/mcp.md)
-- [命令行](docs/command-line.md)
-- [设置](docs/settings.md)
-- [更新日志](docs/changelog.md)
+- [公开文档](docs/README.zh-CN.md)
+- [首页](docs/dashboard.zh-CN.md)
+- [智能体](docs/agents.zh-CN.md)
+- [规则](docs/rules.zh-CN.md)
+- [技能](docs/skills.zh-CN.md)
+- [发现](docs/discover.zh-CN.md)
+- [MCP](docs/mcp.zh-CN.md)
+- [命令行](docs/command-line.zh-CN.md)
+- [设置](docs/settings.zh-CN.md)
+- [更新日志](docs/changelog.zh-CN.md)
 
 想参与开发，请看[开发说明](CONTRIBUTING.md)（英文）。
 

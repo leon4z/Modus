@@ -1,5 +1,7 @@
 # Settings
 
+[简体中文](./settings.zh-CN.md)
+
 Settings controls Modus preferences and local tool management options.
 
 The module is where the user changes how Modus behaves. It keeps app preferences separate from feature actions such as rule injection, Skill installation, configuration saving, or MCP editing.
