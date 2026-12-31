@@ -114,7 +114,9 @@
   const SKILL_INVENTORY_PREWARM_DELAY_MS = 250;
   const APP_UPDATE_STARTUP_DELAY_MS = 800;
   const APP_UPDATE_BACKGROUND_CHECK_COOLDOWN_MS = 30 * 60 * 1000;
-  const APP_UPDATE_STARTUP_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+  // The backend applies the same limits: once a day, or again after an hour if the last check failed.
+  const APP_UPDATE_STARTUP_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  const APP_UPDATE_STARTUP_CHECK_RETRY_MS = 60 * 60 * 1000;
   const APP_UPDATE_KEEPWARM_INTERVAL_MS = 15 * 60 * 1000;
   const APP_UPDATE_AUTOMATIC_BLOCKED_STATUSES = new Set([
     "checking",
@@ -161,16 +163,18 @@
 
   /** @param {any} state */
   function canRunAutomaticAppUpdateStateCheck(state) {
-    return state?.canCheck && !APP_UPDATE_AUTOMATIC_BLOCKED_STATUSES.has(String(state.status || ""));
+    return state?.canCheck && state.autoCheck !== false && !APP_UPDATE_AUTOMATIC_BLOCKED_STATUSES.has(String(state.status || ""));
   }
 
   /** @param {any} state @param {number} now */
   function isAutomaticAppUpdateCheckDue(state, now) {
-    const lastStartupCheckAt = state?.lastStartupCheckAt;
-    if (!lastStartupCheckAt) return true;
-    const last = Date.parse(String(lastStartupCheckAt));
-    if (!Number.isFinite(last)) return true;
-    return now - last >= APP_UPDATE_STARTUP_CHECK_INTERVAL_MS;
+    /** @param {unknown} value @param {number} interval */
+    const passed = (value, interval) => {
+      const last = Date.parse(String(value || ""));
+      return !Number.isFinite(last) || now - last >= interval;
+    };
+    return passed(state?.lastStartupCheckAt, APP_UPDATE_STARTUP_CHECK_RETRY_MS)
+      && passed(state?.lastSuccessfulCheckAt, APP_UPDATE_STARTUP_CHECK_INTERVAL_MS);
   }
 
   /**

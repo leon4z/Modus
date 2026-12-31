@@ -112,6 +112,7 @@ pub fn run() {
             commands::app_updates::check_app_update,
             commands::app_updates::install_app_update,
             commands::app_updates::skip_app_update,
+            commands::app_updates::set_auto_update_check_enabled,
             commands::app_updates::restart_app_for_update,
             commands::agents::list_agent_projects,
             commands::agents::get_agent_context,

@@ -25,6 +25,7 @@ const appUpdateMocks = vi.hoisted(() => ({
   loadAppUpdateState: vi.fn(),
   restartIntoAppUpdate: vi.fn(),
   runAppUpdateCheck: vi.fn(),
+  changeAutoUpdateCheck: vi.fn(),
   skipAvailableAppUpdate: vi.fn(),
 }));
 
@@ -76,6 +77,7 @@ vi.mock("$lib/features/appUpdates/index.js", async () => {
     status: "idle",
     channel: "stable",
     canCheck: true,
+    autoCheck: true,
     source: null,
     currentVersion: "0.1.0",
     availableUpdate: null,
@@ -111,6 +113,7 @@ vi.mock("$lib/features/appUpdates/index.js", async () => {
     appUpdateAvailable,
     appUpdateFailureKey: (state) => "settings.update.failure_" + state.lastFailureSummary,
     appUpdateState,
+    changeAutoUpdateCheck: appUpdateMocks.changeAutoUpdateCheck,
     updateAndRestart: appUpdateMocks.updateAndRestart,
     loadAppUpdateState: appUpdateMocks.loadAppUpdateState,
     restartIntoAppUpdate: appUpdateMocks.restartIntoAppUpdate,
@@ -303,8 +306,8 @@ describe("SettingsModule", () => {
   }
 
   it("turns the usage count off, and keeps the switch where it was when saving fails", async () => {
-    render(SettingsModule);
-    const toggle = await screen.findByRole("checkbox", { name: "Send a usage count" });
+    renderAbout();
+    const toggle = await screen.findByRole("checkbox", { name: "Help Improve Modus" });
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).toBeChecked();
     await fireEvent.click(toggle);
@@ -354,7 +357,7 @@ describe("SettingsModule", () => {
 
   it("does not offer the command from a build that is not an app", async () => {
     render(SettingsModule);
-    await screen.findByRole("checkbox", { name: "Send a usage count" });
+    await waitFor(() => expect(apiMocks.getCommandLine).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Install the command line tool" })).not.toBeInTheDocument();
   });
 
@@ -1121,7 +1124,7 @@ describe("SettingsModule", () => {
     expect(screen.queryByText("Skill Source Handling")).not.toBeInTheDocument();
   });
 
-  it("shows Modus About copy without account or license actions", async () => {
+  it("shows Modus About copy without account actions", async () => {
     renderAbout();
 
     await waitFor(() => {
@@ -1129,7 +1132,7 @@ describe("SettingsModule", () => {
     });
 
     expect(screen.getByRole("heading", { name: "Modus" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /License|Account/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Account/i })).not.toBeInTheDocument();
   });
 
   it("opens the pages of the project from About", async () => {
@@ -1140,7 +1143,8 @@ describe("SettingsModule", () => {
       await fireEvent.click(await screen.findByRole("button", { name }));
       await waitFor(() => expect(openerMocks.openUrl).toHaveBeenLastCalledWith(url));
     };
-    await opens("Star on GitHub", "https://github.com/leon4z/Modus");
+    await opens("GitHub", "https://github.com/leon4z/Modus");
+    await opens("License", "https://github.com/leon4z/Modus/blob/main/LICENSE");
     await opens("Send Feedback", "https://github.com/leon4z/Modus/issues/new/choose");
     await opens("Website", "https://modus.byleon.app/");
     await opens("What's New", "https://github.com/leon4z/Modus/releases/tag/v1.0.20");
@@ -1152,7 +1156,9 @@ describe("SettingsModule", () => {
     render(SettingsModule);
     expect(screen.queryByRole("button", { name: "Open Logs" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check for Updates" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Help Improve Modus" })).not.toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "About" }));
+    expect(screen.getByRole("checkbox", { name: "Help Improve Modus" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check for Updates" })).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: "Open Logs" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Back to settings" }));
@@ -1168,9 +1174,9 @@ describe("SettingsModule", () => {
     });
 
     const aboutRow = /** @type {HTMLElement} */ (screen.getByRole("region", { name: "About" }));
-    expect(within(aboutRow).getAllByRole("button").map((button) => button.textContent.trim())).toEqual([
-      "What's New", "Website", "Send Feedback", "Star on GitHub",
+    expect(within(aboutRow).getAllByRole("button").map((button) => button.getAttribute("aria-label") || button.textContent.trim())).toEqual([
       "Check for Updates",
+      "What's New", "Website", "Send Feedback", "GitHub", "License",
     ]);
     expect(within(aboutRow).getByRole("button", { name: "Check for Updates" }).querySelector("svg")).toBeNull();
 
@@ -1222,11 +1228,11 @@ describe("SettingsModule", () => {
 
     const aboutRow = /** @type {HTMLElement} */ (screen.getByRole("region", { name: "About" }));
     expect(screen.getByTestId("settings-update-status")).toHaveClass("settings-update-status--available");
-    expect(within(aboutRow).getAllByRole("button").map((button) => button.textContent.trim())).toEqual([
-      "What's New", "Website", "Send Feedback", "Star on GitHub",
+    expect(within(aboutRow).getAllByRole("button").map((button) => button.getAttribute("aria-label") || button.textContent.trim())).toEqual([
       "Skip",
       "Check for Updates",
       "Update and restart",
+      "What's New", "Website", "Send Feedback", "GitHub", "License",
     ]);
     expect(within(aboutRow).getByRole("button", { name: "Check for Updates" }).querySelector("svg")).toBeNull();
     expect(within(aboutRow).getByRole("button", { name: "Update and restart" }).querySelector("svg")).toBeNull();
@@ -1257,6 +1263,27 @@ describe("SettingsModule", () => {
     expect(screen.getByTestId("settings-update-status")).toHaveClass("settings-update-status--restart");
     await fireEvent.click(screen.getByRole("button", { name: "Restart" }));
     expect(appUpdateMocks.restartIntoAppUpdate).toHaveBeenCalled();
+  });
+
+  it("turns automatic update checks off, and keeps the switch where it was when saving fails", async () => {
+    appUpdateState.set(defaultAppUpdateState({ autoCheck: true }));
+    appUpdateMocks.changeAutoUpdateCheck.mockImplementation(async (enabled) => {
+      appUpdateState.update((state) => ({ ...state, autoCheck: enabled }));
+    });
+    renderAbout();
+    const toggle = await screen.findByRole("checkbox", { name: "Check for Updates Automatically" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toBeChecked();
+    await fireEvent.click(toggle);
+    expect(appUpdateMocks.changeAutoUpdateCheck).toHaveBeenCalledWith(false);
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Check for Updates" })).toBeEnabled();
+
+    appUpdateMocks.changeAutoUpdateCheck.mockRejectedValue("disk full");
+    await fireEvent.click(toggle);
+    expect(await screen.findByText("Not saved: disk full")).toBeInTheDocument();
+    expect(toggle).not.toBeChecked();
   });
 
   it("disables app update checks in development diagnostics", async () => {

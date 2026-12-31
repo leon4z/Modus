@@ -1,6 +1,6 @@
 {
   "name": "modus",
-  "version": "1.0.22",
+  "version": "1.0.23",
   "description": "A macOS desktop app for managing local AI coding tool rules, skills, configs, and MCP settings.",
   "type": "module",
   "scripts": {
@@ -28,7 +28,7 @@
     "check:warning:baseline:update": "node scripts/check-warning-incremental.js --update-baseline",
     "verify": "npm run cache:trim && npm test && (cd src-tauri && cargo test --quiet) && npm run check:incremental && npm run check:warning:incremental && npm run docs:check && npm run src:check && npm run updater:check-config && npm run build"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "dependencies": {
     "@codemirror/commands": "^6.10.3",
     "@codemirror/lang-css": "^6.3.1",

@@ -9,7 +9,7 @@
 Manage your rules, Skills, MCP servers, hooks and config files in one place. Works with Claude Code, Codex, Cursor and 18 more tools.
 
 [![version](https://img.shields.io/github/v/release/leon4z/Modus?label=version&color=blue)](https://github.com/leon4z/Modus/releases/latest)
-[![MIT license](https://img.shields.io/badge/license-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
+[![GPL-3.0 license](https://img.shields.io/badge/license-GPL--3.0-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
 ![Notarized by Apple](https://img.shields.io/badge/Apple-notarized-brightgreen)
 ![macOS 13.1+ on Apple silicon](https://img.shields.io/badge/platform-macOS%2013.1%2B%20%7C%20Apple%20silicon-lightgrey)
 
@@ -135,7 +135,7 @@ When you sync rules, Modus only updates the section it manages. It backs up exis
 Backups are in `~/.modus/backups/`. Find the file and copy it back. Deleted Skills stay in the Trash until you empty it.
 
 **When does Modus go online?**<br>
-Modus goes online to check for updates and download them. Searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories are downloaded from GitHub, plugin lists and plugins from GitHub or the company behind the agent, and installing a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation. Once a day at most, when you use Modus, it sends its version number to the Modus website, so that we can estimate how many people use it. The count is stored without your IP address or anything that identifies you, and you can turn it off in Settings → General.
+Modus goes online to check for updates and download them. Searching on the Discover page sends your search terms to skills.sh for Skills or to GitHub for MCP servers. Repositories are downloaded from GitHub, plugin lists and plugins from GitHub or the company behind the agent, and installing a plugin lets the agent download it. Modus also does so when a document you preview contains web images, or when you choose online or AI translation. Once a day at most, when you use Modus, it sends its version number to the Modus website, so that we can estimate how many people use it. The count is stored without your IP address or anything that identifies you, and you can turn it off in Settings → About.
 
 **How do I uninstall it?**<br>
 If you installed the command line tool, uninstall it in Settings → General first. Then quit Modus and move it to the Trash. Rules and Skills you already synced stay in place and keep working. To remove the rules too, open **Rules → Injection targets** before uninstalling, stop syncing and choose to remove the injected rules. Settings and backups are in `~/.modus/`, which you can delete when you no longer need them.
@@ -164,4 +164,6 @@ Thanks to the [LINUX DO](https://linux.do) community for the discussions and sup
 
 ## License
 
-[MIT](https://github.com/leon4z/Modus/blob/main/LICENSE)
+[GPL-3.0](https://github.com/leon4z/Modus/blob/main/LICENSE). Versions up to 1.0.22 were released under MIT.
+
+To use Modus code in a closed source product, [contact me](https://github.com/leon4z/Modus/issues/new/choose) for a separate license.

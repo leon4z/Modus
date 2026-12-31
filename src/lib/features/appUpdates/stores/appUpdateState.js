@@ -6,6 +6,7 @@ import {
   getAppUpdateState,
   installAppUpdate,
   restartAppForUpdate,
+  setAutoUpdateCheckEnabled,
   skipAppUpdate,
 } from "$lib/features/appUpdates/api/appUpdates.js";
 
@@ -13,6 +14,7 @@ const DEFAULT_STATE = {
   status: "idle",
   channel: "disabled",
   canCheck: false,
+  autoCheck: true,
   source: null,
   currentVersion: "0.1.0",
   availableUpdate: null,
@@ -34,6 +36,7 @@ export function normalizeAppUpdateState(raw) {
     status: String(input.status || DEFAULT_STATE.status),
     channel: String(input.channel || DEFAULT_STATE.channel),
     canCheck: input.canCheck === true && ["stable", "test"].includes(input.channel),
+    autoCheck: input.autoCheck !== false,
     availableUpdate: input.canCheck === true && ["stable", "test"].includes(input.channel)
       && input.availableUpdate?.channel === input.channel ? input.availableUpdate : null,
     lastFailureSummary: input.lastFailureSummary || null,
@@ -170,6 +173,12 @@ export async function skipAvailableAppUpdate() {
     appUpdateState.set(failed);
     return failed;
   }
+}
+
+/** @param {boolean} enabled */
+export async function changeAutoUpdateCheck(enabled) {
+  await setAutoUpdateCheckEnabled(enabled);
+  appUpdateState.update((state) => ({ ...state, autoCheck: enabled }));
 }
 
 export async function restartIntoAppUpdate() {

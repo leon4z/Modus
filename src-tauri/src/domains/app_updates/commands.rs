@@ -43,3 +43,8 @@ pub fn restart_app_for_update(
 ) -> Result<(), String> {
     restart_app_for_update_domain(app, &pending_update)
 }
+
+#[tauri::command]
+pub fn set_auto_update_check_enabled(enabled: bool) -> Result<(), String> {
+    set_auto_update_check_enabled_domain(enabled)
+}

@@ -64,6 +64,14 @@ describe("update prompt", () => {
     expect(await screen.findByText("Version 0.3.0 is available")).toBeInTheDocument();
   });
 
+  it("does not offer a version found earlier when automatic checks are off", async () => {
+    appUpdateState.set(state({ autoCheck: false }));
+    render(UpdatePrompt);
+    expect(screen.queryByRole("status")).toBeNull();
+    appUpdateState.set(state({ autoCheck: false, status: "restart_needed" }));
+    expect(await button("Restart")).toBeInTheDocument();
+  });
+
   it("reports a failed update but not a failed background check", async () => {
     render(UpdatePrompt);
     appUpdateState.set(state({ status: "failed", lastFailureSummary: "source" }));

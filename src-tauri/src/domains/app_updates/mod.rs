@@ -18,7 +18,9 @@ const STABLE_UPDATE_ENDPOINT: &str =
     "https://github.com/leon4z/Modus/releases/latest/download/latest.json";
 const TEST_UPDATE_ENDPOINT: &str =
     "https://github.com/leon4z/Modus/releases/download/modus-test/latest.json";
-const STARTUP_CHECK_INTERVAL_HOURS: i64 = 1;
+/// Once a day after a check that worked. A failed one, such as offline, is tried again after an hour.
+const STARTUP_CHECK_INTERVAL_HOURS: i64 = 24;
+const STARTUP_CHECK_RETRY_HOURS: i64 = 1;
 
 #[derive(Default)]
 pub struct PendingAppUpdate {
@@ -49,6 +51,7 @@ pub struct AppUpdateViewState {
     pub status: String,
     pub channel: String,
     pub can_check: bool,
+    pub auto_check: bool,
     pub source: Option<String>,
     pub current_version: String,
     pub available_update: Option<AppAvailableUpdate>,
@@ -217,6 +220,14 @@ pub fn skip_app_update_domain(
     ))
 }
 
+pub fn set_auto_update_check_enabled_domain(enabled: bool) -> Result<(), String> {
+    config::update_config(|config| {
+        config.auto_update_check_enabled = enabled;
+        Ok(())
+    })
+    .map(|_| ())
+}
+
 pub fn restart_app_for_update_domain(
     app: AppHandle,
     pending: &PendingAppUpdate,
@@ -242,7 +253,8 @@ async fn run_update_check(
     }
 
     let mut persisted = load_current_app_update_state(&app_version);
-    if reason == CheckReason::Startup && !startup_check_due(&persisted, Utc::now()) {
+    let enabled = config::load_config().auto_update_check_enabled;
+    if !check_allowed(reason, enabled, &persisted, Utc::now()) {
         return Ok(view_state_from_persisted("idle", &persisted, app_version));
     }
 
@@ -364,6 +376,7 @@ fn view_state_from_persisted(
         status: status.to_string(),
         channel: channel.channel,
         can_check: channel.can_check,
+        auto_check: config::load_config().auto_update_check_enabled,
         source: channel.source,
         current_version: app_version,
         available_update: persisted.available_update.clone(),
@@ -486,15 +499,25 @@ fn clear_pending_update(pending_update: &State<'_, PendingAppUpdate>) -> Result<
     replace_pending_update(pending_update, None)
 }
 
+fn check_allowed(
+    reason: CheckReason,
+    auto_check_enabled: bool,
+    state: &AppUpdateState,
+    now: DateTime<Utc>,
+) -> bool {
+    reason == CheckReason::Manual || (auto_check_enabled && startup_check_due(state, now))
+}
+
 fn startup_check_due(state: &AppUpdateState, now: DateTime<Utc>) -> bool {
-    let Some(last) = state.last_startup_check_at.as_deref() else {
-        return true;
+    let passed = |last: &Option<String>, hours| {
+        last.as_deref()
+            .and_then(|last| DateTime::parse_from_rfc3339(last).ok())
+            .map_or(true, |last| {
+                now.signed_duration_since(last.with_timezone(&Utc)) >= Duration::hours(hours)
+            })
     };
-    let Ok(last) = DateTime::parse_from_rfc3339(last) else {
-        return true;
-    };
-    now.signed_duration_since(last.with_timezone(&Utc))
-        >= Duration::hours(STARTUP_CHECK_INTERVAL_HOURS)
+    passed(&state.last_startup_check_at, STARTUP_CHECK_RETRY_HOURS)
+        && passed(&state.last_successful_check_at, STARTUP_CHECK_INTERVAL_HOURS)
 }
 
 fn write_update_failure(action: &str, error: &str) -> Result<(), String> {
@@ -605,6 +628,30 @@ mod tests {
 
         state.last_startup_check_at = Some("not-a-date".to_string());
         assert!(startup_check_due(&state, now));
+    }
+
+    #[test]
+    fn a_successful_check_is_enough_for_a_day() {
+        let now = Utc::now();
+        let ago = |hours| Some((now - Duration::hours(hours)).to_rfc3339());
+        let state = |startup, successful| AppUpdateState {
+            last_startup_check_at: ago(startup),
+            last_successful_check_at: ago(successful),
+            ..AppUpdateState::default()
+        };
+        assert!(!startup_check_due(&state(23, 23), now));
+        assert!(startup_check_due(&state(24, 24), now));
+        assert!(!startup_check_due(&state(0, 30), now));
+        assert!(startup_check_due(&state(1, 30), now));
+    }
+
+    #[test]
+    fn turning_automatic_checks_off_leaves_manual_checks() {
+        let state = AppUpdateState::default();
+        let now = Utc::now();
+        assert!(check_allowed(CheckReason::Startup, true, &state, now));
+        assert!(!check_allowed(CheckReason::Startup, false, &state, now));
+        assert!(check_allowed(CheckReason::Manual, false, &state, now));
     }
 
     #[test]

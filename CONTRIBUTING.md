@@ -2,6 +2,15 @@
 
 To report a problem or suggest a feature, [open an issue](https://github.com/leon4z/Modus/issues/new/choose). Please discuss larger changes there before you start.
 
+## License of contributions
+
+Modus is released under [GPL-3.0](LICENSE). By submitting a contribution, you confirm that you have the right to submit it, and you agree that:
+
+- your contribution is released under GPL-3.0; and
+- Leon (leon4z), who maintains Modus, may also license it under other terms, including commercial and closed source licenses.
+
+You keep the copyright to your contribution.
+
 ## Requirements
 
 - Node.js 18 or newer

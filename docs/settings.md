@@ -10,7 +10,7 @@ The module is where the user changes how Modus behaves. It keeps app preferences
 
 - Changes language preference.
 - Changes theme preference.
-- Turns the daily usage count on or off.
+- Turns sending basic usage information on or off in About.
 - Installs the [`modus` command](./command-line.md) together with a Skill that tells agents how to use it.
 - Checks whether English and Simplified Chinese are ready for offline Markdown translation.
 - Enables or disables tools for Modus management.
@@ -72,15 +72,17 @@ If Modus closes or fails unexpectedly, the log notes the kind of error and where
 
 If the settings file of Modus is damaged, Modus copies it to `~/.modus/backups/` before writing a new one, and shows where the copy is.
 
-## Usage Count
+## Help Improve Modus
 
 When you open Modus or return to its window, it sends its version number to the Modus website, at most once a day. Nothing else is in the message: no device ID, no list of your agents, no file names. The website keeps only how many times each version was counted per day, without IP addresses.
 
-This is on by default. Turn off **Send a usage count** in Settings → **General** to stop it.
+This is on by default. Turn off **Help Improve Modus** in Settings → **About** to stop it.
 
 ## Updates
 
 The **About** tab shows the version and checks for updates. **What's New** opens the release notes. When an update is detected, Modus can show an available update state and guide the user through install or restart actions.
+
+Modus checks by itself once a day. Turn off **Check for Updates Automatically** to check only when you select **Check for Updates**.
 
 ## Scope
 

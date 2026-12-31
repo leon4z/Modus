@@ -20,12 +20,13 @@
 
   let version = $derived($appUpdateState.availableUpdate?.version || "");
   let stage = $derived.by(() => {
-    const { canCheck, status } = $appUpdateState;
+    const { autoCheck, canCheck, status } = $appUpdateState;
     if (!canCheck) return "";
     if (status === "downloading" || status === "installing") return "progress";
     if (status === "restart_needed") return "ready";
     if (status === "failed") return started ? "failed" : "";
-    return version && status !== "skipped" ? "offer" : "";
+    // Without automatic checks, a version found earlier only shows in the sidebar and Settings.
+    return autoCheck && version && status !== "skipped" ? "offer" : "";
   });
   let key = $derived(`${stage}:${version}`);
 

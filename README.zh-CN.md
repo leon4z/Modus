@@ -9,7 +9,7 @@
 规则、技能、MCP、Hooks、配置文件，一个地方管清楚。支持 Claude Code、Codex、Cursor 等 21 个工具。
 
 [![版本](https://img.shields.io/github/v/release/leon4z/Modus?label=%E7%89%88%E6%9C%AC&color=blue)](https://github.com/leon4z/Modus/releases/latest)
-[![MIT 许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
+[![GPL-3.0 许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-orange)](https://github.com/leon4z/Modus/blob/main/LICENSE)
 ![已通过 Apple 公证](https://img.shields.io/badge/Apple-%E5%B7%B2%E5%85%AC%E8%AF%81-brightgreen)
 ![Apple 芯片，macOS 13.1 或更高版本](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%2013.1%2B%20%7C%20Apple%20%E8%8A%AF%E7%89%87-lightgrey)
 
@@ -135,7 +135,7 @@
 备份在 `~/.modus/backups/`，找到对应文件复制回原处即可。删除的技能在废纸篓里，清空前都能恢复。
 
 **Modus 什么时候会联网？**<br>
-检查和下载更新时会联网。在“发现”页搜索时，技能的搜索词会发送给 skills.sh，MCP 的搜索词会发送给 GitHub。仓库从 GitHub 下载，插件列表和插件内容从 GitHub 或智能体的开发公司下载，安装插件时由智能体自己下载。预览的文档里有网络图片，或者你选用在线翻译、AI 翻译时，也会联网。使用 Modus 时，每天最多向官网发送一次版本号，用来估算有多少人在用。计数里不保存 IP，也没有能认出你的信息，可以在“设置 → 通用”里关闭。
+检查和下载更新时会联网。在“发现”页搜索时，技能的搜索词会发送给 skills.sh，MCP 的搜索词会发送给 GitHub。仓库从 GitHub 下载，插件列表和插件内容从 GitHub 或智能体的开发公司下载，安装插件时由智能体自己下载。预览的文档里有网络图片，或者你选用在线翻译、AI 翻译时，也会联网。使用 Modus 时，每天最多向官网发送一次版本号，用来估算有多少人在用。计数里不保存 IP，也没有能认出你的信息，可以在“设置 → 关于”里关闭。
 
 **怎么卸载？**<br>
 装过命令行工具的，先在“设置 → 通用”里卸载它。然后退出 Modus，移到废纸篓即可。已经同步到各工具的规则和技能会留在原处，继续有效。想一并移除规则，请在卸载前打开“规则 → 注入目标”，停止同步并选择移除已注入的规则。设置和备份在 `~/.modus/`，不再需要时可以自行删除。
@@ -164,4 +164,6 @@
 
 ## 许可证
 
-[MIT](https://github.com/leon4z/Modus/blob/main/LICENSE)
+[GPL-3.0](https://github.com/leon4z/Modus/blob/main/LICENSE)。1.0.22 及更早的版本以 MIT 发布。
+
+想把 Modus 的代码用在闭源产品里，请先[联系我](https://github.com/leon4z/Modus/issues/new/choose)取得单独授权。

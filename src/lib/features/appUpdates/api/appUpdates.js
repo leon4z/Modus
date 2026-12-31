@@ -27,6 +27,11 @@ export async function skipAppUpdate() {
   return invoke("skip_app_update");
 }
 
+/** @param {boolean} enabled */
+export async function setAutoUpdateCheckEnabled(enabled) {
+  return invoke("set_auto_update_check_enabled", { enabled });
+}
+
 export async function restartAppForUpdate() {
   return invoke("restart_app_for_update");
 }

@@ -631,6 +631,12 @@
     await saveSettings();
   }
 
+  /** @param {unknown} error */
+  function showNotSaved(error) {
+    settingsMsg = $t("settings.not_saved", { err: error });
+    setTimeout(() => (settingsMsg = ""), 4000);
+  }
+
   /** @param {HTMLInputElement} input */
   async function changeUsageCount(input) {
     const enabled = input.checked;
@@ -642,8 +648,7 @@
     } catch (/** @type {any} */ error) {
       input.checked = !enabled;
       logSettingsEvent({ action: "settings_usage_count_update", result: "failed", error });
-      settingsMsg = $t("settings.usage_count.failed", { err: error });
-      setTimeout(() => (settingsMsg = ""), 4000);
+      showNotSaved(error);
     } finally {
       usageCountSaving = false;
     }
@@ -1495,29 +1500,6 @@
             <div class="settings-divider"></div>
           {/if}
 
-          <div class="settings-list-row">
-            <div class="settings-row-left">
-              <div class="settings-icon"><ChartNoAxesColumn size={18} /></div>
-              <div class="settings-info">
-                <div class="settings-title">{$t("settings.title.usage_count")}</div>
-                <div class="settings-desc">{$t("settings.desc.usage_count")}</div>
-              </div>
-            </div>
-            <div class="settings-row-right">
-              <label class="st-toggle">
-                <input
-                  type="checkbox"
-                  checked={usageCountEnabled === true}
-                  aria-label={$t("settings.title.usage_count")}
-                  disabled={usageCountEnabled === null || usageCountSaving}
-                  onchange={(event) => changeUsageCount(/** @type {HTMLInputElement} */ (event.currentTarget))}
-                />
-                <span class="st-toggle-slider"></span>
-              </label>
-            </div>
-          </div>
-          <div class="settings-divider"></div>
-
           <div class="settings-list-row settings-list-row--translation">
             <div class="settings-translation-header">
               <div class="settings-row-left">
@@ -1717,7 +1699,31 @@
       </div>
     {:else if $activeSettingsTab === "about"}
       <div class="st-section">
-        <AboutCard {runtimeInfo} ready={runtimeInfoReady} failed={runtimeInfoLoadFailed} onOpenPage={openProjectPage} />
+        <AboutCard {runtimeInfo} ready={runtimeInfoReady} failed={runtimeInfoLoadFailed} onOpenPage={openProjectPage} onSaveFailed={showNotSaved} />
+        <h3 class="settings-group-title">{$t("settings.privacy")}</h3>
+        <div class="settings-group-card">
+          <div class="settings-list-row">
+            <div class="settings-row-left">
+              <div class="settings-icon"><ChartNoAxesColumn size={18} /></div>
+              <div class="settings-info">
+                <div class="settings-title">{$t("settings.title.usage_count")}</div>
+                <div class="settings-desc">{$t("settings.desc.usage_count")}</div>
+              </div>
+            </div>
+            <div class="settings-row-right">
+              <label class="st-toggle">
+                <input
+                  type="checkbox"
+                  checked={usageCountEnabled === true}
+                  aria-label={$t("settings.title.usage_count")}
+                  disabled={usageCountEnabled === null || usageCountSaving}
+                  onchange={(event) => changeUsageCount(/** @type {HTMLInputElement} */ (event.currentTarget))}
+                />
+                <span class="st-toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
         <h3 class="settings-group-title">{$t("settings.troubleshooting")}</h3>
         <div class="settings-group-card">
           <div class="settings-list-row">
@@ -2095,17 +2101,8 @@
 <ConfirmDialog bind:this={confirmDialog} />
 
 <style>
-  .settings-group-card { background: var(--bg-group); border-radius: var(--radius-panel); overflow: hidden; display: flex; flex-direction: column; }
-  .settings-group-title { margin: 22px 2px 8px; font-size: 13px; font-weight: 600; }
-  .settings-list-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; }
   .settings-list-row--translation { flex-direction: column; align-items: stretch; gap: 12px; }
   .settings-translation-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
-  .settings-row-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .settings-icon { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; font-size: 15px; background: var(--bg-hover); border-radius: 8px; flex-shrink: 0; }
-  .settings-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .settings-title { font-size: 13px; font-weight: 500; color: var(--color-text-main); }
-  .settings-desc { font-size: 11px; color: var(--color-text-muted); }
-  .settings-row-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .settings-row-right--translation { width: 100%; justify-content: flex-start; padding-left: 44px; box-sizing: border-box; }
   .settings-translation-grid { display: flex; flex-direction: column; gap: 10px; width: min(100%, 640px); }
   .settings-translation-field { min-width: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; }
@@ -2124,7 +2121,6 @@
   .settings-translation-provider-control .segmented-btn { flex: 1 1 0; min-width: 0; min-height: 0; height: 100%; padding: 0 8px; }
   .settings-translation-message { margin-top: 2px; color: var(--accent); font-size: 11px; line-height: 1.45; }
   .settings-switch { display: inline-flex; align-items: center; gap: 8px; color: var(--color-text-muted); font-size: 11px; white-space: nowrap; cursor: pointer; }
-  .settings-divider { height: 1px; background: var(--border-color); margin: 0 16px; }
   .inject-msg { font-size: 11px; color: var(--accent); padding: 6px 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; margin-bottom: 10px; }
   .settings-log-scroll { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .settings-log-viewer-wrap { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -2167,12 +2163,6 @@
     min-height: var(--control-height);
     transition: none;
   }
-  .st-toggle { position: relative; display: inline-block; width: 36px; height: 16px; cursor: pointer; }
-  .st-toggle input { opacity: 0; width: 0; height: 0; }
-  .st-toggle-slider { position: absolute; inset: 0; background: var(--switch-off); border-radius: 999px; transition: background 0.25s; }
-  .st-toggle-slider::before { content: ""; position: absolute; width: 22px; height: 13px; left: 1.5px; top: 1.5px; background: #fff; border-radius: 999px; transition: transform 0.25s; }
-  .st-toggle input:checked + .st-toggle-slider { background: var(--accent); }
-  .st-toggle input:checked + .st-toggle-slider::before { transform: translateX(11px); }
 
   .st-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 0; padding: 4px 0 10px; }
   .st-field-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 22px; }

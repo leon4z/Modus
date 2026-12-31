@@ -61,6 +61,9 @@ pub struct AppConfig {
     /// Off only when the user turned it off.
     #[serde(default = "enabled_by_default")]
     pub usage_count_enabled: bool,
+    /// Kept apart from `app_update_state`, which a running check writes back as a whole.
+    #[serde(default = "enabled_by_default")]
+    pub auto_update_check_enabled: bool,
 }
 
 fn enabled_by_default() -> bool {
@@ -422,6 +425,7 @@ pub fn default_config() -> AppConfig {
         app_update_state: AppUpdateState::default(),
         translation_provider: TranslationProviderConfig::default(),
         usage_count_enabled: true,
+        auto_update_check_enabled: true,
     }
 }
 
@@ -803,6 +807,16 @@ mod tests {
         assert!(old.usage_count_enabled);
         let off: AppConfig = serde_json::from_str(r#"{"usage_count_enabled":false}"#).unwrap();
         assert!(!off.usage_count_enabled);
+    }
+
+    #[test]
+    fn automatic_update_checks_are_on_until_turned_off() {
+        assert!(default_config().auto_update_check_enabled);
+        let old: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(old.auto_update_check_enabled);
+        let off: AppConfig =
+            serde_json::from_str(r#"{"auto_update_check_enabled":false}"#).unwrap();
+        assert!(!off.auto_update_check_enabled);
     }
 
     #[test]

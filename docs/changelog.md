@@ -2,6 +2,13 @@
 
 [简体中文](./changelog.zh-CN.md)
 
+## 1.0.23 - 2026-12-31
+
+- Modus is now licensed under GPL-3.0 instead of MIT. You can still use, change and share it for free. If you share a changed version, you must offer its source code under the same license. Versions up to 1.0.22 stay under MIT.
+- You can turn off automatic update checks in Settings → **About**. Modus then checks only when you select **Check for Updates**. They are on by default, and now run once a day instead of once an hour.
+- The **About** tab is easier to scan. Updates, links, privacy and troubleshooting have their own sections, and each link shows where it leads.
+- The switch for the usage count moved to Settings → **About** and is now called **Help Improve Modus**. What is sent has not changed: only the version number. If you had turned it off, it stays off.
+
 ## 1.0.22 - 2026-12-30
 
 - New `modus` command, so that your agents can tidy up for you. Select **Install** next to **Command line tool** in Settings → **General**. This adds the command and a small Skill that tells agents how to use it. Then ask an agent, for example, "Use Modus to check what is wrong with my Skills."

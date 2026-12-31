@@ -8,6 +8,7 @@ const apiMocks = vi.hoisted(() => ({
   installAppUpdate: vi.fn(),
   restartAppForUpdate: vi.fn(),
   skipAppUpdate: vi.fn(),
+  setAutoUpdateCheckEnabled: vi.fn(),
 }));
 
 vi.mock("$lib/features/appUpdates/api/appUpdates.js", () => apiMocks);
@@ -15,6 +16,7 @@ vi.mock("$lib/features/appUpdates/api/appUpdates.js", () => apiMocks);
 import {
   appUpdateAvailable,
   appUpdateState,
+  changeAutoUpdateCheck,
   installAvailableAppUpdate,
   loadAppUpdateState,
   normalizeAppUpdateState,
@@ -47,6 +49,14 @@ describe("app update state store", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     appUpdateState.set(state());
+  });
+
+  it("changes automatic checks only once saved", async () => {
+    apiMocks.setAutoUpdateCheckEnabled.mockRejectedValueOnce("disk full");
+    await expect(changeAutoUpdateCheck(false)).rejects.toBe("disk full");
+    expect(get(appUpdateState).autoCheck).toBe(true);
+    await changeAutoUpdateCheck(false);
+    expect(get(appUpdateState).autoCheck).toBe(false);
   });
 
   it("hides cross-channel candidates and rejects disabled actions", async () => {

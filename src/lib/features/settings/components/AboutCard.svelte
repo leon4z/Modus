@@ -1,11 +1,14 @@
 <script>
   // Purpose: Say which Modus this is, keep it up to date, and lead to its pages on the web.
+  import { ArrowUpRight, Clock, Globe, MessageSquare, RefreshCw, Scale, Tag } from "lucide-svelte";
+  import GitHubMark from "./GitHubMark.svelte";
   import icon from "../../../../../docs/assets/icon.png";
   import devIcon from "../../../../../src-tauri/icons/dev-dock.png";
   import previewIcon from "../../../../../src-tauri/icons/preview-dock.png";
   import {
     appUpdateFailureKey,
     appUpdateState,
+    changeAutoUpdateCheck,
     restartIntoAppUpdate,
     runAppUpdateCheck,
     skipAvailableAppUpdate,
@@ -13,8 +16,9 @@
   } from "$lib/features/appUpdates/index.js";
   import { applicationName, locale, t } from "$lib/shared/i18n/index.js";
 
-  /** @type {{ runtimeInfo: any, ready: boolean, failed: boolean, onOpenPage: (url: string, action: string) => void }} */
-  let { runtimeInfo, ready, failed, onOpenPage } = $props();
+  /** @type {{ runtimeInfo: any, ready: boolean, failed: boolean, onOpenPage: (url: string, action: string) => void, onSaveFailed: (error: unknown) => void }} */
+  let { runtimeInfo, ready, failed, onOpenPage, onSaveFailed } = $props();
+  let autoCheckSaving = $state(false);
 
   const GITHUB = "https://github.com/leon4z/Modus";
   const FEEDBACK = `${GITHUB}/issues/new/choose`;
@@ -35,6 +39,14 @@
   // All test versions share one page, which describes the newest.
   let version = $derived(String($appUpdateState.currentVersion || ""));
   let notesUrl = $derived(`${GITHUB}/releases${!version ? "" : version.includes("-test.") ? "/tag/modus-test" : `/tag/${appUpdateVersionLabel()}`}`);
+
+  let links = $derived([
+    { icon: Tag, title: $t("settings.about.notes"), target: version ? appUpdateVersionLabel() : "GitHub Releases", url: notesUrl, action: "settings_release_notes_open" },
+    { icon: Globe, title: $t("settings.about.website"), target: "modus.byleon.app", url: $locale === "zh" ? `${WEBSITE}zh/` : WEBSITE, action: "settings_website_open" },
+    { icon: MessageSquare, title: $t("settings.action.feedback"), target: "GitHub Issues", url: FEEDBACK, action: "settings_feedback_open" },
+    { icon: GitHubMark, title: "GitHub", target: "leon4z/Modus", url: GITHUB, action: "settings_project_github_open" },
+    { icon: Scale, title: $t("settings.about.license"), target: "GPL-3.0", url: `${GITHUB}/blob/main/LICENSE`, action: "settings_license_open" },
+  ]);
 
   function isFrontendDevBuild() {
     return Boolean(import.meta.env?.DEV);
@@ -103,54 +115,112 @@
     if (!updateEligible || appUpdateBusy) return;
     await runAppUpdateCheck("manual");
   }
+
+  /** @param {HTMLInputElement} input */
+  async function changeAutoCheck(input) {
+    const enabled = input.checked;
+    autoCheckSaving = true;
+    try {
+      await changeAutoUpdateCheck(enabled);
+    } catch (error) {
+      input.checked = !enabled;
+      onSaveFailed(error);
+    } finally {
+      autoCheckSaving = false;
+    }
+  }
 </script>
 
-<section class="about" aria-label={$t("settings.tab.about")}>
-  <img src={editionIcon || icon} class:full={!editionIcon} width="72" height="72" alt="" />
-  <div class="info">
-    <div class="name">
-      <h3>{applicationName()}</h3>
-      {#if showRuntimeMarker || showRuntimeDiagnostic}<span class="settings-runtime-badge">{runtimeMarkerLabel()}</span>{/if}
-    </div>
-    <div class="version">{appUpdateVersionLabel()} · {$t("settings.about.license")}</div>
-    <p>{$t("settings.about.tagline")}</p>
-    {#if showRuntimeMarker || showRuntimeDiagnostic}
-      <div class="settings-runtime-desc" data-testid="settings-runtime-marker">{runtimeMarkerDescription()}</div>
-    {/if}
-    {#if appUpdateStatusText()}
-      <div class={`settings-update-status settings-update-status--${appUpdateStatusTone()}`} data-testid="settings-update-status">{appUpdateStatusText()}</div>
-    {/if}
-    <div class="links">
-      <button type="button" class="settings-action-btn" onclick={() => onOpenPage(notesUrl, "settings_release_notes_open")}>{$t("settings.about.notes")}</button>
-      <button type="button" class="settings-action-btn" onclick={() => onOpenPage($locale === "zh" ? `${WEBSITE}zh/` : WEBSITE, "settings_website_open")}>{$t("settings.about.website")}</button>
-      <button type="button" class="settings-action-btn" onclick={() => onOpenPage(FEEDBACK, "settings_feedback_open")}>{$t("settings.action.feedback")}</button>
-      <button type="button" class="settings-action-btn" onclick={() => onOpenPage(GITHUB, "settings_project_github_open")}>{$t("settings.about.star")}</button>
+<section aria-label={$t("settings.tab.about")}>
+  <div class="settings-group-card identity">
+    <img src={editionIcon || icon} class:full={!editionIcon} width="72" height="72" alt="" />
+    <div class="info">
+      <div class="name">
+        <h3>{applicationName()}</h3>
+        {#if showRuntimeMarker || showRuntimeDiagnostic}<span class="settings-runtime-badge">{runtimeMarkerLabel()}</span>{/if}
+      </div>
+      <div class="version">{appUpdateVersionLabel()}</div>
+      <p>{$t("settings.about.tagline")}</p>
+      {#if showRuntimeMarker || showRuntimeDiagnostic}
+        <div class="settings-runtime-desc" data-testid="settings-runtime-marker">{runtimeMarkerDescription()}</div>
+      {/if}
     </div>
   </div>
-  <div class="updates">
-    {#if showInstallUpdateAction}<button type="button" class="settings-action-btn" onclick={skipAvailableAppUpdate}>{$t("settings.update.skip")}</button>{/if}
-    <button type="button" class="settings-action-btn" disabled={!updateEligible || appUpdateBusy} onclick={checkForUpdate}>
-      {$t($appUpdateState.status === "checking" ? "settings.update.checking" : "settings.action.check_update")}
-    </button>
-    {#if showInstallUpdateAction}<button type="button" class="settings-action-btn primary" onclick={updateAndRestart}>{$t("settings.update.install")}</button>{/if}
-    {#if showRestartUpdateAction}<button type="button" class="settings-action-btn primary" onclick={restartIntoAppUpdate}>{$t("settings.update.restart")}</button>{/if}
+
+  <h3 class="settings-group-title">{$t("settings.about.updates")}</h3>
+  <div class="settings-group-card">
+    <div class="settings-list-row updates">
+      <div class="settings-row-left">
+        <div class="settings-icon"><Clock size={18} /></div>
+        <div class="settings-info">
+          <div class="settings-title">{$t("settings.about.auto_check")}</div>
+          <div class="settings-desc">{$t("settings.about.auto_check_desc")}</div>
+        </div>
+      </div>
+      <div class="settings-row-right">
+        <label class="st-toggle">
+          <input
+            type="checkbox"
+            checked={$appUpdateState.autoCheck}
+            aria-label={$t("settings.about.auto_check")}
+            disabled={!updateEligible || autoCheckSaving}
+            onchange={(event) => changeAutoCheck(/** @type {HTMLInputElement} */ (event.currentTarget))}
+          />
+          <span class="st-toggle-slider"></span>
+        </label>
+      </div>
+    </div>
+    <div class="settings-divider"></div>
+    <div class="settings-list-row updates">
+      <div class="settings-row-left">
+        <div class="settings-icon"><RefreshCw size={18} /></div>
+        <div class="settings-info">
+          <div class="settings-title">{$t("settings.about.software_update")}</div>
+          {#if appUpdateStatusText()}
+            <div class={`settings-desc settings-update-status settings-update-status--${appUpdateStatusTone()}`} data-testid="settings-update-status">{appUpdateStatusText()}</div>
+          {/if}
+        </div>
+      </div>
+      <div class="settings-row-right">
+        {#if showInstallUpdateAction}<button type="button" class="settings-action-btn" onclick={skipAvailableAppUpdate}>{$t("settings.update.skip")}</button>{/if}
+        <button type="button" class="settings-action-btn" disabled={!updateEligible || appUpdateBusy} onclick={checkForUpdate}>
+          {$t($appUpdateState.status === "checking" ? "settings.update.checking" : "settings.action.check_update")}
+        </button>
+        {#if showInstallUpdateAction}<button type="button" class="settings-action-btn primary" onclick={updateAndRestart}>{$t("settings.update.install")}</button>{/if}
+        {#if showRestartUpdateAction}<button type="button" class="settings-action-btn primary" onclick={restartIntoAppUpdate}>{$t("settings.update.restart")}</button>{/if}
+      </div>
+    </div>
+  </div>
+
+  <h3 class="settings-group-title">{$t("settings.about.links")}</h3>
+  <div class="settings-group-card">
+    {#each links as link, index (link.action)}
+      {#if index > 0}<div class="settings-divider"></div>{/if}
+      <button type="button" class="settings-list-row link" aria-label={link.title} onclick={() => onOpenPage(link.url, link.action)}>
+        <span class="settings-row-left"><span class="settings-icon"><link.icon size={18} /></span><span class="settings-title">{link.title}</span></span>
+        <span class="target">{link.target}<ArrowUpRight size={14} aria-hidden="true" /></span>
+      </button>
+    {/each}
   </div>
 </section>
 
 <style>
-  .about { display: flex; align-items: flex-start; gap: 14px; padding: 16px; border-radius: var(--radius-panel); background: var(--bg-group); }
+  .identity { flex-direction: row; align-items: center; gap: 14px; padding: 16px; }
   img { flex: none; }
   img.full { box-sizing: border-box; padding: 7px; }
-  .info { display: flex; flex-direction: column; flex: 1; gap: 4px; min-width: 0; padding-top: 6px; }
+  .info { display: flex; flex-direction: column; flex: 1; gap: 4px; min-width: 0; }
   .name { display: flex; align-items: center; gap: 8px; }
-  h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .name h3 { margin: 0; font-size: 15px; font-weight: 600; }
   .version { font-size: 12px; color: var(--color-text-muted); }
-  p { margin: 6px 0 0; font-size: 13px; line-height: 1.5; font-weight: 500; }
-  .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  .updates { display: flex; flex: none; gap: 8px; }
+  p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
+  .updates { gap: 16px; }
+  .link { width: 100%; padding-block: 8px; gap: 16px; border: 0; background: none; color: var(--color-text-main); font: inherit; text-align: left; cursor: pointer; }
+  .link:hover { background: var(--bg-hover); }
+  .link:focus-visible { outline-offset: -2px; border-radius: var(--radius-panel); }
+  .target { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-text-muted); }
   .settings-runtime-badge { max-width: 140px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .settings-runtime-desc { color: var(--color-text-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
-  .settings-update-status { max-width: 560px; color: var(--color-text-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+  .settings-update-status { line-height: 1.45; overflow-wrap: anywhere; }
   .settings-update-status--available { color: var(--color-warning); }
   .settings-update-status--failed { color: var(--color-danger); }
   .settings-update-status--restart { color: var(--color-success); }

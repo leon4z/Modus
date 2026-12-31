@@ -358,6 +358,35 @@ describe("AppShell primary navigation", () => {
     expect(appUpdateMocks.runAppUpdateCheck).toHaveBeenCalledTimes(1);
   });
 
+  it("waits a day after a successful automatic check", async () => {
+    vi.useFakeTimers();
+    const last = "2026-06-08T00:00:00.000Z";
+    vi.setSystemTime(new Date("2026-06-08T02:00:00.000Z"));
+    appUpdateState.set(defaultAppUpdateState({ lastStartupCheckAt: last, lastSuccessfulCheckAt: last }));
+
+    render(AppShell);
+
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(21 * 60 * 60 * 1000);
+    expect(appUpdateMocks.runAppUpdateCheck).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(75 * 60 * 1000);
+    expect(appUpdateMocks.runAppUpdateCheck).toHaveBeenCalledWith("startup");
+  });
+
+  it("does not check for app updates by itself when automatic checks are off", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    appUpdateState.set(defaultAppUpdateState({ autoCheck: false }));
+
+    render(AppShell);
+
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    window.dispatchEvent(new Event("focus"));
+    await flushMicrotasks();
+    expect(appUpdateMocks.runAppUpdateCheck).not.toHaveBeenCalled();
+  });
+
   it("does not run automatic app update checks before onboarding completes", async () => {
     vi.useFakeTimers();
     settingsMocks.isInitialized.mockResolvedValue(false);
