@@ -139,18 +139,6 @@ export function getRuleTargetIds(rule, allToolIds) {
 
 /**
  * @param {any[]} rules
- * @param {string[]} allToolIds
- */
-export function getMergedRuleTargetIds(rules, allToolIds) {
-  const ids = new Set();
-  for (const rule of rules) {
-    for (const id of getRuleTargetIds(rule, allToolIds)) ids.add(id);
-  }
-  return Array.from(ids);
-}
-
-/**
- * @param {any[]} rules
  * @param {any} baselines
  * @param {string[]} [allToolIds]
  */
@@ -195,24 +183,6 @@ export function getStoredOrCurrentPendingTargetIds(ruleId, rule, baselines, allT
 }
 
 /**
- * @param {any} baselines
- * @param {string} ruleId
- * @param {string[]} targetIds
- */
-export function markCustomRulePendingTargetsState(baselines, ruleId, targetIds) {
-  const normalized = normalizeDefaultRuleBaselines(baselines);
-  const existing = normalized.custom_rule_pending_targets?.[ruleId] || [];
-  return {
-    common_rule: normalized.common_rule,
-    custom_rules: normalized.custom_rules,
-    custom_rule_pending_targets: {
-      ...normalized.custom_rule_pending_targets,
-      [ruleId]: [...new Set([...existing, ...targetIds.map(String)])],
-    },
-  };
-}
-
-/**
  * @param {any[]} rules
  * @param {any} baselines
  * @param {{ includeCommon?: boolean, includeCustom?: boolean }} options
@@ -225,28 +195,6 @@ export function persistInjectedBaselinesState(rules, baselines, options) {
     custom_rules: options.includeCustom ? next.custom_rules : normalized.custom_rules,
     custom_rule_pending_targets: options.includeCustom ? {} : normalized.custom_rule_pending_targets,
   };
-}
-
-/**
- * @param {any[]} rules
- * @param {any} baselines
- * @param {string[]} allToolIds
- */
-export function getCurrentCustomPendingTargetIds(rules, baselines, allToolIds) {
-  const normalized = normalizeDefaultRuleBaselines(baselines);
-  const pendingIds = new Set(getCustomPendingRuleIds(rules, normalized, allToolIds));
-  const byId = new Map(
-    rules
-      .filter((rule) => rule.id !== "common_rule")
-      .map((rule) => [rule.id, rule]),
-  );
-  const ids = new Set();
-  for (const id of pendingIds) {
-    const rule = byId.get(id);
-    const targetIds = getStoredOrCurrentPendingTargetIds(id, rule, normalized, allToolIds);
-    for (const toolId of targetIds) ids.add(toolId);
-  }
-  return Array.from(ids);
 }
 
 /**

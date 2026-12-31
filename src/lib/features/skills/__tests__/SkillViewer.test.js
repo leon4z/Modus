@@ -274,12 +274,12 @@ describe("SkillViewer local-source behavior", () => {
     render(SkillViewer, { props: { skill: createSkill(), initialTab: "content" } });
     await fireEvent.click(await screen.findByRole("button", {name: "译为中文"}));
     expect(apiMocks.translateMarkdown).toHaveBeenCalledWith("# Demo", "zh-CN", "system");
-    const busy = await screen.findByRole("button", {name: "翻译中..."});
+    const busy = await screen.findByRole("button", {name: "翻译中…"});
     expect(busy).toBeDisabled();
     expect(busy).toHaveAttribute("aria-busy", "true");
     expect(busy).toHaveClass("translation-toolbar-btn--busy");
     translationProviderState.set({enabled: false, mode: "system"});
-    await waitFor(() => expect(screen.queryByText("翻译中...")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("翻译中…")).not.toBeInTheDocument());
     response.resolve({content: "错误的旧回复", targetLanguage: "zh-CN"});
     await response.promise;
     expect(screen.queryByText("返回原文")).not.toBeInTheDocument();

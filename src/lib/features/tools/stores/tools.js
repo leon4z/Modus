@@ -12,7 +12,7 @@ export const activeToolId = writable(null);
 export const activeView = writable("dashboard");
 /** @type {import('svelte/store').Writable<string | null>} */
 export const pendingSubTab = writable(null); // set to "tool" when navigating from dashboard with toolId
-/** @type {import('svelte/store').Writable<"global" | "custom" | "tool">} */
+/** @type {import('svelte/store').Writable<"global" | "tool">} */
 export const activeRulesTab = writable("global");
 /** @type {import('svelte/store').Writable<string[]>} */
 export const managedToolIds = writable([]); // tool IDs user chose to manage

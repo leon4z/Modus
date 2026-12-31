@@ -115,10 +115,6 @@ vi.mock("$lib/features/settings/components/SettingsModule.svelte", async () => {
   const mod = await import("../../../test/stubs/EmptyStub.svelte");
   return { default: mod.default };
 });
-vi.mock("$lib/dev/components/DesignPreview.svelte", async () => {
-  const mod = await import("../../../test/stubs/EmptyStub.svelte");
-  return { default: mod.default };
-});
 vi.mock("$lib/shared/components/ConfirmDialog.svelte", async () => {
   const mod = await import("../../../test/stubs/EmptyStub.svelte");
   return { default: mod.default };

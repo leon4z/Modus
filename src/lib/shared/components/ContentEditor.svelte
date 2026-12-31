@@ -54,7 +54,7 @@
     editLabel = "Edit",
     cancelLabel = "Cancel",
     saveLabel = "Save",
-    savingLabel = "Saving...",
+    savingLabel = "Saving…",
     unsavedLabel = "Unsaved changes",
     saving = false,
     showActions = true,

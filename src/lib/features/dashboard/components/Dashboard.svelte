@@ -201,9 +201,9 @@
 
   .agents-title { margin: 0 2px 8px; font-size: 13px; font-weight: 600; }
   .agents-title span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
-  .no-tools-tip { text-align: center; padding: 60px 24px; font-size: 13px; color: var(--color-text-muted); opacity: 0.7; }
+  .no-tools-tip { text-align: center; padding: 60px 24px; font-size: 13px; color: var(--color-text-muted); }
 
-  .loading { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.6; font-size: 13px; animation: appear 0.2s 0.3s both; }
+  .loading { text-align: center; padding: 60px; color: var(--color-text-muted); font-size: 13px; animation: appear 0.2s 0.3s both; }
   /* Loading usually takes less time than it takes to read the word. */
   @keyframes appear { from { opacity: 0; } }
 

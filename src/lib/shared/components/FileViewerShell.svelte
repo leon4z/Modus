@@ -391,7 +391,6 @@
     white-space: nowrap;
     font-size: 11px;
     color: var(--color-text-muted);
-    opacity: 0.82;
   }
   .file-viewer-subtitle.mono {
     font-family: var(--font-mono);

@@ -844,7 +844,7 @@ describe("SettingsModule", () => {
     await fireEvent.click(section.getByRole("button", { name: "Save and test" }));
 
     await waitFor(() => {
-      expect(rowElement.querySelector(".settings-translation-message")?.textContent).toBe("Testing...");
+      expect(rowElement.querySelector(".settings-translation-message")?.textContent).toBe("Testing…");
     });
     await waitFor(() => {
       expect(apiMocks.setTranslationProviderConfig).toHaveBeenCalledWith({

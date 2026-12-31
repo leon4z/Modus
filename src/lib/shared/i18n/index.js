@@ -34,6 +34,11 @@ export function applyLanguagePreference(preference) {
   locale.set(resolveEffectiveLanguage(normalized));
 }
 
+// The page language decides how WebKit breaks lines and how VoiceOver reads the interface.
+locale.subscribe((language) => {
+  globalThis.document?.documentElement.setAttribute('lang', language === 'zh' ? 'zh-Hans' : language);
+});
+
 export const t = derived(locale, ($l) => (/** @type {string} */ key, /** @type {Record<string,any>} */ vars = {}) => {
   const dictLang = /** @type {any} */ (/** @type {any} */ (dict)[/** @type {any} */ ($l)]);
   let str = /** @type {any} */ (dictLang)?.[/** @type {any} */ (key)] || /** @type {any} */ (dict['zh'])?.[/** @type {any} */ (key)] || key;

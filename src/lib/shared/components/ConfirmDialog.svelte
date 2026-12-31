@@ -223,7 +223,7 @@
                   {#if expandedFile === file.relativePath && file.tag === "modified"}
                     <div class="inline-diff">
                       {#if loadingDiff}
-                        <div class="diff-loading">...</div>
+                        <div class="diff-loading">…</div>
                       {:else if inlineDiffLines.length > 0}
                         {#each inlineDiffLines as line}
                           <div class="diff-line" class:diff-insert={line.tag === "insert"} class:diff-delete={line.tag === "delete"}>{line.content}</div>

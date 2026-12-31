@@ -895,7 +895,7 @@ describe("McpPanel configuration sources", () => {
     render(McpPanel, { view: "tool" });
 
     await waitFor(() => {
-      expect(screen.getByText("Loading...")).toBeInTheDocument();
+      expect(screen.getByText("Loading…")).toBeInTheDocument();
     });
   });
 });

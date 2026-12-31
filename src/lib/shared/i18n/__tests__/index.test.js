@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  applyLanguagePreference,
   normalizeLanguagePreference,
   resolveEffectiveLanguage,
   resolveSystemLanguage,
@@ -28,6 +29,23 @@ describe("i18n language preference", () => {
     expect(resolveEffectiveLanguage("en")).toBe("en");
     expect(resolveEffectiveLanguage("system")).toBe("en");
     vi.unstubAllGlobals();
+  });
+
+  it("marks the page with the language in use", () => {
+    applyLanguagePreference("en");
+    expect(document.documentElement.lang).toBe("en");
+    applyLanguagePreference("zh");
+    expect(document.documentElement.lang).toBe("zh-Hans");
+  });
+
+  it("writes an ellipsis as one character", () => {
+    const dotted = [...Object.entries(en), ...Object.entries(zh)].filter(([, text]) => text.includes("..."));
+    expect(dotted).toEqual([]);
+  });
+
+  it("uses full-width colons in Chinese", () => {
+    const halfWidth = Object.entries(zh).filter(([, text]) => /[\u4e00-\u9fff]: /.test(text));
+    expect(halfWidth).toEqual([]);
   });
 
   it("localizes the Skills page title", () => {

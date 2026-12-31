@@ -108,13 +108,6 @@ export async function saveDefaultRule(rule, expectedContent) {
 }
 
 /**
- * @param {string} ruleId
- */
-export async function deleteDefaultRule(ruleId) {
-  return invoke("delete_default_rule", { ruleId });
-}
-
-/**
  * @param {string} toolId
  * @param {string} expectedPath
  * @param {string} revision

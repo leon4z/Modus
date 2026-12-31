@@ -14,7 +14,6 @@
   import { DiscoverModule } from "$lib/features/discover/index.js";
   import McpPanel from "$lib/features/mcp/components/McpPanel.svelte";
   import SettingsModule from "$lib/features/settings/components/SettingsModule.svelte";
-  import DesignPreview from "$lib/dev/components/DesignPreview.svelte";
   import { confirmDiscard, hasUnsavedChanges, setDiscardPrompt } from "$lib/shared/unsavedChanges.js";
   import { listenForHeldQuit, quitDiscardingChanges, setUnsavedChanges } from "$lib/app/quitGuard.js";
   import { shortcutAction } from "$lib/app/shortcuts.js";
@@ -769,10 +768,6 @@
           bind:globalSearchQuery
         />
 
-      <!-- ==================== Debug / Design Preview ==================== -->
-      {:else if currentView === "debug"}
-        <DesignPreview />
-
       <!-- ==================== Settings View ==================== -->
       {:else if currentView === "settings"}
         <SettingsModule />
@@ -1084,7 +1079,6 @@
     white-space: nowrap;
     font-size: 11px;
     color: var(--color-text-muted);
-    opacity: 0.78;
     font-family: var(--font-mono);
   }
 

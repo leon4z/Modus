@@ -19,7 +19,6 @@ const rulesApiMocks = vi.hoisted(() => ({
   createRuleFile: vi.fn(),
   createRuleDirectory: vi.fn(),
   deleteRuleEntry: vi.fn(),
-  deleteDefaultRule: vi.fn(),
   diffRules: vi.fn(),
   getDefaultRuleInjectionBaselines: vi.fn(),
   getManagedRulesState: vi.fn(),
@@ -683,7 +682,7 @@ describe("RulesModule managed state", () => {
       expect(screen.queryByText("Rules in app")).not.toBeInTheDocument();
       expect(screen.queryByText("Rules in Codex file")).not.toBeInTheDocument();
       expect(screen.queryByText("unchanged before 1")).not.toBeInTheDocument();
-      expect(screen.getAllByText("...").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("…").length).toBeGreaterThan(0);
     });
     expect(screen.getByRole("button", { name: "Hide details" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Codex.*Needs update/ }));
@@ -3947,9 +3946,8 @@ describe("RulesModule managed state", () => {
     expect(screen.queryByRole("button", { name: "Create rule file" })).not.toBeInTheDocument();
   });
 
-  it("redirects stale custom rule state to the retained global rule page", async () => {
+  it("does not show custom rules left in old settings", async () => {
     managedRulesStateResponse = cleanState;
-    toolStores.activeRulesTab.set("custom");
     defaultRulesState = [
       defaultRulesState[0],
       {
@@ -3969,15 +3967,11 @@ describe("RulesModule managed state", () => {
 
     render(RulesModule);
 
-    await waitFor(() => {
-      expect(get(toolStores.activeRulesTab)).toBe("global");
-    });
-
+    await waitFor(() => expect(rulesApiMocks.listDefaultRules).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: "Global" })).toHaveClass("active");
     expect(screen.queryByRole("button", { name: "Custom" })).not.toBeInTheDocument();
     expect(screen.queryByText("Custom Alpha")).not.toBeInTheDocument();
     expect(screen.queryByText("Needs update")).not.toBeInTheDocument();
-    expect(document.querySelector(".custom-rule-detail")).toBeNull();
     expect(screen.getByText("Global Rules")).toBeInTheDocument();
   });
 
@@ -4014,18 +4008,6 @@ describe("RulesModule managed state", () => {
     expect(rulesSource).toContain("class=\"content-tabs\"");
     expect(rulesSource).toContain("overflow-y: auto;");
     expect(rulesSource).not.toContain("overflow: hidden;\n    padding-bottom: 20px;");
-  });
-
-  it("wires hidden custom rule editors to the same save path as the visible save button", () => {
-    const rulesSource = readFileSync("src/lib/features/rules/components/RulesModule.svelte", "utf8");
-    const customRuleEditorBlocks = [...rulesSource.matchAll(/<ContentEditor[\s\S]*?filename="custom-rule\.md"[\s\S]*?\/>/g)]
-      .map((match) => match[0]);
-
-    expect(customRuleEditorBlocks).toHaveLength(2);
-    for (const block of customRuleEditorBlocks) {
-      expect(block).toContain("onSave={saveRuleEditor}");
-    }
-    expect(rulesSource).toContain("if (!canSaveRuleEditor) return;");
   });
 
   it("does not expose custom rule creation in the current Rules flow", async () => {

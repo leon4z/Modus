@@ -861,7 +861,7 @@ textarea.text-field {
   background: var(--toolbar-pill-selected);
 }
 .header-count { font-size: 11px; color: var(--color-text-muted); }
-.refresh-msg { font-size: 11px; color: var(--color-text-muted); opacity: 0.7; }
+.refresh-msg { font-size: 11px; color: var(--color-text-muted); }
 /* 全顶栏/工具行 refresh：幽灵图标钮（与弹窗 .icon-btn 同逻辑）；需带底框的用 .refresh-btn--boxed */
 .refresh-btn {
   display: flex;
@@ -1406,7 +1406,7 @@ textarea.text-field {
   pointer-events: none;
 }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-.empty { text-align: center; padding: 60px; color: var(--color-text-muted); opacity: 0.7; font-size: 13px; }
+.empty { text-align: center; padding: 60px; color: var(--color-text-muted); font-size: 13px; }
 
 /* ==================== Spin Animation ==================== */
 @keyframes spin { 100% { transform: rotate(360deg); } }

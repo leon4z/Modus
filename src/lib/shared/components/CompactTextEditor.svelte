@@ -5,7 +5,7 @@
     saving = false,
     ariaLabel = "",
     saveLabel = "Save",
-    savingLabel = "Saving...",
+    savingLabel = "Saving…",
     cancelLabel = "Cancel",
     onSave = (/** @type {string} */ _value) => {},
     onCancel = () => {},

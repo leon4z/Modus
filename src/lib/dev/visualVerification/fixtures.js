@@ -1370,7 +1370,6 @@ const commandFixtures = {
 	  get_dashboard: () => dashboardFixture(),
 	  list_default_rules: () => clone(defaultRules),
 	  save_default_rule: () => true,
-	  delete_default_rule: () => true,
   preview_rule_change: ({ toolId, path } = {}) => ({
     path, tools: [toolId], warnings: [], revision: "sample", identity: "sample-file",
     ...(getVisualVerificationState() === "inject-confirm" ? injectPreviewFixtures[toolId] : {}),

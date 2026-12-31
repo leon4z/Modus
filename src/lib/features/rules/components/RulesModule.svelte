@@ -1,7 +1,6 @@
 <script>
   // RulesModule owns the Rules page behavior while the main page remains the section shell.
   import { slidingPill } from "$lib/shared/utils/slidingPill.js";
-  import BaseCard from "$lib/shared/components/BaseCard.svelte";
   import ConfirmDialog from "$lib/shared/components/ConfirmDialog.svelte";
   import ContentEditor from "$lib/shared/components/ContentEditor.svelte";
   import FileWorkspaceSearchResults from "$lib/shared/components/FileWorkspaceSearchResults.svelte";
@@ -19,7 +18,7 @@
   import { ruleFileTree, ruleTreeEntry } from "../domain/ruleFileTree.js";
   import CopyModal from "$lib/features/rules/components/CopyModal.svelte";
   import { revealInFinder } from "$lib/shared/api/openFile.js";
-  import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Save, Pencil, ScrollText, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderOpen, FolderPlus, Trash2, FileCheck2, RotateCcw } from "lucide-svelte";
+  import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Pencil, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderOpen, FolderPlus, Trash2, FileCheck2, RotateCcw } from "lucide-svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { classifyRuleIssues, isRuleIssueException } from "$lib/features/rules/domain/ruleIssues.js";
   import { get } from "svelte/store";
@@ -39,7 +38,6 @@
     createRuleDirectory,
     deleteRuleEntry,
     renameRuleEntry,
-    deleteDefaultRule,
     injectDefaultRules,
     readRuleContent,
     getManagedRulesState,
@@ -55,13 +53,7 @@
     buildDefaultRuleBaselines,
     defaultRuleBaselineMatches,
     defaultRuleFingerprint,
-    getCurrentCustomPendingTargetIds as resolveCurrentCustomPendingTargetIds,
-    getCustomPendingRuleIds as resolveCustomPendingRuleIds,
-    getMergedRuleTargetIds as resolveMergedRuleTargetIds,
-    getRuleTargetIds as resolveRuleTargetIds,
-    getStoredOrCurrentPendingTargetIds as resolveStoredOrCurrentPendingTargetIds,
     hasAnyDefaultRuleBaseline,
-    markCustomRulePendingTargetsState,
     normalizeDefaultRuleBaselines,
     persistCustomInjectedBaselinesForTargetsState,
     persistInjectedBaselinesState,
@@ -89,7 +81,7 @@
     return tab === "tool" ? "tool" : "global";
   }
 
-  /** @type {"global" | "custom" | "tool"} */
+  /** @type {"global" | "tool"} */
   let rulesTab = $state(normalizeRulesTab(get(activeRulesTab)));
 
   const TOOL_RULE_NAV_COLLAPSED_KEY = "modus.rules.toolFileNavigation.collapsed";
@@ -240,6 +232,10 @@
   let ruleFileConfirmDialog = $state(/** @type {any} */ (null));
   let localToolRuleDirectoriesByTool = $state(/** @type {Record<string, Array<{ id: string, path: string }>>} */ ({}));
   let activeToolRule = $derived(selectedToolRule);
+  /** @param {number} count */
+  function fileCountLabel(count) {
+    return $t(count === 1 ? "common.stats_one_file" : "common.stats_files", { count });
+  }
   let toolRuleNavigationItems = $derived(toolRuleTreeRows.map((/** @type {any} */ row) => {
     if (row.type === "directory") {
       return {
@@ -250,8 +246,8 @@
         depth: row.depth,
         expandable: true,
         expanded: isToolRuleDirectoryExpanded(row.id),
-        meta: $t("common.stats_files", { count: row.count }),
-        ariaLabel: `${row.label} ${$t("common.stats_files", { count: row.count })}`,
+        meta: fileCountLabel(row.count),
+        ariaLabel: `${row.label} ${fileCountLabel(row.count)}`,
         raw: row,
       };
     }
@@ -1445,12 +1441,11 @@
     return run;
   }
 
-  /** @param {"global" | "custom" | "tool"} tab */
+  /** @param {"global" | "tool"} tab */
   function setRulesTab(tab) {
     const nextTab = normalizeRulesTab(tab);
     const changed = nextTab !== rulesTab;
     const run = changed ? startRulesRun("tab-switch", nextTab) : null;
-    closeRuleEditor();
     if (nextTab !== "tool") closeToolRuleDetail();
     if (changed) {
       searchOpen = false;
@@ -1467,12 +1462,6 @@
   }
 
   // Auto-switch sub-tab when navigating from dashboard
-  $effect(() => {
-    if ($activeRulesTab === "custom") {
-      setRulesTab("global");
-    }
-  });
-
   $effect(() => {
     if ($pendingSubTab === "tool") {
       setRulesTab("tool");
@@ -1493,16 +1482,6 @@
     path: "/Users/visual/workspace/modus/AGENTS.md",
     content: "# Visual copy rule\n\nKeep copied rule actions visually consistent.",
   };
-  let showRuleEditor = $state(false);
-  /** @type {{ id: string, name: string, content: string, inject_to?: string[] } | null} */
-  let editingDefaultRule = $state(null);
-  let ruleEditorName = $state("");
-  let ruleEditorContent = $state("");
-  /** @type {string[]} */
-  let ruleEditorTargets = $state([]);
-  /** 注入目标为显式选中的工具 id；全选时与「全选」按钮联动，保存时全选映射为 inject_to: [] */
-  /** 与工具规则弹窗一致：true = 阅读（Markdown 预览），false = 源码 */
-  let ruleEditorMdPreview = $state(true);
   let commonRuleMdPreview = $state(true);
   let isCommonRuleEditing = $state(false);
   let commonRuleEditSnapshot = $state("");
@@ -1536,40 +1515,9 @@
     commonRuleContent = commonRuleOriginal;
     commonRuleEditSnapshot = commonRuleOriginal;
   }
-  let ruleEditorSaving = $state(false);
-  /** false = 只读（切换源码/阅读 + 编辑）；true = 编辑中（取消 + 保存） */
-  let isCrmContentEditing = $state(false);
-  let crmEditSnapshot = $state(/** @type {{ name: string, content: string, targets: string[] }} */ ({ name: "", content: "", targets: [] }));
-  let ruleEditorLineCount = $derived(ruleEditorContent ? ruleEditorContent.split("\n").length : 0);
-  /** @param {string[]} left @param {string[]} right */
-  function sameStringSet(left, right) {
-    const a = [...new Set((left || []).map(String))].sort();
-    const b = [...new Set((right || []).map(String))].sort();
-    return a.length === b.length && a.every((value, index) => value === b[index]);
-  }
-  let isRuleEditorContentDirty = $derived(
-    String(ruleEditorContent ?? "") !== String(crmEditSnapshot.content ?? "")
-      || String(ruleEditorName ?? "") !== String(crmEditSnapshot.name ?? "")
-      || !sameStringSet(ruleEditorTargets, crmEditSnapshot.targets)
-  );
-  let hasRuleDraft = $derived(isSingleToolRuleDirty || isCommonRuleDirty || (showRuleEditor && isRuleEditorContentDirty));
+  let hasRuleDraft = $derived(isSingleToolRuleDirty || isCommonRuleDirty);
   $effect(() => (hasRuleDraft ? holdUnsavedChanges() : undefined));
 
-  let isCreatingCustomRule = $derived(showRuleEditor && !editingDefaultRule);
-  /** 已选数等于当前工具数即视为全选 */
-  let ruleEditorAllTargetsSelected = $derived.by(() => {
-    const tools = $managedTools;
-    if (tools.length === 0) return false;
-    const set = new Set(ruleEditorTargets);
-    return tools.every((/** @type {any} */ t) => set.has(t.id));
-  });
-  /** 仅在用户未实际改动目标时，才保留当前不可见的历史目标 */
-  let ruleEditorTargetsTouched = $state(false);
-  let canSaveRuleEditor = $derived.by(() => {
-    if (ruleEditorSaving || !ruleEditorName.trim()) return false;
-    return getRuleEditorInjectToForSave().ok;
-  });
-  let customRuleMsg = $state("");
   let rulesInjectStatusMsg = $state("");
   let showRulesInjectPreview = $state(false);
   let rulesInjectPreviewBusy = $state(false);
@@ -1687,15 +1635,15 @@
     for (let i = 0; i < lines.length; i += 1) {
       if (!visible.has(i)) continue;
       if (previousVisible !== -1 && i - previousVisible > 1) {
-        compacted.push({ tag: "fold", content: "..." });
+        compacted.push({ tag: "fold", content: "…" });
       } else if (previousVisible === -1 && i > 0) {
-        compacted.push({ tag: "fold", content: "..." });
+        compacted.push({ tag: "fold", content: "…" });
       }
       compacted.push(lines[i]);
       previousVisible = i;
     }
     if (previousVisible !== -1 && previousVisible < lines.length - 1) {
-      compacted.push({ tag: "fold", content: "..." });
+      compacted.push({ tag: "fold", content: "…" });
     }
     return compacted;
   }
@@ -2036,16 +1984,6 @@
     }
   }
 
-  /** @param {any} rule */
-  function getRuleTargetIds(rule) {
-    return resolveRuleTargetIds(rule, $managedTools.map((/** @type {any} */ tool) => tool.id));
-  }
-
-  /** @param {any[]} rules */
-  function getMergedRuleTargetIds(rules) {
-    return resolveMergedRuleTargetIds(rules, $managedTools.map((/** @type {any} */ tool) => tool.id));
-  }
-
   /** @param {string} toolId */
   function formatToolLabel(toolId) {
     return getToolName(toolId, $managedTools) || toolId;
@@ -2203,7 +2141,6 @@
       });
       showRulesInjectStatus($t("rules.inject.injecting_linked"));
       commonRuleMsg = "";
-      customRuleMsg = "";
       const commonWasPending = commonRulePendingInject;
       const { ok, fail, succeeded } = await injectToTools(selected);
       const succeededSet = new Set(succeeded.map(String));
@@ -2212,7 +2149,7 @@
       if (succeeded.length > 0) {
         await persistCustomInjectedBaselinesForTargets(succeeded);
         const commonTargetsCovered = (!commonWasPending || previewTargetsCovered) && selected.length === rulesInjectPreview.changes.length;
-        if (commonTargetsCovered && shouldPersistCommonBaselineAfterCustomInject(succeeded)) {
+        if (commonTargetsCovered) {
           const withCommon = persistInjectedBaselinesState(defaultRulesList, defaultRuleBaselines, {
             includeCommon: true,
             includeCustom: false,
@@ -2251,73 +2188,10 @@
     }
   }
 
-  /**
-   * Legacy custom-rule helpers are retained for old local data compatibility.
-   * @param {number} ok
-   * @param {number} fail
-   */
-  /** @param {any} rule */
-  function buildDefaultRuleTargetBadges(rule) {
-    const tools = $managedTools;
-    if (!tools.length) return [];
-    const injectTo = Array.isArray(rule?.inject_to) ? rule.inject_to.map(String) : [];
-    const allTargets = injectTo.length === 0;
-    return tools.map((/** @type {any} */ tool) => {
-      const inScope = allTargets || injectTo.includes(tool.id);
-      if (inScope) {
-        return { label: tool.name, status: "installed", toolId: tool.id, hideKindIcon: true };
-      }
-      return { label: tool.name, status: "available", toolId: tool.id };
-    });
-  }
-
-  /** @param {any} item @param {string} query */
-  function matchSearch(item, query) {
-    if (!query) return true;
-    const q = query.toLowerCase();
-    const name = (item.name || item.label || item.key || "").toLowerCase();
-    const displayName = (item.display_name || item.displayName || "").toLowerCase();
-    const desc = (item.description || "").toLowerCase();
-    const content = item.content != null ? String(item.content).toLowerCase() : "";
-    return name.includes(q) || displayName.includes(q) || desc.includes(q) || content.includes(q);
-  }
-
   /** @param {number} ok @param {number} fail */
   function buildLinkedInjectResultMessage(ok, fail) {
     if (fail === 0) return $t("rules.inject.result_ok_linked", { ok });
     return $t("rules.inject.result_partial_linked", { ok, fail });
-  }
-
-  /** @param {any[]} rules */
-  function getCustomPendingRuleIds(rules) {
-    return resolveCustomPendingRuleIds(
-      rules,
-      defaultRuleBaselines,
-      $managedTools.map((/** @type {any} */ tool) => tool.id),
-    );
-  }
-
-  /**
-   * @param {string} ruleId
-   * @param {any} [rule]
-   */
-  function getStoredOrCurrentPendingTargetIds(ruleId, rule = null) {
-    return resolveStoredOrCurrentPendingTargetIds(
-      ruleId,
-      rule,
-      defaultRuleBaselines,
-      $managedTools.map((/** @type {any} */ tool) => tool.id),
-    );
-  }
-
-  /**
-   * @param {string} ruleId
-   * @param {string[]} targetIds
-   */
-  async function markCustomRulePendingTargets(ruleId, targetIds) {
-    const baselines = markCustomRulePendingTargetsState(defaultRuleBaselines, ruleId, targetIds);
-    await setDefaultRuleInjectionBaselines(baselines);
-    defaultRuleBaselines = baselines;
   }
 
   /**
@@ -2334,31 +2208,6 @@
     defaultRuleBaselines = baselines;
   }
 
-  function getCurrentCustomPendingTargetIds() {
-    return resolveCurrentCustomPendingTargetIds(
-      defaultRulesList,
-      defaultRuleBaselines,
-      $managedTools.map((/** @type {any} */ tool) => tool.id),
-    );
-  }
-
-  /**
-   * @param {"save"|"delete"|"batch"} action
-   * @param {string[]} targetIds
-   */
-  function openCustomInjectConfirm(action, targetIds) {
-    void action;
-    void targetIds;
-  }
-
-  /**
-   * Legacy custom-rule injection state can only clear global status after a successful target write.
-   * @param {string[]} succeeded
-   */
-  function shouldPersistCommonBaselineAfterCustomInject(succeeded) {
-    return succeeded.length > 0;
-  }
-
   let commonRulePendingInject = $derived.by(() => {
     if (commonRuleContent !== commonRuleOriginal) return false;
     const rule = defaultRulesList.find((/** @type {any} */ item) => item.id === "common_rule");
@@ -2369,8 +2218,6 @@
       $managedTools.map((/** @type {any} */ tool) => tool.id),
     );
   });
-  let customPendingRuleIds = $derived.by(() => getCustomPendingRuleIds(defaultRulesList));
-  let customPendingRuleIdSet = $derived.by(() => new Set(customPendingRuleIds));
   /** @param {any} tool */
   function toolHasWritableGlobalRuleFile(tool) {
     return (tool?.capabilities || []).some((/** @type {any} */ capability) => isInjectableGlobalRuleFileCapability(tool, capability));
@@ -2484,191 +2331,6 @@
     }
     finally { commonRuleSaving = false; }
   }
-  // New/Edit rule
-  function openNewRule() {
-    editingDefaultRule = null;
-    ruleEditorName = "";
-    ruleEditorContent = "";
-    ruleEditorTargets = $managedTools.map((/** @type {any} */ t) => t.id);
-    crmEditSnapshot = { name: "", content: "", targets: [...ruleEditorTargets] };
-    ruleEditorMdPreview = true;
-    isCrmContentEditing = true;
-    ruleEditorTargetsTouched = false;
-    showRuleEditor = true;
-  }
-  /** @param {any} rule */
-  function editDefaultRule(rule) {
-    editingDefaultRule = rule;
-    ruleEditorName = rule.name;
-    ruleEditorContent = rule.content;
-    const to = rule.inject_to;
-    if (to && to.length > 0) {
-      ruleEditorTargets = [...new Set(to.map(String))];
-    } else {
-      ruleEditorTargets = $managedTools.map((/** @type {any} */ t) => t.id);
-    }
-    ruleEditorMdPreview = true;
-    isCrmContentEditing = false;
-    crmEditSnapshot = { name: rule.name, content: rule.content, targets: [...ruleEditorTargets] };
-    ruleEditorTargetsTouched = false;
-    showRuleEditor = true;
-  }
-  function closeRuleEditor() {
-    isCrmContentEditing = false;
-    ruleEditorTargetsTouched = false;
-    showRuleEditor = false;
-  }
-  function enterCrmContentEdit() {
-    crmEditSnapshot = { name: ruleEditorName, content: ruleEditorContent, targets: [...ruleEditorTargets] };
-    ruleEditorTargetsTouched = false;
-    isCrmContentEditing = true;
-  }
-  function cancelCrmContentEdit() {
-    if (!editingDefaultRule) {
-      closeRuleEditor();
-      return;
-    }
-    ruleEditorName = crmEditSnapshot.name;
-    ruleEditorContent = crmEditSnapshot.content;
-    ruleEditorTargets = [...crmEditSnapshot.targets];
-    ruleEditorTargetsTouched = false;
-    isCrmContentEditing = false;
-  }
-  function deleteRuleEditorRule() {
-    const id = editingDefaultRule?.id;
-    if (!id) return;
-    closeRuleEditor();
-    deleteRule(id);
-  }
-  /** @param {string} toolId */
-  function toggleRuleTarget(toolId) {
-    ruleEditorTargetsTouched = true;
-    if (ruleEditorTargets.includes(toolId)) {
-      ruleEditorTargets = ruleEditorTargets.filter(t => t !== toolId);
-    } else {
-      ruleEditorTargets = [...ruleEditorTargets, toolId];
-    }
-  }
-  function toggleRuleEditorTargetSelectAll() {
-    const tools = $managedTools;
-    if (tools.length === 0) return;
-    ruleEditorTargetsTouched = true;
-    if (ruleEditorAllTargetsSelected) {
-      ruleEditorTargets = [];
-    } else {
-      ruleEditorTargets = [...new Set(tools.map((/** @type {any} */ t) => t.id))];
-    }
-  }
-  /** 全选 → 保存为 inject_to: []，否则为显式 id；无工具时允许空 */
-  function getRuleEditorInjectToForSave() {
-    const tools = $managedTools;
-    const allIds = tools.map((/** @type {any} */ t) => t.id);
-    const set = new Set(ruleEditorTargets);
-    // Existing rules may still target tools that are currently not managed/detected.
-    const hiddenTargetIds = ruleEditorTargets.filter((id) => !allIds.includes(id));
-    if (allIds.length === 0) {
-      return { ok: true, injectTo: [...new Set(ruleEditorTargets)] };
-    }
-    const allSelected = allIds.length === ruleEditorTargets.length && allIds.every((id) => set.has(id));
-    const visibleSelected = allIds.filter((id) => set.has(id));
-    if (allSelected && hiddenTargetIds.length === 0) return { ok: true, injectTo: [] };
-    const preservedHiddenTargetIds = ruleEditorTargetsTouched ? [] : hiddenTargetIds;
-    const injectTo = [...new Set([...visibleSelected, ...preservedHiddenTargetIds])];
-    if (injectTo.length === 0) return { ok: false, injectTo: [] };
-    return { ok: true, injectTo };
-  }
-  async function finalizeRuleEditorSave() {
-    if (!ruleEditorName.trim()) return;
-    const payload = getRuleEditorInjectToForSave();
-    if (!payload.ok) return;
-    ruleEditorSaving = true;
-    try {
-      /** @type {any} */
-      const edRule = editingDefaultRule;
-      const id = edRule?.id || `rule_${Date.now()}`;
-      const savedRule = {
-        id,
-        name: ruleEditorName.trim(),
-        content: ruleEditorContent,
-        inject_to: payload.injectTo,
-        managed_targets: payload.injectTo.length === 0
-          ? $managedTools.map((/** @type {any} */ tool) => tool.id)
-          : payload.injectTo,
-      };
-      await saveDefaultRule(savedRule);
-      await logAppEvent({
-        level: "info",
-        category: "rules",
-        action: edRule ? "custom_rule_update" : "custom_rule_create",
-        result: "ok",
-        message: `targets=${payload.injectTo.length === 0 ? "all" : payload.injectTo.length}`,
-      });
-      closeRuleEditor();
-      await refreshDefaultRules();
-      const main = defaultRulesList.find((/** @type {any} */ x) => x.id === "common_rule");
-      const mainContent = main ? main.content : "";
-      if (commonRuleContent === commonRuleOriginal) {
-        commonRuleContent = mainContent;
-        commonRuleOriginal = mainContent;
-      }
-      const pendingTargets = getMergedRuleTargetIds([edRule, savedRule].filter(Boolean));
-      await markCustomRulePendingTargets(id, pendingTargets);
-      openCustomInjectConfirm("save", pendingTargets);
-    } catch (e) {
-      await logAppEvent({
-        level: "error",
-        category: "rules",
-        action: editingDefaultRule ? "custom_rule_update" : "custom_rule_create",
-        result: "failed",
-        error: String(e),
-      });
-      console.error("save rule failed:", e);
-    }
-    finally { ruleEditorSaving = false; }
-  }
-
-  async function saveRuleEditor() {
-    if (!canSaveRuleEditor) return;
-    await finalizeRuleEditorSave();
-  }
-  /** @param {string} ruleId */
-  async function deleteRule(ruleId) {
-    const removed = defaultRulesList.find((/** @type {any} */ r) => r.id === ruleId);
-    try {
-      await deleteDefaultRule(ruleId);
-      await logAppEvent({
-        level: "info",
-        category: "rules",
-        action: "custom_rule_delete",
-        result: "ok",
-      });
-      defaultRulesList = defaultRulesList.filter(r => r.id !== ruleId);
-      if (ruleId === "common_rule") { commonRuleContent = ""; commonRuleOriginal = ""; }
-      await refreshDefaultRules();
-      if (removed && ruleId !== "common_rule") {
-        const pendingTargets = getRuleTargetIds(removed);
-        await markCustomRulePendingTargets(ruleId, pendingTargets);
-        openCustomInjectConfirm("delete", pendingTargets);
-      }
-    } catch (e) {
-      await logAppEvent({
-        level: "error",
-        category: "rules",
-        action: "custom_rule_delete",
-        result: "failed",
-        error: String(e),
-      });
-      console.error("delete rule failed:", e);
-    }
-  }
-
-  // Additional rules: all except common_rule
-  let additionalRules = $derived(defaultRulesList.filter((/** @type {any} */ r) => r.id !== "common_rule"));
-  let filteredAdditionalRules = $derived.by(() =>
-    globalSearchQuery.trim() ? additionalRules.filter((/** @type {any} */ r) => matchSearch(r, globalSearchQuery)) : additionalRules
-  );
-
-
 </script>
 
         <div class="view-panel">
@@ -2704,9 +2366,7 @@
                         bind:this={ruleSearchInput}
                         class="search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                         type="text"
-                        placeholder={rulesTab === "tool"
-                          ? $t("file_workspace_search.placeholder_tree")
-                          : (rulesTab === "global" ? $t("file_workspace_search.placeholder_current_content") : $t("global.search.placeholder"))}
+                        placeholder={$t(rulesTab === "tool" ? "file_workspace_search.placeholder_tree" : "file_workspace_search.placeholder_current_content")}
                         bind:value={globalSearchQuery}
                         onpointerdown={() => { if (rulesTab === "tool") toolRuleSearchResultsOpen = true; }}
                         onfocus={() => { if (rulesTab === "tool") toolRuleSearchResultsOpen = true; }}
@@ -2993,174 +2653,6 @@
                     />
                   </FileViewerShell>
                 </div>
-              {:else if rulesTab === "custom"}
-              <!-- Custom rules -->
-              <div class="custom-rules-section">
-                {#if customRuleMsg}
-                  <div class="inject-msg">{customRuleMsg}</div>
-                {/if}
-                {#if showRuleEditor}
-                  <div class="custom-rule-detail">
-                    <FileViewerShell
-                      variant="collection-detail"
-                      title={ruleEditorName.trim() || $t("settings.rules.name_placeholder")}
-                      modeLabel={!isCreatingCustomRule && isCrmContentEditing ? $t("rules.editor.editing") : ""}
-                      backLabel={$t("settings.rules.back_to_list")}
-                      backDisabled={ruleEditorSaving}
-                      onBack={closeRuleEditor}
-                    >
-                      {#snippet titleContent()}
-                        {#if !editingDefaultRule || isCrmContentEditing}
-                          <input
-                            class="text-field file-viewer-title-input"
-                            bind:value={ruleEditorName}
-                            placeholder={$t("settings.rules.name_placeholder")}
-                            aria-label={$t("settings.rules.label_name")}
-                          />
-                        {:else}
-                          <span class="file-viewer-title" class:crm-title-ph={!ruleEditorName.trim()}>
-                            {ruleEditorName.trim() || $t("settings.rules.name_placeholder")}
-                          </span>
-                        {/if}
-                      {/snippet}
-
-                      {#snippet actions()}
-                        {#if !isCrmContentEditing && editingDefaultRule}
-                          <SourceReadModeToggle
-                            bind:preview={ruleEditorMdPreview}
-                            editing={isCrmContentEditing}
-                            sourceLabel={$t("rules.editor.mode_src")}
-                            readLabel={$t("rules.editor.mode_read")}
-                          />
-                          <button type="button" class="file-viewer-btn danger" onclick={deleteRuleEditorRule}>
-                            {$t("settings.tools.delete")}
-                          </button>
-                          <button type="button" class="file-viewer-btn" onclick={enterCrmContentEdit}>
-                            <Pencil size={14} strokeWidth={1.8} />
-                            {$t("rules.editor.edit")}
-                          </button>
-                        {:else}
-                          {#if isCreatingCustomRule}
-                            {#if isRuleEditorContentDirty}
-                              <span class="file-viewer-inline-status">{$t("rules.editor.unsaved")}</span>
-                            {/if}
-                          {:else}
-                            <span class="file-viewer-inline-status">
-                              {#if isRuleEditorContentDirty}{$t("rules.editor.unsaved")} · {/if}{$t("rules.editor.lines", { count: ruleEditorLineCount })}
-                            </span>
-                          {/if}
-                          <button type="button" class="file-viewer-btn" onclick={cancelCrmContentEdit} disabled={ruleEditorSaving}>
-                            {$t("rules.editor.cancel")}
-                          </button>
-                          <button
-                            type="button"
-                            class="file-viewer-primary-btn"
-                            onclick={saveRuleEditor}
-                            disabled={!canSaveRuleEditor}
-                          >
-                            <Save size={14} />
-                            <span>{$t(ruleEditorSaving ? "settings.rules.saving" : "settings.rules.save")}</span>
-                          </button>
-                        {/if}
-                      {/snippet}
-
-                      {#if isCrmContentEditing}
-                        <div class="custom-rule-edit-body">
-                          <ContentEditor
-                            bind:value={ruleEditorContent}
-                            bind:preview={ruleEditorMdPreview}
-                            originalValue={crmEditSnapshot.content}
-                            editing={isCrmContentEditing}
-                            markdown={true}
-                            filename="custom-rule.md"
-                            ariaLabel={$t("settings.rules.label_content")}
-                            placeholder={$t("settings.rules.content_placeholder")}
-                            fill={true}
-                            minHeight="0"
-                            showModeToggle={false}
-                            showFooter={false}
-                            framed={false}
-                            sourceLabel={$t("rules.editor.mode_src")}
-                            readLabel={$t("rules.editor.mode_read")}
-                            onSave={saveRuleEditor}
-                          />
-                          {#if $managedTools.length > 0}
-                            <div class="crm-fields-well custom-rule-targets-panel">
-                              <div class="crm-targets-section">
-                                <div class="crm-targets-header">
-                                  <div class="crm-section-label">{$t("skills.viewer.select_tools")}</div>
-                                  <button
-                                    type="button"
-                                    class="file-viewer-btn"
-                                    onclick={toggleRuleEditorTargetSelectAll}
-                                    disabled={ruleEditorSaving}
-                                  >
-                                    {ruleEditorAllTargetsSelected ? $t("skills.viewer.cancel_all") : $t("skills.viewer.select_all")}
-                                  </button>
-                                </div>
-                                <div class="crm-targets">
-                                  {#each $managedTools as tool}
-                                    <button
-                                      type="button"
-                                      class="l2-tab"
-                                      class:active={ruleEditorTargets.includes(tool.id)}
-                                      onclick={() => toggleRuleTarget(tool.id)}
-                                    >
-                                      <ToolIcon toolId={tool.id} size={14} />
-                                      {tool.name}
-                                    </button>
-                                  {/each}
-                                </div>
-                              </div>
-                            </div>
-                          {/if}
-                        </div>
-                      {:else}
-                        <ContentEditor
-                          bind:value={ruleEditorContent}
-                          bind:preview={ruleEditorMdPreview}
-                          originalValue={crmEditSnapshot.content}
-                          editing={isCrmContentEditing}
-                          markdown={true}
-                          filename="custom-rule.md"
-                          ariaLabel={$t("settings.rules.label_content")}
-                          placeholder={$t("settings.rules.content_placeholder")}
-                          fill={true}
-                          minHeight="0"
-                          showModeToggle={false}
-                          showFooter={false}
-                          framed={false}
-                          sourceLabel={$t("rules.editor.mode_src")}
-                          readLabel={$t("rules.editor.mode_read")}
-                          onSave={saveRuleEditor}
-                        />
-                      {/if}
-                    </FileViewerShell>
-                  </div>
-                {:else if additionalRules.length === 0}
-                  <div class="custom-rules-empty">{$t("rules.custom.empty")}</div>
-                {:else if filteredAdditionalRules.length === 0}
-                  <div class="custom-rules-empty">{$t("global.search.no_results")}</div>
-                {:else}
-                  <div class="item-list">
-                    {#each filteredAdditionalRules as rule}
-                      <BaseCard
-                        icon={ScrollText}
-                        title={rule.name}
-                        description={rule.content?.length
-                          ? `${rule.content.slice(0, 160)}${rule.content.length > 160 ? "..." : ""}`
-                          : ""}
-                        stats={$t("rules.editor.lines", { count: rule.content ? rule.content.split("\n").length : 0 })}
-                        badges={buildDefaultRuleTargetBadges(rule)}
-                        warning={customPendingRuleIdSet.has(rule.id)
-                          ? { title: $t("rules.custom.pending_tooltip") }
-                          : null}
-                        onclick={() => editDefaultRule(rule)}
-                      />
-                    {/each}
-                  </div>
-                {/if}
-              </div>
             {:else}
               <!-- Tool rules content -->
               {#if $managedTools.length === 0}
@@ -3761,18 +3253,6 @@
     closeToolRuleDetail();
     return;
   }
-  if (showRuleEditor) {
-    if (isCrmContentEditing) {
-      if (editingDefaultRule) {
-        cancelCrmContentEdit();
-        return;
-      }
-      closeRuleEditor();
-      return;
-    }
-    closeRuleEditor();
-    return;
-  }
   if (searchOpen) { searchOpen = false; globalSearchQuery = ""; toolRuleSearchResultsOpen = false; return; }
 }} />
 
@@ -4142,9 +3622,6 @@
   .rule-issue-diff-lines .diff-fold .diff-text {
     padding-left: 26px;
   }
-  .rule-issue-diff-lines .diff-fold .diff-text {
-    opacity: 0.75;
-  }
   .rule-issue-diff-empty {
     min-height: 38px;
     display: flex;
@@ -4374,22 +3851,6 @@
   /* Overlay */
 
 
-  /* Custom rules section */
-  .custom-rules-section {
-    flex: 1 1 0;
-    min-height: 0;
-    margin-top: 0;
-    padding-top: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .custom-rules-empty { font-size: 12px; color: var(--color-text-muted); opacity: 0.5; padding: 20px 0; text-align: center; }
-  .custom-rule-detail {
-    flex: 1 1 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
   .crm-header {
     display: flex;
     justify-content: space-between;
@@ -4421,93 +3882,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .crm-title-ph { color: var(--color-text-muted); opacity: 0.65; font-weight: 500; }
-  .file-viewer-title-input {
-    max-width: 320px;
-    font-weight: 600;
-  }
-  .custom-rule-detail .file-viewer-title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--color-text-main);
-  }
   .file-viewer-inline-status {
     font-size: 11px;
     color: var(--color-text-muted);
     white-space: nowrap;
-  }
-  .custom-rule-edit-body {
-    flex: 1 1 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .crm-fields-well.custom-rule-targets-panel {
-    flex: 0 0 auto;
-    min-height: 0;
-    margin: 0 18px 14px;
-    overflow: hidden;
-    border-top: 1px solid var(--border-color);
-    border-radius: 0;
-    background: transparent;
-    padding: 10px 0 0;
-    gap: 8px;
-  }
-  .crm-targets-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .crm-targets-header .crm-section-label {
-    margin-bottom: 0;
-  }
-  .crm-targets-header .file-viewer-btn {
-    flex-shrink: 0;
-  }
-  .crm-fields-well {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    background: var(--bg-group);
-    border-radius: 12px;
-    padding: 16px 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .crm-section-label {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--color-text-muted);
-    margin-bottom: 8px;
-  }
-  .crm-targets-section {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    gap: 8px;
-  }
-  .crm-targets {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    max-height: 62px;
-    overflow-y: auto;
-    padding-right: 4px;
-    align-content: flex-start;
-  }
-  .custom-rule-targets-panel .l2-tab {
-    min-height: 28px;
-    padding: 0 9px;
-    gap: 4px;
-    border-radius: 8px;
-    font-size: 11px;
   }
 
   .rule-tree-context-menu {

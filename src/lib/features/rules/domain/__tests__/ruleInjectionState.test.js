@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   defaultRuleBaselineMatches,
   defaultRuleFingerprint,
-  getCurrentCustomPendingTargetIds,
   getCustomPendingRuleIds,
   getRuleTargetIds,
   getStoredOrCurrentPendingTargetIds,
@@ -105,7 +104,6 @@ describe("rule injection state", () => {
     };
 
     expect(getStoredOrCurrentPendingTargetIds("custom_rule", rules[0], baselines, ["codex"])).toEqual([]);
-    expect(getCurrentCustomPendingTargetIds(rules, baselines, ["codex"])).toEqual([]);
     expect(getCustomPendingRuleIds(rules, baselines, ["codex"])).toEqual([]);
   });
 
