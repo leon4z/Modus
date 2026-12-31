@@ -2,6 +2,12 @@
 
 [简体中文](./changelog.zh-CN.md)
 
+## 1.0.24 - 2026-12-31
+
+- Secondary text is easier to read. Empty and loading messages, descriptions on the Rules page, and subtitles in the file viewer were too faint. They now match other secondary text.
+- Wording is more consistent. Ellipses are written the same way everywhere, the note about global rules is shorter, and a single file reads "1 file".
+- Screen readers can tell the language. The page language follows the one you chose in Settings.
+
 ## 1.0.23 - 2026-12-31
 
 - Modus is now licensed under GPL-3.0 instead of MIT. You can still use, change and share it for free. If you share a changed version, you must offer its source code under the same license. Versions up to 1.0.22 stay under MIT.
