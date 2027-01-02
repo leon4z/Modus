@@ -69,24 +69,26 @@ impl Prepared {
     /// Returns where something went, for a rename or a deletion.
     pub fn write(self, registry: &ToolRegistry) -> Result<Option<String>, String> {
         let Self { tool, path, operation, content, checked } = self;
+        let seen = registry.of(&tool)?;
+        let agent = seen.agent().to_string();
         match operation {
             Operation::Save => {
                 let snapshot = checked.snapshot.ok_or(STALE_EDIT)?;
                 let expected = snapshot.content.clone();
-                files::save_snapshot(registry, &tool, &path, &content, &expected, Some(snapshot))?;
+                files::save_snapshot(&seen, &agent, &path, &content, &expected, Some(snapshot))?;
             }
-            Operation::Create => create_rule_file_domain(registry, tool, path, content)?,
+            Operation::Create => create_rule_file_domain(&seen, agent, path, content)?,
             Operation::Copy | Operation::Append => {
                 let append = operation == Operation::Append;
-                files::copy_snapshot(registry, &tool, &path, &content, append, checked.snapshot)?;
+                files::copy_snapshot(&seen, &agent, &path, &content, append, checked.snapshot)?;
             }
             Operation::Delete | Operation::Rename => {
                 let entry = checked.entry.ok_or(STALE_EDIT)?;
-                return entry.apply(&tool).map(|to| Some(to.to_string_lossy().into_owned()));
+                return entry.apply(&agent).map(|to| Some(to.to_string_lossy().into_owned()));
             }
             Operation::Inject => {
                 let tools = checked.tools.clone();
-                preview::apply_injection(checked, &tool)?;
+                preview::apply_injection(checked, &agent)?;
                 management::update_baselines_after_successful_sync(&tools)?;
             }
             Operation::Remove => {
@@ -102,8 +104,11 @@ impl Prepared {
     }
 }
 
-/// The file the global rule of an agent goes to.
+/// The file the global rule of an agent, or of one member, goes to.
 pub(crate) fn global_rule_file(registry: &ToolRegistry, tool: &str) -> Option<String> {
+    if let Some(member) = registry.of(tool).ok()?.member() {
+        return Some(member.rule_file.to_string_lossy().into_owned());
+    }
     let config = app_config::load_config();
     resolve_effective_global_rule_target(registry, &config, tool).map(|target| target.expanded_key())
 }

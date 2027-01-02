@@ -73,6 +73,26 @@ describe("adding an MCP server", () => {
     expect([get(activeView), get(activeToolId)]).toEqual(["mcp", "claude-code"]);
   });
 
+  it("adds to several members of one agent at once", async () => {
+    const member = { ...claude, tool_id: "hermes-agent:coder", path: "/home/.hermes/profiles/coder/config.yaml" };
+    const own = { ...claude, tool_id: "hermes-agent", path: "/home/.hermes/config.yaml" };
+    tools.set([{ id: "hermes-agent", name: "Hermes Agent", detected: true, members: [
+      { address: "hermes-agent", name: "", is_agent: true, is_default: true, own_settings: true, tool: null },
+      { address: "hermes-agent:coder", name: "coder", own_settings: true, tool: { id: "hermes-agent:coder", name: "Hermes Agent · coder" } },
+    ] }]);
+    mcp.listMcpAddPlaces.mockResolvedValue([own, member]);
+    mcp.addMcpServer.mockResolvedValue([{ ...target(own), path: own.path, error: null }, { ...target(member), path: null, error: "member_gone" }]);
+    render(DiscoverModule);
+    await click("MCP");
+    await click("Install GitHub");
+    for (const name of [/Default/, /coder/]) await fireEvent.click(await screen.findByRole("checkbox", { name }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install" })).toBeEnabled());
+    await click("Install");
+    await waitFor(() => expect(mcp.addMcpServer.mock.calls[0]?.[1]).toEqual([target(own), target(member)]));
+    expect(await screen.findByText(/Hermes Agent · coder/)).toBeInTheDocument();
+    expect(screen.queryByText(/member_gone/)).toBeNull();
+  });
+
   it("goes from reading about a server to adding it", async () => {
     render(DiscoverModule);
     await click("MCP");

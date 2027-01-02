@@ -4170,4 +4170,70 @@ describe("RulesModule managed state", () => {
     });
     expect(screen.queryByRole("button", { name: "Stop syncing" })).not.toBeInTheDocument();
   });
+
+  describe("members of an agent", () => {
+    const soul = "/home/.hermes/profiles/coder/SOUL.md";
+    const place = (id, path) => ({
+      id, name: id, detected: true, rule_sources: [{ label: "SOUL.md", path, content: "be brief" }],
+      capabilities: [{ id: "soul", kind: "rule", scope: "global", access: "writable", format: "markdown", source_path: path,
+        action_evidence: ["view", "save", "create", "inject"].map((action) => ({ action, supported: true })) }],
+    });
+    const memberState = (more = {}) => ({ tool_id: "hermes-agent:coder", agent: "hermes-agent", name: "coder", target_path: soul, chosen: false, with_agent: false, has_managed_block: false, ...more });
+    beforeEach(() => {
+      toolStores.tools.set([{ ...place("hermes-agent", "/home/.hermes/SOUL.md"), name: "Hermes Agent", members: [
+        { address: "hermes-agent", name: "", root: "/home/.hermes", is_agent: true, is_default: true, own_settings: true, tool: null },
+        { address: "hermes-agent:coder", name: "coder", root: "/home/.hermes/profiles/coder", own_settings: true, tool: place("hermes-agent:coder", soul) },
+      ] }]);
+      toolStores.activeToolId.set("hermes-agent");
+    });
+
+    it("saves the file of a member in the name of that member", async () => {
+      const user = userEvent.setup();
+      toolStores.activeRulesTab.set("tool");
+      rulesApiMocks.readRuleContent.mockResolvedValue({ content: "be brief", identity: "same" });
+      rulesApiMocks.previewRuleChange.mockResolvedValue({ revision: "r", identity: "same", warnings: [], tools: ["hermes-agent:coder"] });
+      rulesApiMocks.writeRule.mockResolvedValue("next");
+      render(RulesModule);
+      await user.click((await screen.findAllByRole("button", { name: /SOUL\.md/ }))[1]);
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await replaceSourceEditorText(user, "be kind");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(rulesApiMocks.writeRule).toHaveBeenCalledWith("hermes-agent:coder", soul, "be kind", "be brief", "r"));
+    });
+
+    it("lets a member join, and removes rules it was left with only after a confirmation", async () => {
+      const user = userEvent.setup();
+      managedRulesStateResponse = { ...cleanState, targets: [], members: [memberState({ has_managed_block: true })] };
+      rulesApiMocks.adoptRuleManagementTargets.mockResolvedValueOnce({ failed: [] });
+      rulesApiMocks.previewRuleChange.mockResolvedValue({ revision: "r", warnings: [], tools: ["hermes-agent:coder"] });
+      rulesApiMocks.leaveRuleManagementTargets.mockResolvedValue({ failed: [], state: managedRulesStateResponse });
+      render(RulesModule);
+      await user.click(await screen.findByRole("button", { name: "Injection targets" }));
+      expect(screen.getByText(/no longer updated/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Remove rules" }));
+      expect(await screen.findByText("Remove the synced rules from Hermes Agent · coder?")).toBeInTheDocument();
+      expect(rulesApiMocks.leaveRuleManagementTargets).not.toHaveBeenCalled();
+      await user.click(screen.getAllByRole("button", { name: "Remove rules" }).find((button) => !button.closest(".target-row")));
+      await waitFor(() => expect(rulesApiMocks.leaveRuleManagementTargets).toHaveBeenCalledWith("common_rule", ["hermes-agent:coder"],
+        { removeManagedBlock: true, revision: "r", expectedPath: soul }));
+
+      await user.click(await screen.findByRole("button", { name: "Injection targets" }));
+      const row = screen.getByText("coder").closest(".target-row");
+      await user.click(within(row).getByRole("button", { name: "Join sync" }));
+      expect(rulesApiMocks.adoptRuleManagementTargets).toHaveBeenCalledWith("common_rule", ["hermes-agent:coder"]);
+      expect(rulesApiMocks.injectDefaultRules).not.toHaveBeenCalled();
+    });
+
+    it("offers nothing where the file follows the agent or cannot be written", async () => {
+      const user = userEvent.setup();
+      managedRulesStateResponse = { ...cleanState, targets: [], members: [
+        memberState({ with_agent: true, has_managed_block: true }),
+        memberState({ tool_id: "hermes-agent:linked", name: "linked", obstacle: "rule_unsafe_path" }),
+      ] };
+      render(RulesModule);
+      await user.click(await screen.findByRole("button", { name: "Injection targets" }));
+      for (const name of ["coder", "linked"]) expect(within(screen.getByText(name).closest(".target-row")).queryByRole("button")).toBeNull();
+      expect(screen.getByText(/Synced with the agent/)).toBeInTheDocument();
+    });
+  });
 });

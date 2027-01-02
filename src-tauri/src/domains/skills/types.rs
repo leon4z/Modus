@@ -75,6 +75,10 @@ pub struct SkillEntry {
     pub path: Option<String>,
     pub shared_sources: Vec<SkillSourceEntry>,
     pub tool_statuses: Vec<ToolSkillStatus>,
+    /// The same for the members of agents, apart so that nothing takes them for the agent itself.
+    /// `tool_id` is the address of the member.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub member_statuses: Vec<ToolSkillStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<crate::adapters::skills::SkillPackageInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

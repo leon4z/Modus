@@ -56,12 +56,12 @@ fn expanded_raw_rule_path(path: &str) -> PathBuf {
     PathBuf::from(shellexpand::tilde(path).to_string())
 }
 
-fn effective_rule_capabilities(adapter: &dyn crate::adapters::ToolAdapter) -> Vec<ToolCapability> {
+fn effective_rule_capabilities(registry: &ToolRegistry, adapter: &dyn crate::adapters::ToolAdapter) -> Vec<ToolCapability> {
     let config = crate::platform::config::load_config();
     effective_capabilities::resolve_effective_capabilities(
         adapter.id(),
         &adapter.capabilities(),
-        &config,
+        &registry.settings_for(&config),
     )
 }
 
@@ -73,7 +73,7 @@ pub(super) fn effective_rule_capabilities_for_tool(
     if let Some(adapter) = registry.get_adapter(tool_id) {
         return Ok((
             adapter.id().to_string(),
-            effective_rule_capabilities(adapter),
+            effective_rule_capabilities(registry, adapter),
         ));
     }
     let config = crate::platform::config::load_config();
@@ -264,7 +264,7 @@ fn referenced_rule_owner(
     if !matches!(adapter.id(), "opencode" | "trae" | "trae-cn") {
         return Ok(None);
     }
-    let caps = effective_rule_capabilities(adapter);
+    let caps = effective_rule_capabilities(registry, adapter);
     if caps.iter().any(|cap| {
         (cap.id.starts_with("instructions-~/")
             || matches!(cap.id.as_str(), "trae-cli-agents" | "trae-cli-override"))

@@ -33,7 +33,8 @@ pub fn write_skill_file(
     expected_content: String,
 ) -> Result<(), String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
+    let registry = registry.focus_on_skill(Path::new(&skill_path))?;
     super::write_skill_file_domain(
         &registry,
         skill_path,
@@ -83,6 +84,21 @@ pub fn read_skill_file(skill_path: String, relative_path: String) -> Result<Stri
     super::read_skill_file_domain(skill_path, relative_path)
 }
 
+/// Goes ahead only where the preview said it would. The member of an agent can get another folder
+/// while the preview is open.
+fn as_previewed(
+    target: Option<String>,
+    dry_run: bool,
+    act: impl Fn(bool) -> Result<OperationPreview, String>,
+) -> Result<OperationPreview, String> {
+    if let Some(target) = target.filter(|_| !dry_run) {
+        if !act(true)?.changes.iter().any(|change| change.path == target) {
+            return Err("target_changed".into());
+        }
+    }
+    act(dry_run)
+}
+
 #[tauri::command(async)]
 pub fn install_skill_v2(
     registry: State<'_, Mutex<ToolRegistry>>,
@@ -90,11 +106,15 @@ pub fn install_skill_v2(
     tool_id: String,
     mode: String,
     source_path: Option<String>,
+    target: Option<String>,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
-    super::install_skill_v2_domain(&registry, skill_name, tool_id, mode, source_path, dry_run)
+    let mut registry = registry.lock().unwrap();
+    let (registry, tool_id) = registry.focus_to_change(&tool_id)?;
+    as_previewed(target, dry_run, |dry_run| {
+        super::install_skill_v2_domain(&registry, skill_name.clone(), tool_id.clone(), mode.clone(), source_path.clone(), dry_run)
+    })
 }
 
 #[tauri::command(async)]
@@ -103,11 +123,15 @@ pub fn copy_skill_to_tool(
     skill_name: String,
     tool_id: String,
     source_path: String,
+    target: Option<String>,
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
-    super::copy_skill_to_tool_domain(&registry, skill_name, tool_id, source_path, dry_run)
+    let mut registry = registry.lock().unwrap();
+    let (registry, tool_id) = registry.focus_to_change(&tool_id)?;
+    as_previewed(target, dry_run, |dry_run| {
+        super::copy_skill_to_tool_domain(&registry, skill_name.clone(), tool_id.clone(), source_path.clone(), dry_run)
+    })
 }
 
 #[tauri::command(async)]
@@ -118,7 +142,8 @@ pub fn link_shared_skill_to_tool(
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
+    let (registry, tool_id) = registry.focus_to_change(&tool_id)?;
     super::link_shared_skill_to_tool_domain(&registry, skill_name, tool_id, dry_run)
 }
 
@@ -131,7 +156,8 @@ pub fn rename_skill_source(
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
+    let registry = registry.focus_on_skill(Path::new(&source_path))?;
     super::rename_skill_source_domain(&registry, skill_name, source_path, new_skill_name, dry_run)
 }
 
@@ -144,7 +170,8 @@ pub fn uninstall_skill_v2(
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
+    let (registry, tool_id) = registry.focus_to_change(&tool_id)?;
     super::uninstall_skill_v2_domain(&registry, skill_name, tool_id, source_path, dry_run)
 }
 
@@ -157,7 +184,8 @@ pub fn delete_skill_from_tool_v2(
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
+    let (registry, tool_id) = registry.focus_to_change(&tool_id)?;
     super::delete_skill_from_tool_v2_domain(
         &registry,
         skill_name,
@@ -177,7 +205,8 @@ pub fn cleanup_duplicate_skill_sources(
     dry_run: bool,
 ) -> Result<OperationPreview, String> {
     let _turn = lock::files()?;
-    let registry = registry.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
+    let registry = registry.focus_on_skill(Path::new(&keep_source_path))?;
     super::cleanup_duplicate_skill_sources_domain(
         &registry,
         skill_name,
@@ -201,7 +230,9 @@ pub fn create_local_skill(
     content: String,
 ) -> Result<PathBuf, String> {
     let _turn = lock::files()?;
-    creation::save(&registry.lock().unwrap(), id, root, name, content)
+    let mut registry = registry.lock().unwrap();
+    let (registry, id) = registry.focus_to_change(&id)?;
+    creation::save(&registry, id, root, name, content)
 }
 #[tauri::command(async)]
 pub fn create_skill_entry(
@@ -211,7 +242,9 @@ pub fn create_skill_entry(
     folder: bool,
 ) -> Result<(), String> {
     let _turn = lock::files()?;
-    creation::add_entry(&registry.lock().unwrap(), source, relative, folder)
+    let mut registry = registry.lock().unwrap();
+    let registry = registry.focus_on_skill(&source)?;
+    creation::add_entry(&registry, source, relative, folder)
 }
 #[tauri::command(async)]
 pub fn change_skill_entry(
@@ -221,7 +254,9 @@ pub fn change_skill_entry(
     action: creation::EntryAction,
 ) -> Result<(), String> {
     let _turn = lock::files()?;
-    creation::change_entry(&registry.lock().unwrap(), &source, &relative, action)
+    let mut registry = registry.lock().unwrap();
+    let registry = registry.focus_on_skill(&source)?;
+    creation::change_entry(&registry, &source, &relative, action)
 }
 
 #[tauri::command(async)]
@@ -233,8 +268,10 @@ pub fn change_shared_source(
     expected: Option<String>,
 ) -> Result<(OperationPreview, String), String> {
     let _turn = lock::files()?;
+    let mut registry = registry.lock().unwrap();
+    let registry = registry.focus_on_skill(&path)?;
     creation::shared_change(
-        &registry.lock().unwrap(),
+        &registry,
         name,
         path,
         remove,
@@ -253,4 +290,27 @@ pub fn diff_skill_text(left: String, right: String) -> Result<String, String> {
         .diff_lines(&left, &right)
         .unified_diff()
         .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn nothing_is_written_where_the_preview_did_not_say() {
+        let ran = RefCell::new(vec![]);
+        let go = |target: Option<&str>, dry_run| {
+            ran.borrow_mut().clear();
+            let act = |dry: bool| {
+                ran.borrow_mut().push(dry);
+                let change = StructuredChange { path: "/b/demo".into(), ..Default::default() };
+                Ok(OperationPreview { changes: vec![change], ..Default::default() })
+            };
+            (as_previewed(target.map(String::from), dry_run, act).err(), ran.borrow().clone())
+        };
+        assert_eq!(go(Some("/a/demo"), false), (Some("target_changed".into()), vec![true]));
+        assert_eq!(go(Some("/b/demo"), false), (None, vec![true, false]));
+        assert_eq!(go(None, true), (None, vec![true]));
+    }
 }

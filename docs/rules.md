@@ -48,6 +48,15 @@ WorkBuddy and WorkBuddy AI use the current personal or enterprise account’s `S
 
 **In sync** means the managed section matches the saved global rules. Check the tool itself to see which rules a particular session uses.
 
+## Members of Hermes Agent and OpenClaw
+
+Each Hermes profile and each OpenClaw agent has its own rule file. Under **Rules → Agents**, their files are grouped by member.
+
+The global rule goes only to the default member. To use it for another one, open **Injection targets**, unfold the members below the agent, select **Join sync** and then inject. New members are never added for you.
+
+- An OpenClaw member needs an `AGENTS.md` first. Modus does not create one in its workspace.
+- Cloning a Hermes profile copies the global rule in it too. A member that has not joined keeps that copy without updates. Let it join, or select **Remove rules**.
+
 ## File Safety
 
 Rules is file-backed. When Modus writes to external tool files, it should make the change explicit before the write happens.

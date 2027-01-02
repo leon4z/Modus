@@ -88,7 +88,7 @@ export function pluginParts(parts) {
     .filter((row) => row.parts.length);
 }
 
-const KNOWN_ERRORS = new Set(["offline", "busy", "no_program", "unknown_state", "no_list", "too_slow", "unknown_source", "too_large", "unreadable", "not_text", "not_found", "moved", "not_public", "changed", "not_installed", "read_only", "command_changed", "name_taken"]);
+const KNOWN_ERRORS = new Set(["offline", "busy", "no_program", "unknown_state", "no_list", "too_slow", "unknown_source", "too_large", "unreadable", "not_text", "not_found", "moved", "not_public", "changed", "not_installed", "read_only", "command_changed", "name_taken", "member_gone", "member_settings_linked"]);
 
 /** @param {unknown} cause */
 export function pluginErrorKey(cause) {

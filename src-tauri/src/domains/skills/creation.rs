@@ -30,7 +30,7 @@ fn direct(path: &Path) -> Result<(), String> {
 }
 
 pub(super) fn destinations(registry: &ToolRegistry) -> Vec<Destination> {
-    writable_directories(&enabled_tools(registry), true)
+    writable_directories(&enabled_agents_and_members(registry), true)
 }
 
 fn writable_directories(tools: &[DetectedTool], new_skill: bool) -> Vec<Destination> {
@@ -197,6 +197,19 @@ fn same_name_among(
         .collect())
 }
 
+/// Without the members whose Skills are really those of another one.
+fn enabled_agents_and_members(registry: &ToolRegistry) -> Vec<DetectedTool> {
+    let config = crate::platform::config::load_config();
+    let mut tools = inventory_detected_tools_for_config(registry, &config);
+    let linked: Vec<String> = registry.members().into_iter()
+        .filter(|member| member.linked)
+        .map(|member| member.address)
+        .collect();
+    let members = registry.detect_members(&tools, &config);
+    tools.extend(members.into_iter().filter(|member| !linked.contains(&member.id)));
+    tools
+}
+
 /// A folder a downloaded skill can be added to, with the skills already there under that name.
 #[derive(Serialize)]
 pub(crate) struct Place {
@@ -208,7 +221,7 @@ pub(crate) struct Place {
 /// Where the skill can go, and the enabled agents that read the shared folder on their own.
 /// Looking for agents takes a while, so both come from one look.
 pub(crate) fn places(registry: &ToolRegistry, name: &str) -> (Vec<Place>, Vec<String>) {
-    let tools = enabled_tools(registry);
+    let tools = enabled_agents_and_members(registry);
     let places = writable_directories(&tools, true)
         .into_iter()
         .filter_map(|Destination { id, root }| {
@@ -227,7 +240,7 @@ pub(crate) fn places(registry: &ToolRegistry, name: &str) -> (Vec<Place>, Vec<St
 /// Skill folders in the shared folder and in those of every enabled agent.
 pub(crate) fn existing(registry: &ToolRegistry) -> Vec<PathBuf> {
     let mut roots = vec![env::generic_skills_dir()];
-    for tool in enabled_tools(registry) {
+    for tool in enabled_agents_and_members(registry) {
         roots.extend(tool_skill_roots(&tool, &[ToolCapabilityAction::View]));
     }
     roots.sort();
@@ -469,8 +482,15 @@ pub(crate) fn shared_change(
             Some(if unlink { "symlink" } else { "file" }),
         );
         let mut affected = Vec::new();
-        for tool in registry.detect_all().into_iter().filter(|t| t.detected) {
-            if detected_tool_can_read_shared_skills(&tool) {
+        let config = crate::platform::config::load_config();
+        let mut tools = registry.detect_all_for_config(&config);
+        tools.extend(registry.detect_members(&tools, &config));
+        for tool in tools.into_iter().filter(|t| t.detected) {
+            // A member with a copy of its own goes on using that.
+            let has_own = crate::platform::tool_adapters::members::split_member(&tool.id).1.is_some()
+                && tool_skill_roots(&tool, &[ToolCapabilityAction::View]).iter()
+                    .any(|root| find_skill_dirs_in_root(root, &name).iter().any(|own| own.exists() && !skill_path_resolves_to(own, &path)));
+            if !has_own && detected_tool_can_read_shared_skills(&tool) {
                 affected.push(tool.name.clone());
             }
             for root in tool_skill_roots(&tool, &[ToolCapabilityAction::View]) {

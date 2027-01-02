@@ -2779,6 +2779,9 @@ fn known_tool_skill_source_paths_with_generic_dir(
         .filter(|source| source.owner != SUBJECT_SHARED)
         .map(|source| source.path)
         .collect::<Vec<_>>();
+    for folder in registry.skill_folders_of_members() {
+        paths.extend(find_skill_dirs_in_root(&folder, skill_name));
+    }
     paths.sort();
     paths.dedup();
     paths

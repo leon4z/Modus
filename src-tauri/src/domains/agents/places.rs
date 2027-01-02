@@ -13,6 +13,8 @@ pub(super) struct Places {
     /// The global rule file, read next to the built-in one.
     pub rule_file: Option<PathBuf>,
     pub reads_shared: Option<bool>,
+    /// The folder of one member, where hooks can be as well.
+    pub workspace: Option<PathBuf>,
 }
 
 impl Places {
@@ -26,7 +28,16 @@ impl Places {
             folders: Folders::new(home, folders),
             rule_file,
             reads_shared: Some(detected_tool_can_read_shared_skills(tool)),
+            workspace: None,
         }
+    }
+
+    /// The same for a member that has a whole copy of this folder of the agent.
+    pub fn in_folder(mut self, home: &Path, default: &Path, folder: &Path) -> Self {
+        if let (Some(default), Some(folder)) = (default.to_str(), folder.to_str()) {
+            self.folders = Folders::new(home, [(default, folder)]);
+        }
+        self
     }
 
     /// Only what Settings says about the folders.

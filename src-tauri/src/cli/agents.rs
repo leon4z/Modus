@@ -92,8 +92,12 @@ pub(super) fn listed(context: &Context) -> Vec<Value> {
     let config = context.config();
     let all = context.registry().detect_all_for_config(&config);
     let enabled = tools::active_managed_tool_ids(&all, &config);
+    let members = context.registry().members();
     let row = |tool: &crate::adapters::DetectedTool| {
-        json!({
+        let inside: Vec<_> = members.iter().filter(|member| tool.detected && member.agent == tool.id && !member.is_agent)
+            .map(|member| json!({ "id": member.address, "name": member.name }))
+            .collect();
+        let mut row = json!({
             "id": tool.id,
             "name": tool.name,
             "found": tool.detected,
@@ -101,7 +105,11 @@ pub(super) fn listed(context: &Context) -> Vec<Value> {
             "added_by_user": config.custom_tools.iter().any(|own| canonical_tool_id(&own.id) == tool.id),
             "folder": tool.config_dir,
             "reads_shared_skills": skills::detected_tool_can_read_shared_skills(tool),
-        })
+        });
+        if !inside.is_empty() {
+            row["members"] = json!(inside);
+        }
+        row
     };
     all.iter().map(row).collect()
 }
@@ -119,12 +127,16 @@ pub(super) fn rows(agents: &[Value], also_missing: bool) -> String {
 
 fn list(context: &Context) -> Result<Reply, Failure> {
     let agents = listed(context);
-    let text = rows(&agents, true);
+    let mut text = rows(&agents, true);
+    let members: Vec<_> = agents.iter().filter_map(|agent| agent["members"].as_array()).flatten().filter_map(|member| member["id"].as_str()).collect();
+    if !members.is_empty() {
+        text.push_str(&format!("\n\nMembers, each with files of its own: {}", members.join(", ")));
+    }
     Ok(Reply::new(json!({ "agents": agents }), text))
 }
 
 fn show(context: &Context, id: &str, project: Option<String>) -> Result<Reply, Failure> {
-    let tool = context.agents(&Agents::just(id))?.remove(0);
+    let tool = context.one(&Agents::just(id))?;
     let project = project.map(|path| absolute(&path).to_string_lossy().into_owned());
     let found = agents::look(&context.registry, &tool.id, project.clone())?;
     let shown = mask::value(&serde_json::to_value(&found).map_err(|_| Failure::from("unreadable"))?);

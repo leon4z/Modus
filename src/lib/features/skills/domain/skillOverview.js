@@ -1,5 +1,5 @@
 // Purpose: Turn the inventory into the Skills the pages list and the viewer opens.
-import { entryMode, normalizeSkillStatus, sharedEntries } from "./skillDomain.js";
+import { allStatuses, entryMode, normalizeSkillStatus, sharedEntries } from "./skillDomain.js";
 
 /** @param {string} status */
 function mapInventoryStatusToMode(status) {
@@ -51,6 +51,8 @@ export function mapInventoryToOverview(entries, managedIds) {
   return sourceSkills.map((/** @type {any} */ entry) => {
     const toolStatuses = (entry.tool_statuses || entry.toolStatuses || [])
       .filter((/** @type {any} */ status) => managedIds.includes(String(status?.tool_id || status?.toolId)));
+    const memberStatuses = (entry.member_statuses || entry.memberStatuses || [])
+      .filter((/** @type {any} */ status) => managedIds.includes(String(status?.tool_id || status?.toolId).split(":")[0]));
     const installed_in = toolStatuses
       .map((/** @type {any} */ ts) => ({ ts, source: usableInventorySource(ts) }))
       .filter((/** @type {any} */ { source }) => Boolean(source))
@@ -66,9 +68,10 @@ export function mapInventoryToOverview(entries, managedIds) {
       display_name: entry.display_name || entry.displayName || entry.name,
       sharedSources: entry.sharedSources || entry.shared_sources,
       description: entry.description || "",
-      path: primaryPathForToolStatuses(toolStatuses) || sharedEntries(entry)[0]?.path || "",
+      path: primaryPathForToolStatuses(toolStatuses) || sharedEntries(entry)[0]?.path || primaryPathForToolStatuses(memberStatuses),
       installed_in,
       tool_statuses: toolStatuses,
+      member_statuses: memberStatuses,
       has_variants: entry.hasVariants || entry.has_variants || [],
       variant_paths: entry.variantPaths || entry.variant_paths || {},
       package: entry.package || null,
@@ -83,7 +86,7 @@ export function hasSharedSkillSource(item) {
 
 /** @param {any} entry */
 function inventoryEntryHasSource(entry) {
-  const statuses = entry?.tool_statuses || entry?.toolStatuses || [];
+  const statuses = allStatuses(entry);
   return hasSharedSkillSource(entry) || statuses.some((/** @type {any} */ status) =>
     (isSkillStatusInstalledLike(status?.status)
       || normalizeSkillStatus(status?.status) === "brokenSymlink")
@@ -113,6 +116,7 @@ export function updateViewedSkill(viewing, entry) {
     sharedSources: entry.sharedSources,
     installed_in: entry.installed_in || viewing.installed_in || [],
     tool_statuses: entry.tool_statuses || [],
+    member_statuses: entry.member_statuses || [],
     has_variants: entry.has_variants || viewing.has_variants || [],
     variant_paths: entry.variant_paths || viewing.variant_paths || {},
     package: entry.package || viewing.package || null,

@@ -7,10 +7,11 @@ use super::{
     claude_code, codex, plugins, profiles, projects, removal, AgentContext, ContextItem, Hook, LoadState, Origin,
     PluginSummary, Section,
 };
-use crate::adapters::{DetectedTool, RuleFormat, ToolRegistry};
+use crate::adapters::{DetectedTool, RuleFormat, Seen, ToolRegistry};
 use crate::domains::mcp::list_mcp_config_sources_domain;
 use crate::domains::skills::{detected_tool_can_read_shared_skills, list_detected_tool_skills};
 use crate::platform::env;
+use crate::platform::tool_adapters::members::split_member;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -85,10 +86,10 @@ pub fn save_agent_item(
     let config = crate::platform::config::load_config();
     let id = {
         let registry = registry.lock().unwrap();
-        crate::domains::tools::canonical_active_tool_id(&registry, &config, &tool_id)?
+        crate::domains::tools::canonical_active_tool_id(&registry, &config, split_member(&tool_id).0)?
     };
     let project = projects::Project::open(Path::new(&project))?;
-    let context = inspect(&registry, &id, Some(&project))?;
+    let context = inspect(&registry, &tool_id, Some(&project))?;
     let backups = env::backups_dir().join("projects").join(&id);
     let item = item.find(&context)?;
     editing::save(&project, item, &content, &revision, &backups)
@@ -133,9 +134,11 @@ pub fn remove_agent_hook(
     delete_hook(&registry, &tool_id, project, &id)
 }
 
-fn enabled(registry: &Mutex<ToolRegistry>, tool: &str) -> Result<String, String> {
+fn enabled(registry: &Mutex<ToolRegistry>, address: &str) -> Result<String, String> {
     let config = crate::platform::config::load_config();
-    crate::domains::tools::canonical_active_tool_id(&registry.lock().unwrap(), &config, tool)
+    let registry = registry.lock().unwrap();
+    registry.settings_of(address)?;
+    crate::domains::tools::canonical_active_tool_id(&registry, &config, split_member(address).0)
 }
 
 /// The caller holds the lock on the files.
@@ -145,17 +148,56 @@ pub(crate) fn delete_hook(
     project: Option<String>,
     id: &str,
 ) -> Result<Option<PathBuf>, String> {
-    let tool = enabled(registry, tool)?;
+    let owner = enabled_for_hooks(registry, tool)?;
     let project = opened(project)?;
-    let read = || {
-        let hooks = inspect(registry, &tool, project.as_ref())?.hooks;
-        let mut hooks = hooks.into_iter().flatten();
-        hooks.find(|hook| hook.id == id).ok_or_else(|| "hook_gone".to_string())
-    };
+    let read = || deletable_hook(registry, tool, project.as_ref(), id);
     let trash = |path: &Path| crate::domains::skills::repositories::trash_entry(path).map(|_| ());
-    let backups = env::backups_dir().join("hooks").join(&tool);
+    let backups = env::backups_dir().join("hooks").join(&owner);
     // Codex keeps what the user approved under the position of each command.
-    removal::remove(read, tool == "codex", &backups, trash)
+    removal::remove(read, owner == "codex", &backups, trash)
+}
+
+/// OpenClaw members share their hooks, except the ones in the folder of each.
+fn own_folder(registry: &Mutex<ToolRegistry>, address: &str) -> Result<Option<PathBuf>, String> {
+    let registry = registry.lock().unwrap();
+    let seen = registry.of(address)?;
+    Ok(seen.member().filter(|member| !member.own_settings).map(|member| member.root.clone()))
+}
+
+fn enabled_for_hooks(registry: &Mutex<ToolRegistry>, address: &str) -> Result<String, String> {
+    let agent = own_folder(registry, address)?.map(|_| split_member(address).0);
+    enabled(registry, agent.unwrap_or(address))
+}
+
+fn deletable_hook(
+    registry: &Mutex<ToolRegistry>,
+    address: &str,
+    project: Option<&projects::Project>,
+    id: &str,
+) -> Result<Hook, String> {
+    let mut hooks = inspect(registry, address, project)?.hooks.into_iter().flatten();
+    let hook = hooks.find(|hook| hook.id == id).ok_or("hook_gone")?;
+    if let Some(folder) = own_folder(registry, address)? {
+        // The workspace can be the very folder of OpenClaw, where the shared hooks are.
+        let common = registry.lock().unwrap().get_adapter(split_member(address).0).map(|agent| agent.config_dir().join("hooks"));
+        let file = Path::new(&hook.path).canonicalize().map_err(|_| "hook_gone")?;
+        let inside = |folder: &Path| folder.canonicalize().is_ok_and(|folder| file.starts_with(folder));
+        if !inside(&folder) || common.is_some_and(|common| inside(&common)) {
+            return Err("members_share".into());
+        }
+    }
+    Ok(hook)
+}
+
+/// The hook `delete_hook` would delete, to show it first.
+pub(crate) fn hook_to_delete(
+    registry: &Mutex<ToolRegistry>,
+    tool: &str,
+    project: Option<String>,
+    id: &str,
+) -> Result<Hook, String> {
+    enabled_for_hooks(registry, tool)?;
+    deletable_hook(registry, tool, opened(project)?.as_ref(), id)
 }
 
 fn opened(project: Option<String>) -> Result<Option<projects::Project>, String> {
@@ -170,28 +212,45 @@ fn inspect(
     project: Option<&projects::Project>,
 ) -> Result<AgentContext, String> {
     // Only the registry needs the lock, so reading a large project does not hold up other pages.
-    let (personal, places) = {
+    let (id, personal, places, fixed) = {
         let registry = registry.lock().unwrap();
-        let tool = registry
+        let seen = registry.of(id)?;
+        let id = seen.agent().to_string();
+        let tool = seen
             .detect_all()
             .into_iter()
             .find(|tool| tool.id == id && tool.detected);
-        tool.map(|tool| (personal(&registry, &tool), Places::of(&env::home_dir(), &tool)))
-            .unwrap_or_default()
+        let (personal, places) = tool.map(|tool| (personal(&registry, &seen, &tool), places(&seen, &tool))).unwrap_or_default();
+        let fixed = seen.member().is_some_and(|member| member.settings_linked);
+        (id, personal, places, fixed)
     };
     let mut found =
-        context(id, project, personal, &places).ok_or_else(|| "unsupported_agent".to_string())?;
-    let removable = crate::domains::discover::removable_plugins(id);
+        context(&id, project, personal, &places).ok_or_else(|| "unsupported_agent".to_string())?;
+    let removable = crate::domains::discover::removable_plugins(&id);
     for plugin in found.plugins.iter_mut().flatten() {
-        plugin.id = plugin.id.take().filter(|id| removable(id));
+        plugin.id = plugin.id.take().filter(|id| removable(id) && !fixed);
+        plugin.own &= !fixed;
+    }
+    for hook in found.hooks.iter_mut().flatten().filter(|_| fixed) {
+        hook.removable = None;
     }
     Ok(found)
 }
 
-/// The plugins an agent has for all projects, by the names its own command uses.
-pub(crate) fn installed_plugins(id: &str) -> Result<Vec<String>, String> {
+fn places(seen: &Seen, tool: &DetectedTool) -> Places {
+    let mut places = Places::of(&env::home_dir(), tool);
+    places.workspace = seen.member().filter(|member| !member.own_settings).map(|member| member.root.clone());
+    places
+}
+
+/// The plugins an agent has for all projects, by the names its own command uses. `member` is the
+/// built-in folder of the agent, and the one that a member has instead.
+pub(crate) fn installed_plugins(id: &str, member: Option<(&Path, &Path)>) -> Result<Vec<String>, String> {
     let home = env::home_dir();
-    let places = Places::saved(&home, id);
+    let mut places = Places::saved(&home, id);
+    if let Some((default, folder)) = member {
+        places = places.in_folder(&home, default, folder);
+    }
     let scene = Scene::new(&home, profiles::profile(id).ok_or("not_found")?, None, &places);
     let mut context = AgentContext::default();
     let found = plugins::installed(&scene, &mut context).unwrap_or_default();
@@ -219,8 +278,8 @@ pub(crate) fn delete_own_plugin(
     tool: &str,
     path: &str,
 ) -> Result<(), String> {
-    let tool = enabled(registry, tool)?;
-    let plugins = inspect(registry, &tool, None)?.plugins;
+    enabled(registry, tool)?;
+    let plugins = inspect(registry, tool, None)?.plugins;
     let own = plugins.iter().flatten().any(|plugin| plugin.own && plugin.path == path);
     if !own {
         return Err("item_gone".into());
@@ -257,7 +316,7 @@ fn context(
 
 /// The same sources the Rules, Skills and MCP pages list. Claude Code and Codex find their own,
 /// starting from `Places`.
-fn personal(registry: &ToolRegistry, tool: &DetectedTool) -> Personal {
+fn personal(all: &ToolRegistry, registry: &Seen, tool: &DetectedTool) -> Personal {
     let id = tool.id.as_str();
     if matches!(id, "claude-code" | "codex") {
         return Personal::default();
@@ -272,8 +331,14 @@ fn personal(registry: &ToolRegistry, tool: &DetectedTool) -> Personal {
             .collect(),
         skills: skills(tool, shared),
         reads_shared: detected_tool_can_read_shared_skills(tool),
+        only_skills: registry.member().and_then(|member| member.only_skills.clone()),
         ..Personal::default()
     };
+    // What all members of the agent read comes last, as it does for OpenClaw.
+    let common = registry.member().filter(|member| !member.own_settings);
+    let common = common.and_then(|_| all.get_adapter(id)?.skills_dir());
+    found.only_first = registry.member().is_some_and(|member| !member.own_settings);
+    found.skills.extend(common.iter().flat_map(|dir| general::skill_folders(dir)).map(|dir| (dir, Origin::Personal)));
     for source in list_mcp_config_sources_domain(registry, id.to_string()) {
         let path = PathBuf::from(source.path.unwrap_or_default());
         let servers = source.servers.into_iter();
@@ -319,8 +384,14 @@ pub(crate) struct Overview {
 }
 
 /// `None` for agents whose loading rules Modus does not know.
-pub(crate) fn overview(registry: &ToolRegistry, tool: &DetectedTool) -> Option<Overview> {
-    context(&tool.id, None, personal(registry, tool), &Places::of(&env::home_dir(), tool)).map(summary)
+pub(crate) fn overview(all: &ToolRegistry, seen: &Seen, tool: &DetectedTool) -> Option<Overview> {
+    context(&tool.id, None, personal(all, seen, tool), &places(seen, tool)).map(summary)
+}
+
+/// Only the hooks and plugins that need the user, without reading what the member loads otherwise.
+pub(crate) fn troubles(seen: &Seen, tool: &DetectedTool) -> Overview {
+    let nothing = Personal { reads_shared: true, ..Personal::default() };
+    context(&tool.id, None, nothing, &places(seen, tool)).map(summary).unwrap_or_default()
 }
 
 pub(super) fn summary(context: AgentContext) -> Overview {

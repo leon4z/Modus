@@ -368,6 +368,27 @@ describe("Discover", () => {
     expect(await screen.findByRole("combobox", { name: /left/i })).toHaveValue(taken[0].path);
   });
 
+  it("lists the members of an agent under it and installs into the chosen ones", async () => {
+    const member = (/** @type {string} */ agent, /** @type {string} */ id) => ({ address: `${agent}:${id}`, name: id, is_agent: false,
+      tool: { id: `${agent}:${id}`, name: `${agent} · ${id}`, detected: true } });
+    tools.set([
+      { id: "hermes-agent", name: "Hermes Agent", detected: true, members: [{ address: "hermes-agent", name: "default", is_agent: true, tool: null }, member("hermes-agent", "coder")] },
+      { id: "openclaw", name: "OpenClaw", detected: true, members: [member("openclaw", "main")] },
+    ]);
+    const places = ["hermes-agent:coder", "openclaw:main", "openclaw", "hermes-agent"].map((id) => ({ id, root: `/home/${id}`, existing: [] }));
+    api.inspectSkill.mockResolvedValue(detail({ places: [shared, ...places] }));
+    const add = await openAdd();
+    await fireEvent.click(screen.getByRole("radio", { name: /Selected agents/ }));
+    expect(screen.getAllByRole("checkbox").map((box) => [box.getAttribute("aria-label"), box.closest("label")?.textContent?.trim()])).toEqual([
+      ["Hermes Agent · Default", "Default"], ["hermes-agent · coder", "coder"],
+      ["OpenClaw · All members", "All members"], ["openclaw · main", "main"],
+    ]);
+    await fireEvent.click(screen.getByRole("checkbox", { name: "hermes-agent · coder" }));
+    await fireEvent.click(screen.getByRole("checkbox", { name: "OpenClaw · All members" }));
+    await fireEvent.click(add);
+    expect(api.addSkill).toHaveBeenCalledWith(7, "skills/pdf", [{ id: "hermes-agent:coder", root: "/home/hermes-agent:coder" }, { id: "openclaw", root: "/home/openclaw" }]);
+  });
+
   it("reports a place that failed without hiding the ones that worked", async () => {
     api.addSkill.mockResolvedValue([
       { id: "claude-code", path: "/home/.claude/skills/pdf", error: null },

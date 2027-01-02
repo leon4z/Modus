@@ -1,8 +1,8 @@
 // Purpose: Own Dashboard aggregation over detected and managed tools.
 
 use super::*;
-use crate::adapters::{DetectedTool, PrimaryConfigHealth, RuleFormat, RuleSource, ToolRegistry};
-use crate::domains::agents::{overview, Hook, Overview, PluginSummary};
+use crate::adapters::{AgentMember, DetectedTool, PrimaryConfigHealth, RuleFormat, RuleSource, ToolRegistry};
+use crate::domains::agents::{overview, troubles, Hook, Overview, PluginSummary};
 use crate::domains::mcp::{get_mcp_diagnostics_for_config_domain, unreadable_mcp_files};
 use crate::domains::skills::list_detected_tool_skills;
 use crate::domains::tools::active_managed_tool_ids;
@@ -63,7 +63,15 @@ pub(crate) fn get_dashboard_for_config(
         };
         let config_count = config_files.len();
         // The same numbers as on the agent's own page, plugins included.
-        let known = tool.detected.then(|| overview(registry, tool)).flatten();
+        // What every member of OpenClaw has is different, so this is what its default member has.
+        let members: Vec<_> = registry.members().into_iter().filter(|member| member.agent == tool.id).collect();
+        let shown = members.iter().find(|member| member.is_default && !member.is_agent);
+        let shown = shown.and_then(|member| registry.of(&member.address).ok());
+        let known = tool.detected.then(|| match &shown {
+            Some(seen) => seen.detect_all().iter().find_map(|own| overview(registry, seen, own)),
+            None => overview(registry, &registry.of(&tool.id).ok()?, tool),
+        });
+        let known = known.flatten();
         let found = known.unwrap_or_else(|| file_counts(registry, tool, config));
 
         if tool.detected {
@@ -73,6 +81,26 @@ pub(crate) fn get_dashboard_for_config(
         total_skills += found.skills;
         total_configs += config_count;
         total_mcp += found.mcp;
+
+        // What lies in the folder of the member shown is named after it, and the rest after the agent.
+        let shown = shown.as_ref().and_then(|seen| seen.member());
+        let (own, common) = found.hook_problems.into_iter()
+            .partition(|hook| shown.is_some_and(|member| Path::new(&hook.path).starts_with(&member.root)));
+        let mut wrong = problems(
+            tool,
+            &tool.id,
+            custom_path_missing(tool, config),
+            unreadable_files(registry, tool, &config_files, config),
+            common,
+            found.lost_plugins,
+        );
+        if let Some(member) = shown {
+            wrong.extend(problems(tool, &member.address, false, vec![], own, vec![]));
+        }
+        let others = members.iter().filter(|member| tool.detected && !member.is_agent && shown.is_none_or(|shown| shown.address != member.address));
+        for member in others {
+            wrong.extend(member_problems(registry, member, config));
+        }
 
         stats.push(ToolStats {
             tool_id: tool.id.clone(),
@@ -85,13 +113,7 @@ pub(crate) fn get_dashboard_for_config(
             mcp_count: found.mcp,
             hook_count: found.hooks,
             plugin_count: found.plugins,
-            problems: problems(
-                tool,
-                custom_path_missing(tool, config),
-                unreadable_files(registry, tool, &config_files, config),
-                found.hook_problems,
-                found.lost_plugins,
-            ),
+            problems: wrong,
         });
     }
 
@@ -105,8 +127,33 @@ pub(crate) fn get_dashboard_for_config(
     }
 }
 
+/// What is wrong in the files of one member, and not already said about its agent.
+fn member_problems(
+    registry: &ToolRegistry,
+    member: &AgentMember,
+    config: &app_config::AppConfig,
+) -> Vec<ToolProblem> {
+    let Ok(seen) = registry.of(&member.address) else {
+        return vec![];
+    };
+    // A linked file is reported for the member it belongs to.
+    let Some(tool) = seen.detect_all_for_config(config).into_iter().next().filter(|_| !member.settings_linked) else {
+        return vec![];
+    };
+    let found = troubles(&seen, &tool);
+    if member.own_settings {
+        let files = list_config_files_for_config_domain(&seen, tool.id.clone(), config);
+        let files = unreadable_files(&seen, &tool, &files, config);
+        return problems(&tool, &member.address, false, files, found.hook_problems, found.lost_plugins);
+    }
+    let own = |hook: &Hook| Path::new(&hook.path).starts_with(&member.root);
+    problems(&tool, &member.address, false, vec![], found.hook_problems.into_iter().filter(own).collect(), vec![])
+}
+
+/// `address` is the agent, or the member that has the problem.
 fn problems(
     tool: &DetectedTool,
+    address: &str,
     custom_path_missing: bool,
     files: Vec<UnreadableFile>,
     hooks: Vec<Hook>,
@@ -118,7 +165,7 @@ fn problems(
     let problem = |kind, key| ToolProblem {
         kind,
         key,
-        tool_ids: vec![tool.id.clone()],
+        tool_ids: vec![address.to_string()],
         ..ToolProblem::default()
     };
     let mut found = Vec::new();
@@ -128,7 +175,7 @@ fn problems(
     } else {
         custom_path_missing.then_some("config_missing")
     };
-    found.extend(config.map(|kind| problem(kind, format!("config:{}", tool.id))));
+    found.extend(config.map(|kind| problem(kind, format!("config:{address}"))));
     found.extend(files.into_iter().map(|file| ToolProblem {
         view: Some(file.view),
         path: Some(file.path.clone()),
@@ -138,7 +185,7 @@ fn problems(
         let mut keys: Vec<_> = hooks.iter().map(Hook::problem_key).collect();
         keys.sort();
         found.push(ToolProblem {
-            key: format!("hooks:{}:{}", tool.id, keys.join("\n")),
+            key: format!("hooks:{address}:{}", keys.join("\n")),
             hooks,
             ..problem("hooks", String::new())
         });
@@ -146,7 +193,7 @@ fn problems(
     found.extend(plugins.into_iter().map(|plugin| ToolProblem {
         name: Some(plugin.name.clone()),
         path: plugin.missing,
-        ..problem("plugin_missing", format!("plugin:{}:{}:{}", tool.id, plugin.name, plugin.path))
+        ..problem("plugin_missing", format!("plugin:{address}:{}:{}", plugin.name, plugin.path))
     }));
     found
 }

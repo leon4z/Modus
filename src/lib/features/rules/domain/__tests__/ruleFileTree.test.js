@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ruleFileTree, ruleTreeEntry } from "../ruleFileTree.js";
+import { memberRuleTree, rulePlaceOf, rulePlaces, ruleFileTree, ruleTreeEntry } from "../ruleFileTree.js";
 
 /** @param {string} key */
 const translate = key => key;
@@ -60,5 +60,39 @@ describe("rule file navigation", () => {
     const rows = ruleFileTree({ id: "openclaw" }, [file], [], "", translate, () => true);
     expect(rows[0]).toMatchObject({ label: "lead, helper", path: "/project" });
     expect(rows[1].rule.label).toBe("AGENTS.md");
+  });
+
+  it("groups the files of each member and finds who a file belongs to", () => {
+    const member = (/** @type {string} */ id, more = {}) => ({
+      address: "hermes-agent:" + id, name: id, root: "/.hermes/profiles/" + id, own_settings: true, linked: false,
+      tool: { id: "hermes-agent:" + id, capabilities: [] }, ...more,
+    });
+    const agent = { id: "hermes-agent", capabilities: [], members: [
+      { address: "hermes-agent", name: "", root: "/.hermes", is_agent: true, own_settings: true, tool: null },
+      member("code"), member("coder"), member("same-skills", { linked: true }),
+    ] };
+    const places = rulePlaces(agent);
+    const files = ["/.hermes/SOUL.md", "/.hermes/profiles/coder/SOUL.md"];
+    expect(rulePlaceOf(places, files[1]).tool.id).toBe("hermes-agent:coder");
+    // Only its Skills lead to another member. The rules are its own.
+    expect(rulePlaceOf(places, "/.hermes/profiles/same-skills/SOUL.md").tool.id).toBe("hermes-agent:same-skills");
+    expect(rulePlaceOf(places, "/.hermes/profiles/other/SOUL.md").tool).toBe(agent);
+
+    const rows = (/** @type {string} */ closed) => memberRuleTree(places, files.map(path => ruleTreeEntry({ path })), [], "", translate, id => id !== closed);
+    expect(rows("").map(row => [row.depth, row.rule?.path || row.label])).toEqual([
+      [0, "tools.member.default"], [1, files[0]], [0, "coder"], [1, files[1]],
+    ]);
+    expect(rows("member:hermes-agent").map(row => row.rule?.path || row.label)).toEqual(["tools.member.default", "coder", files[1]]);
+  });
+
+  it("names OpenClaw folders after the agents that use them", () => {
+    const files = ["/.openclaw/workspace/AGENTS.md", "/work/helper/AGENTS.md", "/.openclaw/workspace-old/AGENTS.md"];
+    const tool = { id: "openclaw", capabilities: [], members: [
+      { address: "openclaw:main", name: "main", root: "/.openclaw/workspace", own_settings: false, tool: {} },
+      { address: "openclaw:helper", name: "Helper", root: "/work/helper", own_settings: false, tool: {} },
+    ] };
+    expect(rulePlaces(tool)).toHaveLength(1);
+    const rows = memberRuleTree(rulePlaces(tool), files.map(path => ruleTreeEntry({ path, label: "AGENTS.md" })), [], "", translate, () => true);
+    expect(rows.filter(row => !row.rule).map(row => row.label)).toEqual(["Helper", "main", "workspace-old"]);
   });
 });

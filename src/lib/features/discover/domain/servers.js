@@ -55,6 +55,7 @@ export function buildServer(name, way, values) {
 
 const KNOWN_ERRORS = new Set([
   "mcp_exists", "mcp_no_sse", "mcp_not_preserved", "mcp_unreadable", "mcp_unsupported", "mcp_invalid", "mcp_name", "configuration_changed",
+  "member_gone", "member_settings_linked",
 ]);
 
 /** @param {unknown} cause */

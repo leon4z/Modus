@@ -11,11 +11,11 @@
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
   import SkillViewer from "$lib/features/skills/components/SkillViewer.svelte";
-  import { activeTool, hasProjectionAction, activeToolId, limitedSkillClients, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeTool, chosenMembers, hasProjectionAction, activeToolId, limitedSkillClients, managedPlaces, managedTools, MemberPicker, pendingSubTab, shownMember } from "$lib/features/tools/index.js";
   import { listSkills } from "$lib/features/skills/api/skills.js";
   import SkillCreate from "./SkillCreate.svelte";
   import { compareByName, hasSharedSkillSource, mapInventoryToOverview, updateViewedSkill } from "$lib/features/skills/domain/skillOverview.js";
-  import { entryMode, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
+  import { allStatuses, entryMode, hasDuplicateSources, skillEntries, skillSummary, sharedEntries, normalizeSkillStatus } from "$lib/features/skills/domain/skillDomain.js";
   import {
     beginModulePerformanceRun,
     finishAndRecordModulePerformanceRun,
@@ -46,6 +46,11 @@
 
   let currentTool = $derived($activeTool);
   let currentToolId = $derived($activeToolId);
+  let currentPlaceId = $derived(currentTool ? shownMember(currentTool, $chosenMembers) : currentToolId || "");
+  let currentPlace = $derived($managedPlaces.find((/** @type {any} */ place) => place.id === currentPlaceId));
+  // Its own Skills first, because they win over those that all members share.
+  let currentPlaces = $derived(currentTool?.members?.some((/** @type {any} */ member) => member.is_agent) || currentPlaceId === currentToolId
+    ? [currentPlaceId] : [currentPlaceId, String(currentToolId)]);
   let managedIds = $derived($managedTools.map((/** @type {any} */ tool) => String(tool.id)));
 
   /** @type {any[]} */
@@ -214,6 +219,7 @@
         : skillsTab === "overview" ? lastSources.get(skill.name) || overview.path : skill.path || overview.path || "",
       installed_in: overview.installed_in || skill.installed_in || [],
       tool_statuses: overview.tool_statuses || [],
+      member_statuses: overview.member_statuses || [],
       has_variants: overview.has_variants || skill.has_variants || [],
       variant_paths: overview.variant_paths || skill.variant_paths || {},
       package: overview.package || skill.package || null,
@@ -322,6 +328,14 @@
     toolSkillsInflight.clear();
   }
 
+  /** The Skills of an agent or a member. A member also has those that all members share. @param {string[]} places */
+  async function listPlaces(places) {
+    const lists = await Promise.all(places.map((place) => listSkills(place)));
+    const own = new Set((lists[0] || []).filter((/** @type {any} */ item) => !item.broken_symlink).map((/** @type {any} */ item) => item.name));
+    return lists.flatMap((items, index) => (items || []).filter((/** @type {any} */ item) => !index || !own.has(item.name))
+      .map((/** @type {any} */ item) => ({ ...item, everyone: index > 0 })));
+  }
+
   /**
    * @param {string | null | undefined} toolId
    * @param {{ force?: boolean, run?: any | null, updateVisible?: boolean }} [options]
@@ -329,19 +343,20 @@
   async function loadToolSkills(toolId, options = {}) {
     if (!toolId) return [];
     const updateVisible = options.updateVisible !== false;
+    const places = currentPlaces;
     if (!options.force && toolSkillsById[toolId]) {
-      if (updateVisible && currentToolId === toolId) { visibleToolId = toolId; skills = toolSkillsById[toolId]; }
+      if (updateVisible && currentPlaceId === toolId) { visibleToolId = toolId; skills = toolSkillsById[toolId]; }
       return toolSkillsById[toolId];
     }
     if (!options.force && toolSkillsInflight.has(toolId)) {
       return toolSkillsInflight.get(toolId) || [];
     }
-    const request = trackModulePerformanceRequest(options.run || null, "tool-list", () => listSkills(toolId))
+    const request = trackModulePerformanceRequest(options.run || null, "tool-list", () => listPlaces(places))
       .then((items) => {
         if (toolSkillsInflight.get(toolId) !== request) return [];
-        const sorted = (items || []).sort(compareByName);
+        const sorted = items.sort(compareByName);
         toolSkillsById = { ...toolSkillsById, [toolId]: sorted };
-        if (currentToolId === toolId && skillsTab === "tool") { visibleToolId = toolId; skills = sorted; }
+        if (currentPlaceId === toolId && skillsTab === "tool") { visibleToolId = toolId; skills = sorted; }
         setModulePerformanceCounters(options.run || null, {
           overviewSkills: skillsOverview.length,
           sharedSkills: genericSkills.length,
@@ -358,8 +373,8 @@
 
   /** @param {any | null} [run] @param {{ force?: boolean }} [options] */
   function preloadCurrentToolSkills(run = null, options = {}) {
-    const toolId = currentToolId;
-    const hasCurrent = toolId && $managedTools.some((/** @type {any} */ tool) => tool.id === toolId);
+    const toolId = currentPlaceId;
+    const hasCurrent = currentToolId && $managedTools.some((/** @type {any} */ tool) => tool.id === currentToolId);
     if (!hasCurrent) {
       markModulePerformance(run, "tool-list-skipped");
       updateModulePerformanceSummary(run);
@@ -376,7 +391,7 @@
     }).catch((e) => {
       if (run) run.status = "partial";
       markModulePerformance(run, "tool-list-failed");
-      if (skillsTab === "tool" && toolId === currentToolId) {
+      if (skillsTab === "tool" && toolId === currentPlaceId) {
         setSkillsLoadError(e);
       }
       updateModulePerformanceSummary(run);
@@ -480,7 +495,7 @@
     if (!skill || !toolId) return null;
     const overview = skillsOverview.find((item) => item.name === skill.name);
     if (!overview) return null;
-    return (overview.tool_statuses || overview.toolStatuses || []).find(
+    return allStatuses(overview).find(
       (/** @type {any} */ ts) => (ts?.tool_id || ts?.toolId) === toolId
     ) || null;
   }
@@ -501,7 +516,7 @@
 
   /** @param {any} skill */
   function buildOverviewSkillWarning(skill) {
-    const statuses = skill?.tool_statuses || skill?.toolStatuses || [];
+    const statuses = allStatuses(skill);
     if ([...sharedEntries(skill), ...statuses.flatMap(skillEntries)].some(s => entryMode(s) === "broken")) {
       return skillWarning(skill, $t("skills.ui.broken"), $t("skills.card.warning_broken"));
     }
@@ -514,7 +529,7 @@
    */
   function buildToolSkillWarning(skill, toolId) {
     if (!skill || !toolId) return null;
-    if (skill.tool_id && skill.tool_id !== toolId) return null;
+    if (skill.tool_id && !currentPlaces.includes(skill.tool_id)) return null;
     const overview = skillsOverview.find((item) => item.name === skill.name);
     if (!overview) {
       return null;
@@ -553,6 +568,7 @@
         path: entry.path || overview?.path || "",
         sourcePaths: new Set([entry.path]),
         tool_statuses: overview?.tool_statuses || entry.tool_statuses || entry.toolStatuses || [],
+        member_statuses: overview?.member_statuses || [],
         package: overview?.package || entry.package || null,
       });
     }
@@ -588,11 +604,11 @@
 
   // 监听工具切换，仅刷新当前工具的 skill 列表
   $effect(() => {
-    const toolId = currentToolId; // 同步读取，确保依赖追踪
-    const hasCurrent = toolId && $managedTools.some((/** @type {any} */ tool) => tool.id === toolId);
+    const toolId = currentPlaceId; // 同步读取，确保依赖追踪
+    const hasCurrent = currentToolId && $managedTools.some((/** @type {any} */ tool) => tool.id === currentToolId);
     if (skillsTab === "tool" && hasCurrent) {
       loadToolSkills(toolId, { updateVisible: true }).catch((error) => {
-        if (currentToolId === toolId) setSkillsLoadError(error);
+        if (currentPlaceId === toolId) setSkillsLoadError(error);
       });
     } else if (skillsTab === "tool" && !hasCurrent) {
       skills = [];
@@ -626,7 +642,7 @@
       packageNote(item),
       memberText,
       ...sharedEntries(item).map((/** @type {any} */ s) => s.path),
-      ...(item?.tool_statuses || item?.toolStatuses || []).filter((/** @type {any} */ ts) => skillEntries(ts).some((/** @type {any} */ s) => !["missing", "broken", "unknown"].includes(entryMode(s))) && (skillsTab !== "tool" || currentToolId === (ts.toolId || ts.tool_id))).flatMap((/** @type {any} */ status) => [
+      ...allStatuses(item).filter((/** @type {any} */ ts) => skillEntries(ts).some((/** @type {any} */ s) => !["missing", "broken", "unknown"].includes(entryMode(s))) && (skillsTab !== "tool" || currentPlaces.includes(ts.toolId || ts.tool_id))).flatMap((/** @type {any} */ status) => [
         status.tool_name || status.toolName,
         status.tool_id || status.toolId,
         ...skillEntries(status).map((/** @type {any} */ s) => s.path),
@@ -647,7 +663,7 @@
     return $t("skills.card.package_members", { count });
   }
 
-  let toolSkillsForDisplay = $derived(groupToolSkillsForDisplay(visibleToolId === currentToolId ? skills : []));
+  let toolSkillsForDisplay = $derived(groupToolSkillsForDisplay(visibleToolId === currentPlaceId ? skills : []));
 
   // Skills are grouped by folder but titled by the name in SKILL.md, so two folders can look
   // identical. Counted before search and filters so the label does not come and go.
@@ -666,13 +682,13 @@
     const title = item.display_name || item.name;
     const folder = title !== item.name && repeatedTitles.has(title) ? $t("skills.card.folder", { name: item.name }) : "";
     const place = summary.shared || item.tool_id === "generic" ? $t("skills.view.common")
-      : skillsTab === "tool" ? currentTool?.name : overviewTools(summary.availableIds).map(tool => tool.name).join(" · ");
+      : skillsTab === "tool" ? (item.everyone ? currentTool?.name + " · " + $t("tools.member.all") : currentPlace?.name) : overviewTools(summary.availableIds).map(tool => tool.name).join(" · ");
     return [folder, packageNote(item) || place].filter(Boolean).join(" · ");
   }
 
   /** What needs attention, or nothing. @param {any} item @param {ReturnType<typeof skillSummary>} summary */
   function cardNote(item, summary) {
-    const problem = skillsTab === "tool" ? buildToolSkillWarning(item, currentToolId) : skillsTab === "overview" ? buildOverviewSkillWarning(item) : null;
+    const problem = skillsTab === "tool" ? buildToolSkillWarning(item, item.everyone ? currentToolId : currentPlaceId) : skillsTab === "overview" ? buildOverviewSkillWarning(item) : null;
     if (problem) return problem;
     const issue = skillsTab === "tool" && ["broken", "unknown"].find(mode => summary.modes.has(mode));
     if (issue) return skillWarning(item, $t("skills.ui." + issue), $t("skills.hint." + issue));
@@ -694,7 +710,7 @@
     return items.filter(item => {
       if (skillListFilterQuery && !skillListSearchText(item).includes(skillListFilterQuery)) return false;
       if (!filter) return true;
-      const info = skillSummary(item, skillsTab === "tool" ? currentToolId || "" : "");
+      const info = skillSummary(item, skillsTab === "tool" ? [(item.everyone ? currentToolId : currentPlaceId) || ""] : []);
       switch (filter) {
         case "used": return info.used > 0;
         case "unused": return !info.used;
@@ -720,13 +736,13 @@
   }
 
   let addable = $derived.by(() => {
-    if (!adding || !currentTool) return [];
-    const link = hasProjectionAction(currentTool, "skills", "install");
-    const copy = hasProjectionAction(currentTool, "skills", "copy");
+    if (!adding || !currentPlace || currentPlace.linked) return [];
+    const link = hasProjectionAction(currentPlace, "skills", "install");
+    const copy = hasProjectionAction(currentPlace, "skills", "copy");
     return skillsOverview.filter(item => {
       if (!skillListSearchText(item).includes(addQuery.trim().toLowerCase())) return false;
-      const statuses = item.tool_statuses || [];
-      const current = statuses.find((/** @type {any} */ ts) => (ts.tool_id || ts.toolId) === currentToolId);
+      const statuses = allStatuses(item);
+      const current = statuses.find((/** @type {any} */ ts) => (ts.tool_id || ts.toolId) === currentPlaceId);
       if (skillEntries(current).some((/** @type {any} */ s) => entryMode(s) !== "missing")) return false;
       return (link && sharedEntries(item).filter((/** @type {any} */ s) => entryMode(s) === "direct").length === 1)
         || (copy && statuses.flatMap(skillEntries).some((/** @type {any} */ s) => entryMode(s) === "local"));
@@ -747,7 +763,7 @@
 }} />
 
 {#snippet skillCard(/** @type {any} */ item)}
-  {@const summary = skillSummary(item, skillsTab === "tool" ? currentToolId || "" : "")}
+  {@const summary = skillSummary(item, skillsTab === "tool" ? [(item.everyone ? currentToolId : currentPlaceId) || ""] : [])}
   {@const ids = skillsTab === "common" ? summary.usedIds : summary.availableIds}
   {#snippet icons()}
     {#if skillsTab === "tool"}
@@ -880,12 +896,15 @@
 
   {#if skillsTab === "tool"}
     <div class="view-pinned-toolbar">
-      <ProtectedToolSelector
-        tools={$managedTools}
-        activeToolId={currentToolId}
-        ariaLabel={$t("skills.title")}
-        onSelect={selectTool}
-      />
+      <div class="agent-row">
+        <ProtectedToolSelector
+          tools={$managedTools}
+          activeToolId={currentToolId}
+          ariaLabel={$t("skills.title")}
+          onSelect={selectTool}
+        />
+        <MemberPicker agent={currentTool} />
+      </div>
     </div>
   {/if}
 
@@ -934,16 +953,16 @@
 </div>
 
 {#if creating}
-  <SkillCreate tools={$managedTools} initialId={skillsTab === "tool" ? currentToolId || "" : "generic"} items={skillsOverview} onClose={() => creating = false} onCreated={created}/>
+  <SkillCreate tools={$managedPlaces} initialId={skillsTab === "tool" ? currentPlaceId : "generic"} items={skillsOverview} onClose={() => creating = false} onCreated={created}/>
 {/if}
 
 {#if adding}
   <div class="add-overlay" role="dialog" aria-modal="true" aria-label={$t("skills.ui.existing")}>
     <section>
-      <header>{$t("skills.ui.existing")} · {currentTool?.name}<button aria-label={$t("skills.viewer.close")} onclick={() => adding = false}><X size={16}/></button></header>
+      <header>{$t("skills.ui.existing")} · {currentPlace?.name}<button aria-label={$t("skills.viewer.close")} onclick={() => adding = false}><X size={16}/></button></header>
       <input class="text-field" placeholder={$t("module_search.placeholder_skills")} bind:value={addQuery}/>
       {#each addable as item}
-        <button onclick={() => {adding = false; openSkillViewer(item, "install", "add:" + currentToolId);}}>
+        <button onclick={() => {adding = false; openSkillViewer(item, "install", "add:" + currentPlaceId);}}>
           {item.name}<small>{item.description || ""}</small>
         </button>
       {:else}
@@ -976,6 +995,7 @@
 {/if}
 
 <style>
+  .agent-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px }
   .add-overlay { position:fixed; inset:0; z-index:1100; background: var(--overlay-bg); display:grid; place-items:center }
   .add-overlay section { width:min(440px,90vw); max-height:70vh; overflow:auto; background: var(--bg-modal); padding:18px; border-radius: var(--radius-window); display:grid; gap:6px; font-size:13px; box-shadow: var(--shadow-modal); }
   .add-overlay header { display:flex; justify-content:space-between; align-items:center; font-weight:600 }

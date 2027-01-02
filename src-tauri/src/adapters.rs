@@ -80,12 +80,14 @@ pub use crate::platform::tool_capabilities::{
 #[cfg(test)]
 pub use crate::scenario::dev_tool;
 
+use crate::platform::tool_adapters::members::{member_address, split_member};
 use crate::platform::tool_adapters::{Folders, MacAppInventory};
 #[cfg(test)]
-use crate::platform::tool_adapters::AgentFolder;
+use crate::platform::tool_adapters::{AgentFolder, Member};
 use crate::platform::tool_capabilities::capability_source_is_directory;
 use crate::platform::tool_catalog::{availability, registry as tool_catalog_registry};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -143,6 +145,31 @@ pub struct DetectedTool {
     pub capabilities: Vec<ToolCapability>,
 }
 
+/// One of the helpers inside an agent, as the pages and the command line name it.
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentMember {
+    /// What to pass instead of an agent id to work on this member alone.
+    pub address: String,
+    pub agent: String,
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    pub is_agent: bool,
+    pub root: PathBuf,
+    pub rule_file: PathBuf,
+    pub skills_dir: PathBuf,
+    /// Its Skills are really those of another member, so they are only changed there.
+    pub linked: bool,
+    /// It has MCP servers, plugins, hooks and a configuration file of its own. Otherwise they are
+    /// those of the agent, for all its members.
+    pub own_settings: bool,
+    /// Its settings are really those of another member.
+    pub settings_linked: bool,
+    /// The settings of the agent name the only Skills this member may use. Modus leaves that list alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub only_skills: Option<Vec<String>>,
+}
+
 /// A folder of a built-in agent that Settings can move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolFolder {
@@ -161,6 +188,70 @@ fn default_primary_config_health() -> PrimaryConfigHealth {
 pub struct ToolRegistry {
     adapters: Vec<Box<dyn ToolAdapter>>,
     mac_app_directories: Vec<PathBuf>,
+    /// The agent itself while one of its members stands in for it.
+    aside: Option<Box<dyn ToolAdapter>>,
+    /// Stands for one member alone, see `of`.
+    for_member: bool,
+}
+
+/// The registry with one member in the place of its agent, until this is dropped. Everything that
+/// works on an agent then works on the member, and cannot reach the files of the others.
+pub struct Focus<'a> {
+    registry: &'a mut ToolRegistry,
+    index: Option<usize>,
+}
+
+impl std::ops::Deref for Focus<'_> {
+    type Target = ToolRegistry;
+    fn deref(&self) -> &ToolRegistry {
+        self.registry
+    }
+}
+
+impl Drop for Focus<'_> {
+    fn drop(&mut self) {
+        if let (Some(index), Some(agent)) = (self.index, self.registry.aside.take()) {
+            self.registry.adapters[index] = agent;
+        }
+    }
+}
+
+/// The registry as one member needs it, for what does not have to change the registry itself.
+pub struct Seen<'a> {
+    all: &'a ToolRegistry,
+    alone: Option<(ToolRegistry, AgentMember)>,
+    agent: String,
+}
+
+impl Seen<'_> {
+    /// The id to use with this registry.
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+
+    /// Nothing when this is the agent itself.
+    pub fn member(&self) -> Option<&AgentMember> {
+        self.alone.as_ref().map(|(_, member)| member)
+    }
+}
+
+impl std::ops::Deref for Seen<'_> {
+    type Target = ToolRegistry;
+    fn deref(&self) -> &ToolRegistry {
+        self.alone.as_ref().map_or(self.all, |(alone, _)| alone)
+    }
+}
+
+fn without_chosen_rule_files(config: &crate::platform::config::AppConfig) -> crate::platform::config::AppConfig {
+    let mut config = config.clone();
+    for overrides in config.tool_capability_overrides.values_mut() {
+        overrides.custom_global_rule_target = None;
+    }
+    config
+}
+
+fn same_place(one: &Path, other: &Path) -> bool {
+    one == other || one.canonicalize().is_ok_and(|one| other.canonicalize().is_ok_and(|other| one == other))
 }
 
 /// Lightweight (tool_id, skills_dir) pair used by the scenario-runner
@@ -694,6 +785,150 @@ fn tool_adapters_for_runtime(
     }
 }
 
+fn detected_tool(
+    adapter: &dyn ToolAdapter,
+    presence: ToolPresence,
+    declared: Vec<ToolCapability>,
+    config: &crate::platform::config::AppConfig,
+    protected: &availability::ProtectedSources,
+) -> DetectedTool {
+    let detected = presence.detected;
+    let (base_capabilities, capabilities) =
+        effective_capabilities::resolve_capability_layers(adapter.id(), &declared, config, protected);
+    let base_skill_projections =
+        skill_capability_projections(adapter.id(), &base_capabilities);
+    let certified_global_rule_target =
+        certified_global_rule_target_path(adapter.id(), &base_capabilities);
+    let certified_shared_skill_direct_read =
+        base_skill_projections.iter().any(|projection| {
+            projection.source_role
+                == capability_projections::ToolCapabilitySourceRole::SkillSharedSource
+                && projection
+                    .allows(&capability_projections::ToolCapabilityAction::View)
+        });
+    let rule_sources = if detected {
+        detected_rule_sources(adapter, &base_capabilities, &capabilities, protected)
+    } else {
+        vec![]
+    };
+    let skill_projections = skill_capability_projections(adapter.id(), &capabilities);
+    let skills_dir = first_skill_projection_path(
+        &skill_projections,
+        capability_projections::ToolCapabilitySourceRole::SkillToolDirectory,
+        capability_projections::ToolCapabilityAction::View,
+    )
+    .or_else(|| {
+        first_skill_projection_path(
+            &skill_projections,
+            capability_projections::ToolCapabilitySourceRole::SkillCompoundSource,
+            capability_projections::ToolCapabilityAction::View,
+        )
+    })
+    .unwrap_or_default();
+    let read_paths = compatibility_skill_read_paths(&skill_projections);
+    let managed_anchor = first_skill_projection_path(
+        &skill_projections,
+        capability_projections::ToolCapabilitySourceRole::SkillToolDirectory,
+        capability_projections::ToolCapabilityAction::Install,
+    )
+    .or_else(|| {
+        first_skill_projection_path(
+            &skill_projections,
+            capability_projections::ToolCapabilitySourceRole::SkillCompoundSource,
+            capability_projections::ToolCapabilityAction::Install,
+        )
+    })
+    .unwrap_or_default();
+    let supports_generic_skills = skill_projections.iter().any(|projection| {
+        projection.source_role
+            == capability_projections::ToolCapabilitySourceRole::SkillSharedSource
+            && projection.allows(&capability_projections::ToolCapabilityAction::View)
+    });
+    let primary_config_dir = available_path(
+        adapter.primary_config_dir().to_string_lossy().to_string(),
+        protected,
+    );
+    let config_dir =
+        available_path(adapter.config_dir().to_string_lossy().to_string(), protected);
+    let capability_overrides =
+        tool_capability_overrides_for_adapter(config, adapter.id());
+    DetectedTool {
+        id: adapter.id().to_string(),
+        name: if adapter.id() == "trae" && presence.cli_detected && !presence.app_detected {
+            "TRAE CLI".into()
+        } else {
+            adapter.name().to_string()
+        },
+        icon: adapter.icon().to_string(),
+        folders: tool_folders(adapter, &capabilities),
+        primary_config_health: primary_config_health_for_path(
+            &PathBuf::from(&primary_config_dir),
+            detected,
+        ),
+        config_dir,
+        primary_config_dir,
+        primary_skills_health: primary_config_health_for_path(
+            &PathBuf::from(&skills_dir),
+            detected,
+        ),
+        rule_directory_health: first_projection_source_health(
+            adapter.id(),
+            &capabilities,
+            capability_projections::ToolCapabilityModule::Rules,
+            &[capability_projections::ToolCapabilitySourceRole::RuleNativeFileSource],
+            SourcePathKind::Directory,
+            detected,
+        ),
+        global_rule_file_health: configured_source_path_health(
+            capability_overrides
+                .and_then(|overrides| overrides.normalized_global_rule_target()),
+            detected,
+            SourcePathKind::File,
+            protected,
+        )
+        .unwrap_or_else(|| {
+            first_projection_source_health(
+                adapter.id(),
+                &capabilities,
+                capability_projections::ToolCapabilityModule::Rules,
+                &[capability_projections::ToolCapabilitySourceRole::RuleGlobalTarget],
+                SourcePathKind::File,
+                detected,
+            )
+        }),
+        mcp_config_health: first_projection_source_health(
+            adapter.id(),
+            &capabilities,
+            capability_projections::ToolCapabilityModule::Mcp,
+            &[capability_projections::ToolCapabilitySourceRole::McpGlobalConfig],
+            SourcePathKind::File,
+            detected,
+        ),
+        tool_config_health: first_projection_source_health(
+            adapter.id(),
+            &capabilities,
+            capability_projections::ToolCapabilityModule::OrdinaryConfig,
+            &[capability_projections::ToolCapabilitySourceRole::OrdinaryConfigFile],
+            SourcePathKind::File,
+            detected,
+        ),
+        skills_dir,
+        detected,
+        presence_app_detected: presence.app_detected,
+        presence_ide_detected: presence.ide_detected,
+        presence_cli_detected: presence.cli_detected,
+        presence_label: presence.label,
+        rule_sources,
+        supports_generic_skills,
+        certified_global_rule_target,
+        certified_shared_skill_direct_read,
+        read_paths,
+        managed_anchor,
+        allow_external_generic_symlink: adapter.allow_external_generic_symlink(),
+        capabilities,
+    }
+}
+
 impl ToolRegistry {
     pub(crate) fn register_native_sources(&self) {
         availability::register_native_sources(|| {
@@ -708,6 +943,8 @@ impl ToolRegistry {
         Self {
             adapters,
             mac_app_directories: Vec::new(),
+            aside: None,
+            for_member: false,
         }
     }
 
@@ -723,6 +960,10 @@ impl ToolRegistry {
             fn default_config_dir(&self) -> PathBuf { self.0.default_config_dir() }
             fn agent_folders(&self) -> Vec<AgentFolder> { self.0.agent_folders() }
             fn follow_folders(&mut self, folders: Folders) { self.0.follow_folders(folders) }
+            fn members(&self) -> Vec<Member> { self.0.members() }
+            fn for_member(&self, member: &Member) -> Option<Box<dyn ToolAdapter>> {
+                Some(Box::new(Fixture(self.0.for_member(member)?, self.1)))
+            }
             fn detect(&self) -> bool { self.1 }
             fn capabilities(&self) -> Vec<ToolCapability> { self.0.capabilities() }
             fn read_rules(&self) -> Result<Vec<RuleSource>, String> { Ok(vec![]) }
@@ -777,7 +1018,174 @@ impl ToolRegistry {
         Self {
             adapters: tool_adapters_for_runtime(home, runtime_shape),
             mac_app_directories,
+            aside: None,
+            for_member: false,
         }
+    }
+
+    /// Looks the member up again, so one that is gone is an error and never another member.
+    /// Returns the agent id to use with it.
+    pub fn focus(&mut self, address: &str) -> Result<(Focus<'_>, String), String> {
+        let (agent, member) = split_member(address);
+        let agent = tool_catalog_registry::canonical_id(agent);
+        let Some(member) = member else {
+            return Ok((Focus { registry: self, index: None }, agent));
+        };
+        let index = self.adapters.iter().position(|adapter| adapter.id() == agent).ok_or("member_gone")?;
+        let found = self.adapters[index].members().into_iter().find(|known| known.id == member).ok_or("member_gone")?;
+        if !found.is_agent {
+            let stand_in = self.adapters[index].for_member(&found).ok_or("member_gone")?;
+            self.aside = Some(std::mem::replace(&mut self.adapters[index], stand_in));
+            return Ok((Focus { registry: self, index: Some(index) }, agent));
+        }
+        Ok((Focus { registry: self, index: None }, agent))
+    }
+
+    /// The agent, or one member alone. Looks the member up again, like `focus`.
+    pub fn of(&self, address: &str) -> Result<Seen<'_>, String> {
+        let (agent, member) = split_member(address);
+        let agent = tool_catalog_registry::canonical_id(agent);
+        let adapter = self.adapters.iter().find(|adapter| adapter.id() == agent);
+        let (Some(id), Some(adapter)) = (member, adapter) else {
+            return Ok(Seen { all: self, alone: None, agent: address.to_string() });
+        };
+        let found = adapter.members().into_iter().find(|known| known.id == id).ok_or("member_gone")?;
+        if found.is_agent {
+            return Ok(Seen { all: self, alone: None, agent });
+        }
+        let member = self.members().into_iter().find(|known| known.address == address).ok_or("member_gone")?;
+        let alone = Self {
+            adapters: vec![adapter.for_member(&found).ok_or("member_gone")?],
+            mac_app_directories: self.mac_app_directories.clone(),
+            aside: None,
+            for_member: true,
+        };
+        Ok(Seen { all: self, alone: Some((alone, member)), agent })
+    }
+
+    /// For a change to the rule file or folder at `path`. A member can have its folder inside that
+    /// of another one, and the closest member owns what is there.
+    pub fn of_rule(&self, address: &str, path: &str) -> Result<Seen<'_>, String> {
+        let seen = self.of(address)?;
+        let Some(asked) = seen.member() else { return Ok(seen) };
+        let path = PathBuf::from(shellexpand::tilde(path).to_string());
+        let owner = self.members().into_iter()
+            .filter(|member| member.agent == asked.agent && path.starts_with(&member.root))
+            .max_by_key(|member| member.root.components().count());
+        match owner {
+            Some(owner) if owner.address != asked.address => Err("rule_of_other_member".into()),
+            _ => Ok(seen),
+        }
+    }
+
+    /// The settings that count here. A file the user chose for the global rule of an agent is no
+    /// file of its members, and may even belong to one of them.
+    pub(crate) fn settings_for<'a>(&self, config: &'a crate::platform::config::AppConfig) -> Cow<'a, crate::platform::config::AppConfig> {
+        if self.for_member { Cow::Owned(without_chosen_rule_files(config)) } else { Cow::Borrowed(config) }
+    }
+
+    /// For changes to MCP servers, plugins, hooks and configuration files.
+    pub fn settings_of(&self, address: &str) -> Result<Seen<'_>, String> {
+        let seen = self.of(address)?;
+        match seen.member() {
+            Some(member) if !member.own_settings => Err("members_share".into()),
+            Some(member) if member.settings_linked => Err("member_settings_linked".into()),
+            _ => Ok(seen),
+        }
+    }
+
+    /// For changes. Refuses a member whose Skills are really those of another one.
+    pub fn focus_to_change(&mut self, address: &str) -> Result<(Focus<'_>, String), String> {
+        if self.members().iter().any(|member| member.address == address && member.linked) {
+            return Err("member_linked".into());
+        }
+        self.focus(address)
+    }
+
+    /// For changes to a Skill that is only known by its place.
+    pub fn focus_on_skill(&mut self, path: &Path) -> Result<Focus<'_>, String> {
+        let common: Vec<PathBuf> = self.adapters.iter().filter_map(|adapter| adapter.skills_dir()).collect();
+        let owner = self.members().into_iter()
+            .filter(|member| !member.is_agent && path.starts_with(&member.skills_dir))
+            // What is also the folder of the agent itself stays with the agent.
+            .filter(|member| !common.contains(&member.skills_dir))
+            .max_by_key(|member| member.skills_dir.components().count());
+        match owner {
+            Some(owner) => self.focus_to_change(&owner.address).map(|(focus, _)| focus),
+            None => Ok(Focus { registry: self, index: None }),
+        }
+    }
+
+    /// The members of every agent that has more to offer than the agent itself.
+    pub fn members(&self) -> Vec<AgentMember> {
+        let agents = self.aside.iter().chain(&self.adapters);
+        agents
+            .filter(|adapter| availability::is_available(adapter.id()))
+            .flat_map(|adapter| {
+                let all = adapter.members();
+                let shown = all.iter().any(|member| !member.is_agent);
+                // OpenClaw has a folder that belongs to none of its members. A workspace can lead there too.
+                let common = adapter.skills_dir().filter(|_| !all.iter().any(|member| member.is_agent));
+                all.iter()
+                    .filter(|_| shown)
+                    .map(|member| AgentMember {
+                        address: if member.is_agent { adapter.id().into() } else { member_address(adapter.id(), &member.id) },
+                        agent: adapter.id().into(),
+                        id: member.id.clone(),
+                        name: member.name.clone(),
+                        is_default: member.is_default,
+                        is_agent: member.is_agent,
+                        root: member.root.clone(),
+                        rule_file: member.rule_file.clone(),
+                        skills_dir: member.skills_dir(),
+                        linked: member.borrows_skills(&all) || common.as_ref().is_some_and(|common| same_place(&member.skills_dir(), common)),
+                        own_settings: all.iter().any(|member| member.is_agent),
+                        settings_linked: common.is_none() && member.borrows_settings(&all),
+                        only_skills: member.only_skills.clone(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// Every folder with Skills of an agent that has members, whichever of them is in its place now.
+    pub(crate) fn skill_folders_of_members(&self) -> Vec<PathBuf> {
+        let mut folders = vec![];
+        for adapter in self.aside.iter().chain(&self.adapters) {
+            let members = adapter.members();
+            if members.iter().all(|member| member.is_agent) {
+                continue;
+            }
+            folders.extend(adapter.skills_dir());
+            for stand_in in members.iter().filter(|member| !member.is_agent).filter_map(|member| adapter.for_member(member)) {
+                folders.extend(stand_in.capabilities().into_iter()
+                    .filter(|source| source.kind == ToolCapabilityKind::Skill && source.scope == ToolCapabilityScope::Tool)
+                    .map(|source| PathBuf::from(source.source_path)));
+            }
+        }
+        folders
+    }
+
+    /// Every member that is not simply the agent, in the shape of an agent of its own. `id` is the address.
+    pub(crate) fn detect_members(&self, agents: &[DetectedTool], config: &crate::platform::config::AppConfig) -> Vec<DetectedTool> {
+        let config = &without_chosen_rule_files(config);
+        let protected = availability::ProtectedSources::new(config);
+        let mut found = vec![];
+        for adapter in &self.adapters {
+            let Some(agent) = agents.iter().find(|tool| tool.id == adapter.id() && tool.detected) else {
+                continue;
+            };
+            for member in adapter.members().iter().filter(|member| !member.is_agent) {
+                let Some(stand_in) = adapter.for_member(member) else { continue };
+                let presence = ToolPresence::unlabeled(agent.detected);
+                let declared = stand_in.capabilities();
+                let mut tool = detected_tool(stand_in.as_ref(), presence, declared, config, &protected);
+                tool.id = member_address(adapter.id(), &member.id);
+                tool.name = format!("{} · {}", agent.name, member.name);
+                found.push(tool);
+            }
+        }
+        found
     }
 
     pub fn detect_all(&self) -> Vec<DetectedTool> {
@@ -789,6 +1197,7 @@ impl ToolRegistry {
         &self,
         config: &crate::platform::config::AppConfig,
     ) -> Vec<DetectedTool> {
+        let config = &*self.settings_for(config);
         let protected = availability::ProtectedSources::new(config);
         let apps = MacAppInventory::scan(&self.mac_app_directories);
         let mut tools: Vec<DetectedTool> = self
@@ -797,142 +1206,8 @@ impl ToolRegistry {
             .filter(|adapter| availability::is_available(adapter.id()))
             .map(|adapter| {
                 let presence = adapter.presence_with_apps(&apps);
-                let detected = presence.detected;
                 let declared = adapter.capabilities_with_apps(&apps);
-                let (base_capabilities, capabilities) =
-                    effective_capabilities::resolve_capability_layers(adapter.id(), &declared, config, &protected);
-                let base_skill_projections =
-                    skill_capability_projections(adapter.id(), &base_capabilities);
-                let certified_global_rule_target =
-                    certified_global_rule_target_path(adapter.id(), &base_capabilities);
-                let certified_shared_skill_direct_read =
-                    base_skill_projections.iter().any(|projection| {
-                        projection.source_role
-                            == capability_projections::ToolCapabilitySourceRole::SkillSharedSource
-                            && projection
-                                .allows(&capability_projections::ToolCapabilityAction::View)
-                    });
-                let rule_sources = if detected {
-                    detected_rule_sources(adapter.as_ref(), &base_capabilities, &capabilities, &protected)
-                } else {
-                    vec![]
-                };
-                let skill_projections = skill_capability_projections(adapter.id(), &capabilities);
-                let skills_dir = first_skill_projection_path(
-                    &skill_projections,
-                    capability_projections::ToolCapabilitySourceRole::SkillToolDirectory,
-                    capability_projections::ToolCapabilityAction::View,
-                )
-                .or_else(|| {
-                    first_skill_projection_path(
-                        &skill_projections,
-                        capability_projections::ToolCapabilitySourceRole::SkillCompoundSource,
-                        capability_projections::ToolCapabilityAction::View,
-                    )
-                })
-                .unwrap_or_default();
-                let read_paths = compatibility_skill_read_paths(&skill_projections);
-                let managed_anchor = first_skill_projection_path(
-                    &skill_projections,
-                    capability_projections::ToolCapabilitySourceRole::SkillToolDirectory,
-                    capability_projections::ToolCapabilityAction::Install,
-                )
-                .or_else(|| {
-                    first_skill_projection_path(
-                        &skill_projections,
-                        capability_projections::ToolCapabilitySourceRole::SkillCompoundSource,
-                        capability_projections::ToolCapabilityAction::Install,
-                    )
-                })
-                .unwrap_or_default();
-                let supports_generic_skills = skill_projections.iter().any(|projection| {
-                    projection.source_role
-                        == capability_projections::ToolCapabilitySourceRole::SkillSharedSource
-                        && projection.allows(&capability_projections::ToolCapabilityAction::View)
-                });
-                let primary_config_dir = available_path(
-                    adapter.primary_config_dir().to_string_lossy().to_string(),
-                    &protected,
-                );
-                let config_dir =
-                    available_path(adapter.config_dir().to_string_lossy().to_string(), &protected);
-                let capability_overrides =
-                    tool_capability_overrides_for_adapter(config, adapter.id());
-                DetectedTool {
-                    id: adapter.id().to_string(),
-                    name: if adapter.id() == "trae" && presence.cli_detected && !presence.app_detected {
-                        "TRAE CLI".into()
-                    } else {
-                        adapter.name().to_string()
-                    },
-                    icon: adapter.icon().to_string(),
-                    folders: tool_folders(adapter.as_ref(), &capabilities),
-                    primary_config_health: primary_config_health_for_path(
-                        &PathBuf::from(&primary_config_dir),
-                        detected,
-                    ),
-                    config_dir,
-                    primary_config_dir,
-                    primary_skills_health: primary_config_health_for_path(
-                        &PathBuf::from(&skills_dir),
-                        detected,
-                    ),
-                    rule_directory_health: first_projection_source_health(
-                        adapter.id(),
-                        &capabilities,
-                        capability_projections::ToolCapabilityModule::Rules,
-                        &[capability_projections::ToolCapabilitySourceRole::RuleNativeFileSource],
-                        SourcePathKind::Directory,
-                        detected,
-                    ),
-                    global_rule_file_health: configured_source_path_health(
-                        capability_overrides
-                            .and_then(|overrides| overrides.normalized_global_rule_target()),
-                        detected,
-                        SourcePathKind::File,
-                        &protected,
-                    )
-                    .unwrap_or_else(|| {
-                        first_projection_source_health(
-                            adapter.id(),
-                            &capabilities,
-                            capability_projections::ToolCapabilityModule::Rules,
-                            &[capability_projections::ToolCapabilitySourceRole::RuleGlobalTarget],
-                            SourcePathKind::File,
-                            detected,
-                        )
-                    }),
-                    mcp_config_health: first_projection_source_health(
-                        adapter.id(),
-                        &capabilities,
-                        capability_projections::ToolCapabilityModule::Mcp,
-                        &[capability_projections::ToolCapabilitySourceRole::McpGlobalConfig],
-                        SourcePathKind::File,
-                        detected,
-                    ),
-                    tool_config_health: first_projection_source_health(
-                        adapter.id(),
-                        &capabilities,
-                        capability_projections::ToolCapabilityModule::OrdinaryConfig,
-                        &[capability_projections::ToolCapabilitySourceRole::OrdinaryConfigFile],
-                        SourcePathKind::File,
-                        detected,
-                    ),
-                    skills_dir,
-                    detected,
-                    presence_app_detected: presence.app_detected,
-                    presence_ide_detected: presence.ide_detected,
-                    presence_cli_detected: presence.cli_detected,
-                    presence_label: presence.label,
-                    rule_sources,
-                    supports_generic_skills,
-                    certified_global_rule_target,
-                    certified_shared_skill_direct_read,
-                    read_paths,
-                    managed_anchor,
-                    allow_external_generic_symlink: adapter.allow_external_generic_symlink(),
-                    capabilities,
-                }
+                detected_tool(adapter.as_ref(), presence, declared, config, &protected)
             })
             .collect();
         let builtin_ids: HashSet<String> = self.adapters.iter().map(|adapter| adapter.id().to_string())
@@ -1508,6 +1783,8 @@ mod tests {
                 Box::new(trae::desktop(home, "trae-cn", "Trae CN").with_cli_probe(|| true)),
             ],
             mac_app_directories: vec![apps.clone()],
+            aside: None,
+            for_member: false,
         };
         let refresh = || registry.detect_all_for_config(&crate::platform::config::default_config())
             .into_iter().filter(|row| row.detected).collect::<Vec<_>>();
@@ -1755,6 +2032,8 @@ mod tests {
         let registry = ToolRegistry {
             adapters: vec![workbuddy::create(home)],
             mac_app_directories: vec![user_apps],
+            aside: None,
+            for_member: false,
         };
         let install_fixture = || write_desktop_fixture(&bundle, "com.tencent.workbuddy.mac", None);
 
@@ -1782,6 +2061,8 @@ mod tests {
         let registry = ToolRegistry {
             adapters: vec![antigravity_2::create(temp.path())],
             mac_app_directories: vec![apps.clone()],
+            aside: None,
+            for_member: false,
         };
         let config = crate::platform::config::default_config();
         let bundle = apps.join("Renamed.app");

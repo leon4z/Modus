@@ -21,7 +21,9 @@
     activeToolId,
     pendingSubTab,
     managedToolIds,
+    placeName,
     sortToolsByDisplayName,
+    tools,
   } from "$lib/features/tools/index.js";
   import { homeView } from "$lib/features/settings/index.js";
   import { t } from "$lib/shared/i18n/index.js";
@@ -145,7 +147,7 @@
 
   /** @param {string} toolId */
   function toolName(toolId) {
-    return data?.tools.find((/** @type {any} */ tool) => tool.tool_id === toolId)?.tool_name || toolId;
+    return data?.tools.find((/** @type {any} */ tool) => tool.tool_id === toolId)?.tool_name || placeName($tools, toolId);
   }
 
   /** @param {any} problem */

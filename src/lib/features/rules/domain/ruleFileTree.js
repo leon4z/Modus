@@ -76,7 +76,9 @@ export function ruleFileTree(tool, rules, localDirectories, current, t, expanded
       for (let i = 0; i < levels && p; i++, p = parent(p)) folder(p);
     } else {
       fixed.add(dir);
-      if (tool.id === "openclaw" && rule.sourceLabel?.endsWith(" · " + name(path))) {
+      const member = tool.members?.find((/** @type {any} */ one) => one.root === dir);
+      if (member?.name) folder(dir).label = member.name;
+      else if (tool.id === "openclaw" && rule.sourceLabel?.endsWith(" · " + name(path))) {
         folder(dir).label = rule.sourceLabel.slice(0, -name(path).length - 3);
       }
     }
@@ -142,4 +144,47 @@ export function ruleFileTree(tool, rules, localDirectories, current, t, expanded
     append(node, 0);
   }
   return rows;
+}
+
+/**
+ * Where the rule files of an agent live: with the agent itself, and with each member that has a folder of its own.
+ * @param {any} tool @returns {{ tool: any, root: string, member: any }[]}
+ */
+export function rulePlaces(tool) {
+  if (!tool) return [];
+  const own = (tool.members || []).find((/** @type {any} */ member) => member.is_agent);
+  const others = (tool.members || []).filter((/** @type {any} */ member) => member.tool && member.own_settings);
+  return [
+    { tool, root: own?.root || "", member: own || null },
+    ...others.map((/** @type {any} */ member) => ({ tool: member.tool, root: member.root, member })),
+  ];
+}
+
+/** The place a file belongs to. Folders of members may lie inside that of their agent. @param {ReturnType<typeof rulePlaces>} places @param {string} path */
+export function rulePlaceOf(places, path) {
+  return places.slice(1).find(({ root }) => path === root || path?.startsWith(root + "/")) || places[0];
+}
+
+/** @param {any} member */
+export const memberRowId = (member) => "member:" + member.address;
+
+/**
+ * The tree of an agent whose members keep rules apart, with one group for each of them.
+ * @param {ReturnType<typeof rulePlaces>} places @param {any[]} rules @param {Array<{path: string}>} localDirectories
+ * @param {string} current @param {Function} t @param {(path: string) => boolean} expanded
+ */
+export function memberRuleTree(places, rules, localDirectories, current, t, expanded) {
+  if (places.length < 2) return ruleFileTree(places[0].tool, rules, localDirectories, current, t, expanded);
+  return places.flatMap((place) => {
+    const here = (/** @type {any} */ item) => rulePlaceOf(places, item.path) === place;
+    const own = rules.filter(here);
+    const folders = localDirectories.filter(here);
+    if (!own.length && !folders.length) return [];
+    const id = place.member ? memberRowId(place.member) : place.tool.id;
+    const label = place.member?.name || t("tools.member.default");
+    const count = own.filter((rule) => String(rule.format || "").toLowerCase() !== "directory").length;
+    const header = { type: "directory", id, path: place.root, label, depth: 0, count, sourceRoot: true, children: [] };
+    if (!expanded(id)) return [header];
+    return [header, ...ruleFileTree(place.tool, own, folders, current, t, expanded).map((row) => ({ ...row, depth: row.depth + 1 }))];
+  });
 }

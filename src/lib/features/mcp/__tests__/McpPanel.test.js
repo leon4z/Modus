@@ -83,6 +83,26 @@ function openerOf(text) {
   return within(/** @type {HTMLElement} */ (screen.getByText(text).closest("li"))).getAllByRole("button")[0];
 }
 
+describe("McpPanel for an agent with members", () => {
+  it("reads the servers of the chosen member only", async () => {
+    vi.clearAllMocks();
+    locale.set("en");
+    const tool = (/** @type {string} */ id) => ({ id, name: id, detected: true, capabilities: [{ kind: "mcp", scope: "global", access: "writable" }] });
+    tools.set([{ ...tool("hermes-agent"), name: "Hermes Agent", members: [
+      { address: "hermes-agent", name: "", is_agent: true, is_default: true, own_settings: true, tool: null },
+      { address: "hermes-agent:coder", name: "coder", own_settings: true, tool: tool("hermes-agent:coder") },
+    ] }]);
+    managedToolIds.set(["hermes-agent"]);
+    activeToolId.set("hermes-agent");
+    apiMocks.listMcpConfigSources.mockImplementation(async (id) => [source({ tool_id: id, path: `/home/${id}/config.yaml` })]);
+    render(McpPanel, { view: "tool" });
+    await waitFor(() => expect(apiMocks.listMcpConfigSources).toHaveBeenLastCalledWith("hermes-agent"));
+    await fireEvent.change(screen.getByLabelText("Choose a member"), { target: { value: "hermes-agent:coder" } });
+    await waitFor(() => expect(apiMocks.listMcpConfigSources).toHaveBeenLastCalledWith("hermes-agent:coder"));
+    cleanup();
+  });
+});
+
 describe("McpPanel opened from another page", () => {
   beforeEach(() => {
     vi.clearAllMocks();

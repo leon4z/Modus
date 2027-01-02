@@ -7,7 +7,7 @@ const toolsApiMocks = vi.hoisted(() => ({
 
 vi.mock("$lib/features/tools/api/tools.js", () => toolsApiMocks);
 
-import { activeToolId, loadTools, tools } from "$lib/features/tools/stores/tools.js";
+import { activeToolId, loadTools, shownMember, tools, withMembers } from "$lib/features/tools/stores/tools.js";
 
 describe("tools store", () => {
   beforeEach(() => {
@@ -50,5 +50,28 @@ describe("tools store", () => {
     await loadTools();
 
     expect(get(tools).map((tool) => tool.id)).toEqual(["claude-code", "codex", "zed"]);
+  });
+
+  it("lists the members of an agent after it and says what the agent itself stands for", () => {
+    const hermes = { id: "hermes-agent", name: "Hermes Agent", detected: true, members: [
+      { address: "hermes-agent", name: "default", is_default: true, is_agent: true, tool: null },
+      { address: "hermes-agent:coder", name: "coder", is_agent: false, linked: true, tool: { id: "hermes-agent:coder", name: "Hermes Agent · coder", detected: true } },
+    ] };
+    const claw = { id: "openclaw", name: "OpenClaw", detected: true, members: [
+      { address: "openclaw:main", name: "main", is_agent: false, tool: { id: "openclaw:main", name: "OpenClaw · main", detected: true } },
+    ] };
+    const rows = withMembers([{ id: "codex", name: "Codex", detected: true }, hermes, claw], (key) => key);
+    expect(rows.map((row) => [row.id, row.agentId, row.name])).toEqual([
+      ["codex", "codex", "Codex"],
+      ["hermes-agent", "hermes-agent", "Hermes Agent · tools.member.default"],
+      ["hermes-agent:coder", "hermes-agent", "Hermes Agent · coder"],
+      ["openclaw", "openclaw", "OpenClaw · tools.member.all"],
+      ["openclaw:main", "openclaw", "OpenClaw · main"],
+    ]);
+    expect(rows[2].linked).toBe(true);
+    expect(shownMember(hermes, {})).toBe("hermes-agent");
+    expect(shownMember(hermes, { "hermes-agent": "hermes-agent:coder" })).toBe("hermes-agent:coder");
+    // The chosen one is gone.
+    expect(shownMember(claw, { openclaw: "openclaw:old" })).toBe("openclaw:main");
   });
 });

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use tauri::State;
 
 #[tauri::command(async)]
-pub fn list_tools(registry: State<'_, Mutex<ToolRegistry>>) -> Vec<DetectedTool> {
+pub fn list_tools(registry: State<'_, Mutex<ToolRegistry>>) -> Vec<ListedTool> {
     let registry = registry.lock().unwrap();
     list_tools_domain(&registry)
 }
@@ -43,9 +43,17 @@ pub fn update_config(
 pub fn list_config_files(
     registry: State<'_, Mutex<ToolRegistry>>,
     tool_id: String,
-) -> Vec<ConfigFileDescriptor> {
-    let registry = registry.lock().unwrap();
-    list_config_files_domain(&registry, tool_id)
+) -> Result<Vec<ConfigFileDescriptor>, String> {
+    config_files_of(&registry.lock().unwrap(), &tool_id)
+}
+
+/// The configuration files of an agent, or of one member.
+pub(crate) fn config_files_of(registry: &ToolRegistry, address: &str) -> Result<Vec<ConfigFileDescriptor>, String> {
+    let seen = registry.of(address)?;
+    let fixed = registry.settings_of(address).is_err();
+    let mut files = list_config_files_domain(&seen, seen.agent().into());
+    files.iter_mut().for_each(|file| file.editable &= !fixed);
+    Ok(files)
 }
 
 #[tauri::command]
@@ -54,8 +62,14 @@ pub fn read_config_file(
     tool_id: String,
     file_id: String,
 ) -> Result<ConfigFileContent, String> {
-    let registry = registry.lock().unwrap();
-    read_config_file_domain(&registry, tool_id, file_id)
+    config_file_of(&registry.lock().unwrap(), &tool_id, file_id)
+}
+
+pub(crate) fn config_file_of(registry: &ToolRegistry, address: &str, file_id: String) -> Result<ConfigFileContent, String> {
+    let seen = registry.of(address)?;
+    let mut file = read_config_file_domain(&seen, seen.agent().into(), file_id)?;
+    file.editable &= registry.settings_of(address).is_ok();
+    Ok(file)
 }
 
 #[tauri::command]
@@ -68,8 +82,9 @@ pub fn save_config_file(
 ) -> Result<ConfigFileSaveResult, String> {
     let _turn = crate::platform::lock::files()?;
     let registry = registry.lock().unwrap();
+    let seen = registry.settings_of(&tool_id)?;
     save_config_file_domain(
-        &registry, tool_id, file_id, content, expected_revision, &app_config::load_config(),
+        &seen, seen.agent().into(), file_id, content, expected_revision, &app_config::load_config(),
     )
 }
 

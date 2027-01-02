@@ -9,7 +9,7 @@
   import ItemCard from "$lib/shared/components/ItemCard.svelte";
   import ModulePerformanceBar from "$lib/shared/diagnostics/ModulePerformanceBar.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
-  import { activeToolId, clientSourceLabels, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeToolId, chosenMembers, clientSourceLabels, managedSettingsPlaces, managedTools, MemberPicker, pendingSubTab, shownMember } from "$lib/features/tools/index.js";
   import {
     listMcpConfigSources,
     readMcpServerConfigFragment,
@@ -42,9 +42,14 @@
     view = $bindable("overview"),
   } = $props();
 
-  let currentToolId = $derived($activeToolId);
-  let currentManaged = $derived($managedTools);
-  let mcpTools = $derived(currentManaged);
+  let agents = $derived($managedTools);
+  // Agents, and members that have servers of their own.
+  let mcpTools = $derived($managedSettingsPlaces);
+  let currentAgent = $derived(agents.find((tool) => tool.id === $activeToolId) || null);
+  let currentToolId = $derived.by(() => {
+    const address = shownMember(currentAgent, $chosenMembers);
+    return mcpTools.some((tool) => tool.id === address) ? address : $activeToolId;
+  });
 
   let loadingList = $state(false);
   let loadingContent = $state(false);
@@ -134,9 +139,8 @@
       loadOverview({ reason: "entry" }).catch(() => {});
       return;
     }
-    const hasCurrent = currentToolId && mcpTools.some((/** @type {any} */ tool) => tool.id === currentToolId);
-    if (!hasCurrent) {
-      $activeToolId = mcpTools[0].id;
+    if (!currentAgent) {
+      $activeToolId = agents[0].id;
       return;
     }
     if (currentToolId && loadedToolId !== currentToolId) {
@@ -602,13 +606,16 @@
 
   {#if view === "tool" && mcpTools.length > 0}
     <div class="view-pinned-toolbar">
-      <ProtectedToolSelector
-        tools={mcpTools}
-        activeToolId={currentToolId}
-        ariaLabel={$t("mcp.panel.title")}
-        disabled={saving}
-        onSelect={selectTool}
-      />
+      <div class="places">
+        <ProtectedToolSelector
+          tools={agents}
+          activeToolId={$activeToolId}
+          ariaLabel={$t("mcp.panel.title")}
+          disabled={saving}
+          onSelect={selectTool}
+        />
+        {#if currentAgent?.members?.some((/** @type {any} */ member) => member.own_settings)}<MemberPicker agent={currentAgent} disabled={saving} />{/if}
+      </div>
     </div>
   {/if}
 
@@ -775,6 +782,8 @@
 <ConfirmDialog bind:this={confirmDialog} layer="nested" />
 
 <style>
+  .places { display: flex; align-items: flex-start; gap: 12px; }
+  .places > :global(:first-child) { flex: 0 1 auto; min-width: 0; }
   .mcp-panel {
     height: 100%;
   }

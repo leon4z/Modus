@@ -7,6 +7,7 @@ mod markets;
 use agents::{Agent, State, LONGEST_RUN, LONGEST_SETUP};
 use content::{Content, Files};
 use markets::{List, Market};
+use crate::platform::tool_adapters::members::Member;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -186,7 +187,7 @@ pub async fn discover_plugins(agent: String) -> Result<Plugins, String> {
         markets.push(markets::load(*list).await?);
     }
     blocking(move || {
-        let installed = agent.installed()?;
+        let installed = agent.installed(None)?;
         // A list that names a plugin twice would offer it twice.
         let mut seen = HashSet::new();
         let rows = markets.iter().flat_map(|market| market.rows.iter().map(move |row| (market, row)));
@@ -231,7 +232,7 @@ pub async fn discover_plugin_targets(agent: String, id: String) -> Result<Vec<Ta
             if !fits(agent, &row) || (agent != first && !program) {
                 continue;
             }
-            let state = agent.installed().map(|installed| installed.state(&id));
+            let state = agent.installed(None).map(|installed| installed.state(&id));
             let problem = if program { state.clone().err() } else { Some("no_program".into()) };
             found.push(Target { agent: agent.id(), state: state.ok(), problem });
         }
@@ -437,7 +438,7 @@ pub async fn discover_plugin_read(
 }
 
 /// What to run. Removing works for every plugin the agent has, listed or not.
-async fn arguments(agent: Agent, id: &str, add: bool) -> Result<Vec<String>, String> {
+async fn arguments(agent: Agent, member: Option<&Member>, id: &str, add: bool) -> Result<Vec<String>, String> {
     let row = if add {
         let (_, market, row) = find(agent, id).await?;
         // Its command would change the ChatGPT account, and may find another plugin with the name.
@@ -451,7 +452,7 @@ async fn arguments(agent: Agent, id: &str, add: bool) -> Result<Vec<String>, Str
     if !agents::well_formed(agent, id) {
         return Err("not_found".into());
     }
-    agent.arguments(&agent.dir()?.path, id, row.as_ref())
+    agent.arguments(&agent.dir()?.path, member, id, row.as_ref())
 }
 
 /// The command as the user would type it.
@@ -461,8 +462,8 @@ pub async fn discover_plugin_command(
     id: String,
     add: bool,
 ) -> Result<String, String> {
-    let agent = Agent::parse(&agent)?;
-    let args = arguments(agent, &id, add).await?;
+    let (agent, member) = Agent::with_member(&agent)?;
+    let args = arguments(agent, member.as_ref(), &id, add).await?;
     blocking(move || Ok(agents::line(agent.program().as_ref(), agent, &agent.dir()?, &args))).await
 }
 
@@ -482,15 +483,15 @@ pub async fn discover_plugin_change(
     add: bool,
     line: String,
 ) -> Result<Outcome, String> {
-    let agent = Agent::parse(&agent)?;
-    let args = arguments(agent, &id, add).await?;
+    let (agent, member) = Agent::with_member(&agent)?;
+    let args = arguments(agent, member.as_ref(), &id, add).await?;
     blocking(move || {
         let program = agent.program().ok_or("no_program")?;
         let dir = agent.dir()?;
         if agents::line(Some(&program), agent, &dir, &args) != line {
             return Err("command_changed".into());
         }
-        let state = agent.installed()?.state(&id);
+        let state = agent.installed(member.as_ref())?.state(&id);
         if add && state == State::Yes && agent.by_name() {
             // Perhaps another plugin with the name, so it must not look like a success.
             return Err("name_taken".into());
@@ -503,7 +504,7 @@ pub async fn discover_plugin_change(
         }
         let answer = agents::run(&program, &args, Some(&dir), LONGEST_RUN)?;
         // The agent's own records decide, not only what the command says.
-        let state = agent.installed()?.state(&id);
+        let state = agent.installed(member.as_ref())?.state(&id);
         Ok(Outcome {
             ok: answer.ok && (state == State::Yes) == add,
             output: answer.all,
@@ -776,7 +777,7 @@ mod tests {
         assert!(home_dir().to_string_lossy().contains("/local/sandbox/"));
         tauri::async_runtime::block_on(async {
             for agent in ["openclaw", "hermes-agent", "pi-agent", "deepseek-harness"] {
-                let ids = crate::domains::agents::installed_plugins(agent).unwrap();
+                let ids = crate::domains::agents::installed_plugins(agent, None).unwrap();
                 assert!(!ids.is_empty(), "{agent}");
                 for id in ids {
                     let line = discover_plugin_command(agent.into(), id.clone(), false).await.unwrap();

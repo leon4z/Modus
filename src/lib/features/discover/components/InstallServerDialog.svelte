@@ -1,9 +1,10 @@
 <script>
   // Purpose: Install an MCP server: choose the agents, see what goes into their files, then write it.
   import { onMount, untrack } from "svelte";
+  import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { addMcpServer, isMcpProgramFound, listMcpAddPlaces, previewMcpServer, requestedServer } from "$lib/features/mcp/index.js";
-  import { activeToolId, activeView, clientSourceLabels, pendingSubTab, tools } from "$lib/features/tools/index.js";
+  import { activeView, clientSourceLabels, detectedSettingsPlaces, pendingSubTab, selectPlace, tools } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import Notice from "./Notice.svelte";
@@ -53,7 +54,7 @@
 
   /** @param {string} id */
   function toolName(id) {
-    return $tools.find((/** @type {any} */ tool) => tool.id === id)?.name || id;
+    return $detectedSettingsPlaces.find((place) => place.id === id)?.name || id;
   }
 
   /** Tools with several files need more than their name. @param {any} place */
@@ -63,6 +64,18 @@
     const labels = clientSourceLabels(place.tool_id, own.map((other) => ({ id: other.source_id, path: other.path })));
     return `${toolName(place.tool_id)} · ${labels.get(place.path) || formatPath(place.path)}`;
   }
+
+  /** An agent with members comes before them as a heading. */
+  let groups = $derived.by(() => {
+    /** @type {Map<string, any[]>} */
+    const found = new Map();
+    for (const place of places || []) {
+      const at = $detectedSettingsPlaces.find((other) => other.id === place.tool_id);
+      const agentId = at?.agentId || place.tool_id;
+      found.set(agentId, [...(found.get(agentId) || []), { ...place, member: at?.member || "" }]);
+    }
+    return [...found].map(([agentId, own]) => ({ agentId, places: own, members: own.length > 1 && own.some((place) => place.member) }));
+  });
 
   /** @param {any} item */
   function nameOf(item) {
@@ -151,7 +164,7 @@
   function openAdded() {
     const [first] = written;
     requestedServer.set({ toolId: first.tool_id, path: first.path, name: agreed?.server.name });
-    activeToolId.set(first.tool_id);
+    selectPlace(first.tool_id);
     pendingSubTab.set("tool");
     onClose();
     activeView.set("mcp");
@@ -182,12 +195,17 @@
       <h4>{$t("discover.add_to")}</h4>
       {#if places.length}
         <div class="item-list group">
-          {#each places as place (placeId(place))}
+          {#each groups as group (group.agentId)}
+          {#if group.members}
+            <div class="agent"><ToolIcon toolId={group.agentId} size={16} />{$tools.find((/** @type {any} */ tool) => tool.id === group.agentId)?.name}</div>
+          {/if}
+          {#each group.places as place (placeId(place))}
             <TargetOption
-              toolId={place.tool_id} name={placeName(place)} value={placeId(place)} bind:group={picked} {busy} taken={Boolean(place.problem)}
+              toolId={place.tool_id} name={group.members ? place.member : placeName(place)} label={group.members ? placeName(place) : undefined} inside={group.members} value={placeId(place)} bind:group={picked} {busy} taken={Boolean(place.problem)}
               hint={place.twin && !place.problem ? $t("discover.server.twin", { name: place.twin }) : ""}
               tag={place.problem ? $t(`discover.server.problem.${place.problem}`) : ""}
             />
+          {/each}
           {/each}
         </div>
       {:else}
@@ -251,6 +269,7 @@
 </StepDialog>
 
 <style>
+  .agent { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 14px 6px 40px; font-size: 13px; }
   h4 { margin: 0 2px 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .changes { margin-top: 18px; }
   .file { margin-bottom: 6px; font-size: 13px; overflow-wrap: anywhere; }

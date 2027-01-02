@@ -40,6 +40,8 @@ An agent can run the second command by itself. The Skill tells it to ask you bef
 
 You can change rules, Skills, MCP servers, plugins, hooks and config files this way. Modus backs up the files it changes, and Skills you delete go to the Trash.
 
+Name a single Hermes profile or OpenClaw agent with, for example, `--agent hermes-agent:coder` or `--agent openclaw:main`. `modus agent list` shows the names. `all` does not change them, except for those that joined the sync of the global rule.
+
 ## Keys
 
 Commands are recorded in your terminal history and in the conversation with an agent. That is why Modus does not accept keys in a command. Put the key into an environment variable and name the variable:

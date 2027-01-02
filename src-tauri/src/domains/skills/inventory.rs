@@ -200,8 +200,10 @@ pub(crate) fn resolved_adapter_shared_skill_link_dir(adapter: &dyn ToolAdapter) 
 
 pub(crate) fn list_skills_domain(registry: &ToolRegistry, tool_id: String) -> Vec<SkillInfo> {
     let tool_id = canonical_skill_tool_id(&tool_id);
-    let Some(tool) = registry
-        .detect_all()
+    let config = crate::platform::config::load_config();
+    let mut tools = registry.detect_all_for_config(&config);
+    tools.extend(registry.detect_members(&tools, &config));
+    let Some(tool) = tools
         .into_iter()
         .find(|tool| tool.id == tool_id && tool.detected)
     else {
@@ -652,7 +654,8 @@ fn build_skill_inventory_for_config_with_generic_dir(
     generic_dir: &Path,
     config: &crate::platform::config::AppConfig,
 ) -> Result<SkillInventory, String> {
-    let detected_tools = inventory_detected_tools_for_config(registry, config);
+    let agents = inventory_detected_tools_for_config(registry, config);
+    let detected_tools = with_members(registry, &agents, config);
     let mut all_names: HashSet<String> = HashSet::new();
     let generic_skill_paths = list_skill_paths_in_dir(generic_dir);
     let generic_skill_paths_by_name = sorted_paths_by_name(generic_skill_paths.clone());
@@ -689,6 +692,7 @@ fn build_skill_inventory_for_config_with_generic_dir(
         skills.push(build_skill_entry_from_sources(
             &skill_name,
             &detected_tools,
+            agents.len(),
             generic_dir,
             generic_skill_paths_by_name
                 .get(&skill_name)
@@ -720,6 +724,17 @@ pub(super) fn inventory_detected_tools_for_config(
                 || detected_tool_can_read_shared_skills(tool))
         })
         .collect()
+}
+
+/// The agents, then the members of those agents.
+fn with_members(
+    registry: &ToolRegistry,
+    agents: &[DetectedTool],
+    config: &crate::platform::config::AppConfig,
+) -> Vec<DetectedTool> {
+    let mut all = agents.to_vec();
+    all.extend(registry.detect_members(agents, config));
+    all
 }
 
 fn metadata_names_by_detected_tool(
@@ -789,13 +804,15 @@ fn build_skill_inventory_entry_for_config_with_generic_dir(
     skill_name: &str,
 ) -> Result<SkillEntry, String> {
     let skill_name = normalize_inventory_entry_skill_name(skill_name)?;
-    let detected_tools = inventory_detected_tools_for_config(registry, config);
+    let agents = inventory_detected_tools_for_config(registry, config);
+    let detected_tools = with_members(registry, &agents, config);
     let generic_skills = list_skill_paths_in_dir_for_name(generic_dir, &skill_name);
     let metadata_names_by_tool = metadata_names_by_detected_tool(&detected_tools);
     let skill_paths_by_tool = skill_paths_by_detected_tool(&detected_tools, Some(&skill_name));
     build_skill_entry_from_sources(
         &skill_name,
         &detected_tools,
+        agents.len(),
         generic_dir,
         generic_skills,
         &skill_paths_by_tool,
@@ -806,6 +823,7 @@ fn build_skill_inventory_entry_for_config_with_generic_dir(
 fn build_skill_entry_from_sources(
     skill_name: &str,
     detected_tools: &[DetectedTool],
+    agent_count: usize,
     generic_dir: &Path,
     generic_skills: Vec<PathBuf>,
     skill_paths_by_tool: &HashMap<String, HashMap<String, Vec<PathBuf>>>,
@@ -898,6 +916,7 @@ fn build_skill_entry_from_sources(
         })
     };
 
+    let member_statuses = tool_statuses.split_off(agent_count);
     let mut entry = SkillEntry {
         name: skill_name.to_string(),
         display_name,
@@ -905,6 +924,7 @@ fn build_skill_entry_from_sources(
         path,
         shared_sources: shared.iter().filter_map(source_entry_from_status).collect(),
         tool_statuses,
+        member_statuses,
         package,
         problems: vec![],
     };
@@ -2174,6 +2194,7 @@ mod tests {
                     path: Some("/tools/codebuddy/skills/demo".to_string()),
                     shared_sources: vec![],
                     tool_statuses: vec![broken_status(vec![broken_source.clone()])],
+                    member_statuses: vec![],
                     package: None,
                     problems: vec![],
                 },
@@ -2184,6 +2205,7 @@ mod tests {
                     path: Some("/shared/demo".to_string()),
                     shared_sources: vec![],
                     tool_statuses: vec![broken_status(vec![broken_source, valid_shared_source])],
+                    member_statuses: vec![],
                     package: None,
                     problems: vec![],
                 },
@@ -2273,5 +2295,35 @@ mod tests {
             status.symlink_target.as_deref(),
             Some(generic_skill.to_string_lossy().as_ref())
         );
+    }
+
+    #[test]
+    fn each_member_lists_its_own_skills_and_the_agent_comes_back_afterwards() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".hermes");
+        for (folder, name) in [("", "usual"), ("profiles/coder", "own")] {
+            let skill = root.join(folder).join("skills").join(name);
+            fs::create_dir_all(&skill).unwrap();
+            fs::write(root.join(folder).join("config.yaml"), "").unwrap();
+            fs::write(skill.join("SKILL.md"), format!("---\nname: {name}\ndescription: x\n---\nx\n")).unwrap();
+        }
+        let mut registry = ToolRegistry::for_config_test(crate::adapters::hermes_agent::create(tmp.path()), true);
+        let names = |registry: &ToolRegistry, id: &str| {
+            list_skills_domain(registry, id.into()).into_iter()
+                .filter(|skill| Path::new(&skill.path).starts_with(&root))
+                .map(|skill| skill.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&registry, "hermes-agent"), ["usual"]);
+        assert_eq!(names(&registry, "hermes-agent:coder"), ["own"]);
+        assert!(names(&registry, "hermes-agent:gone").is_empty());
+
+        // The member is in the place of its agent for as long as the change takes, also when that fails.
+        let (focus, id) = registry.focus_to_change("hermes-agent:coder").unwrap();
+        assert_eq!(names(&focus, &id), ["own"]);
+        drop(focus);
+        assert_eq!(names(&registry, "hermes-agent"), ["usual"]);
+        assert_eq!(registry.focus_to_change("hermes-agent:gone").err().unwrap(), "member_gone");
+        assert_eq!(names(&registry, "hermes-agent"), ["usual"]);
     }
 }

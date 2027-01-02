@@ -15,7 +15,7 @@
   import SourceReadModeToggle from "$lib/shared/components/SourceReadModeToggle.svelte";
   import StopRuleSyncDialog from "./StopRuleSyncDialog.svelte";
   import { confirmImpact, impactLines } from "../domain/rulePreview.js";
-  import { ruleFileTree, ruleTreeEntry } from "../domain/ruleFileTree.js";
+  import { memberRowId, memberRuleTree, rulePlaceOf, rulePlaces, ruleTreeEntry } from "../domain/ruleFileTree.js";
   import CopyModal from "$lib/features/rules/components/CopyModal.svelte";
   import { revealInFinder } from "$lib/shared/api/openFile.js";
   import { Plus, RefreshCw, Search, X, AlertTriangle, Check, Pencil, ChevronDown, ChevronRight, ChevronUp, Eye, FilePlus, FolderOpen, FolderPlus, Trash2, FileCheck2, RotateCcw } from "lucide-svelte";
@@ -23,7 +23,7 @@
   import { classifyRuleIssues, isRuleIssueException } from "$lib/features/rules/domain/ruleIssues.js";
   import { get } from "svelte/store";
   import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
-  import { activeView, activeRulesTab, activeTool, activeToolId, clientLabelsForPaths, uniqueSourceFiles, managedTools, pendingSubTab, getToolName, isWorkBuddy, workBuddyToolIds, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setInjectionTarget, getEffectiveGlobalRuleTarget, getUserConfiguredGlobalRuleTarget } from "$lib/features/tools/index.js";
+  import { activeView, activeRulesTab, activeTool, activeToolId, clientLabelsForPaths, uniqueSourceFiles, managedTools, pendingSubTab, agentOf, placeName, isWorkBuddy, workBuddyToolIds, getCertifiedGlobalRuleTarget, getRulePromptDecision, loadTools, getInjectionTargets, projectCapability, projectionAllowsAction, setInjectionTarget, getEffectiveGlobalRuleTarget, getUserConfiguredGlobalRuleTarget } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { confirmDiscard, holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
@@ -168,11 +168,16 @@
   }
   let currentTool = $derived($activeTool);
   let currentToolId = $derived($activeToolId);
+  let places = $derived(rulePlaces(currentTool));
+  /** The agent or member whose file this is. Changes to the file are made in its name. @param {string} path */
+  function ownerOf(path) {
+    return rulePlaceOf(places, path)?.tool;
+  }
   /** @type {any} */
   let selectedToolRule = $state(null);
   const requested = get(requestedRule);
   requestedRule.set(null);
-  let selectedToolRulePathByTool = $state(/** @type {Record<string, string>} */ (requested ? { [requested.toolId]: requested.path } : {}));
+  let selectedToolRulePathByTool = $state(/** @type {Record<string, string>} */ (requested ? { [agentOf(requested.toolId)]: requested.path } : {}));
   let autoSelectToolRuleKey = $state("");
   let toolRuleContextKey = $state("");
 
@@ -197,7 +202,7 @@
   }
 
   let toolRuleEntries = $derived.by(() => {
-    const rules = Array.isArray(currentTool?.rule_sources) ? currentTool.rule_sources : [];
+    const rules = places.flatMap(({ tool }) => Array.isArray(tool.rule_sources) ? tool.rule_sources : []);
     const created = selectedToolRule;
     const entries = created?.isNewlyCreated && created.path && created.toolId === currentTool?.id
       && !rules.some((/** @type {any} */ rule) => rule.path === created.path) ? [...rules, created] : rules;
@@ -212,7 +217,7 @@
     const rules = toolRuleEntries;
     const localDirectories = localToolRuleDirectoriesByTool[currentTool.id] || [];
     if (!rules.some((/** @type {any} */ rule) => !isRuleUnreadable(rule) || isRuleDirectoryPlaceholder(rule)) && localDirectories.length === 0) return [];
-    return ruleFileTree(currentTool, rules, localDirectories, getCertifiedGlobalRuleTarget(currentTool), $t, isToolRuleDirectoryExpanded);
+    return memberRuleTree(places, rules, localDirectories, getCertifiedGlobalRuleTarget(currentTool), $t, isToolRuleDirectoryExpanded);
   });
   let ruleCreateDialogOpen = $state(false);
   let ruleCreateDialogToolId = $state("");
@@ -292,8 +297,8 @@
   let toolRuleSearchAnchor = $state(/** @type {HTMLDivElement | undefined} */ (undefined));
   let singleToolRuleReadOnly = $derived(Boolean(
     activeToolRule?.path && !activeToolRule.isNewlyCreated
-    && toolRulePathAllowsAction(currentTool, activeToolRule.path, "view")
-    && !toolRulePathAllowsAction(currentTool, activeToolRule.path, "save")
+    && toolRulePathAllowsAction(ownerOf(activeToolRule.path), activeToolRule.path, "view")
+    && !toolRulePathAllowsAction(ownerOf(activeToolRule.path), activeToolRule.path, "save")
   ));
   let isSingleToolRuleMarkdown = $derived(Boolean(activeToolRule?.path?.toLowerCase().endsWith(".md")));
   let isSingleToolRuleDirty = $derived(String(singleToolRuleContent ?? "") !== String(singleToolRuleOriginal ?? ""));
@@ -377,6 +382,8 @@
     for (let dir = dirName(rule.path); dir; dir = dirName(dir)) {
       next.delete(`${currentTool?.id || ""}:${dir}`);
     }
+    const member = rulePlaceOf(places, rule.path)?.member;
+    if (member) next.delete(`${currentTool?.id || ""}:${memberRowId(member)}`);
     collapsedGroups = next;
   }
 
@@ -654,8 +661,9 @@
   /** @param {string} path */
   function isDeclaredFixedToolRuleFile(path) {
     if (!currentTool || !path) return false;
-    return (currentTool.capabilities || []).some((/** @type {any} */ capability) => {
-      const projection = projectCapability(currentTool?.id || "", "rules", capability);
+    const owner = ownerOf(path);
+    return (owner.capabilities || []).some((/** @type {any} */ capability) => {
+      const projection = projectCapability(owner.id, "rules", capability);
       const sourcePath = stripCapabilityPath(projection?.evidence?.source_path || capability?.source_path || "");
       return projection?.sourceRole === "global_target"
         && Boolean(sourcePath)
@@ -671,6 +679,8 @@
     const path = rule?.path || "";
     if (!path || isRuleUnreadable(rule)) return false;
     if (isEffectiveGlobalRuleTargetPath(path)) return false;
+    // A member gets the global rule in its own file, next to that of the agent.
+    if (ownerOf(path) !== currentTool) return false;
     if (currentTool.id === "pi-agent" && ["APPEND_SYSTEM.md", "SYSTEM.md"].includes(baseName(path))) return false;
     if (currentTool.id === "openclaw" && baseName(path) === "MEMORY.md") return false;
     if (isDeclaredFixedToolRuleFile(path) && !isCertifiedGlobalRuleTargetPath(path)) return false;
@@ -692,24 +702,24 @@
     if (!path || !parent) return false;
     if (item.kind === "file") {
       if (isDeclaredFixedToolRuleFile(path)) return false;
-      return toolRulePathAllowsAction(currentTool, path, "delete", false)
-        && toolRulePathAllowsAction(currentTool, parent, "create", true);
+      return toolRulePathAllowsAction(ownerOf(path), path, "delete", false)
+        && toolRulePathAllowsAction(ownerOf(parent), parent, "create", true);
     }
-    return toolRulePathAllowsAction(currentTool, path, "delete", true)
-      && toolRulePathAllowsAction(currentTool, parent, "create", true);
+    return toolRulePathAllowsAction(ownerOf(path), path, "delete", true)
+      && toolRulePathAllowsAction(ownerOf(parent), parent, "create", true);
   }
 
   /** @param {any} item */
   function canDeleteToolRuleItem(item) {
     if (!currentTool || !item) return false;
-    if (item.kind === "file") return toolRulePathAllowsAction(currentTool, item.rule?.path, "delete", false);
-    return toolRulePathAllowsAction(currentTool, item.raw?.path, "delete", true);
+    if (item.kind === "file") return toolRulePathAllowsAction(ownerOf(item.rule?.path), item.rule?.path, "delete", false);
+    return toolRulePathAllowsAction(ownerOf(item.raw?.path), item.raw?.path, "delete", true);
   }
 
   /** @param {any} item */
   function canCreateInToolRuleDirectory(item) {
     if (!currentTool || !item || item.kind === "file") return false;
-    return toolRulePathAllowsAction(currentTool, item.raw?.path, "create", true);
+    return toolRulePathAllowsAction(ownerOf(item.raw?.path), item.raw?.path, "create", true);
   }
 
   /** @param {any} tool @param {any} capability */
@@ -758,7 +768,7 @@
     return options;
   }
 
-  let toolRuleCreateOptions = $derived.by(() => getToolRuleCreateOptions(currentTool));
+  let toolRuleCreateOptions = $derived.by(() => places.flatMap(({ tool }) => getToolRuleCreateOptions(tool)));
   let officialGlobalRuleFileMissing = $derived.by(() => {
     if (!currentTool) return false;
     if (userConfiguredGlobalRuleTargetPath(currentTool)) return false;
@@ -813,7 +823,7 @@
   });
   let ruleCreateTargetExists = $derived.by(() => {
     if (!currentTool || !ruleCreateDraftPath) return false;
-    return toolRulePathKnownForTool(currentTool, ruleCreateDraftPath, { caseInsensitive: true });
+    return toolRulePathKnownForTool(ownerOf(ruleCreateDraftPath), ruleCreateDraftPath, { caseInsensitive: true });
   });
   let ruleCreateValidationMessage = $derived.by(() => {
     if (!currentTool) return "";
@@ -951,13 +961,14 @@
     const wasNewlyCreated = Boolean(activeToolRule.isNewlyCreated);
     const savedToolId = currentTool.id;
     const savedRulePath = activeToolRule.path;
+    const ownerId = ownerOf(savedRulePath).id;
     try {
       const draft = singleToolRuleContent, original = singleToolRuleOriginal;
       const identity = activeToolRule.identity;
-      const preview = await previewRuleChange(savedToolId, savedRulePath, "save", draft);
+      const preview = await previewRuleChange(ownerId, savedRulePath, "save", draft);
       if (!(await confirmImpact($t, ruleFileConfirmDialog, preview, { identity }))) return;
       if (activeToolRule?.path !== savedRulePath || currentTool?.id !== savedToolId || singleToolRuleContent !== draft) return;
-      const savedIdentity = await writeRule(savedToolId, savedRulePath, draft, original, preview.revision);
+      const savedIdentity = await writeRule(ownerId, savedRulePath, draft, original, preview.revision);
       if (activeToolRule?.path !== savedRulePath || currentTool?.id !== savedToolId) return;
       activeToolRule.content = draft;
       activeToolRule.identity = savedIdentity;
@@ -972,11 +983,12 @@
         const refreshedTool = Array.isArray(refreshedTools)
           ? refreshedTools.find((/** @type {any} */ tool) => tool.id === savedToolId)
           : null;
-        const createdRule = (refreshedTool?.rule_sources || []).find((/** @type {any} */ rule) => rule.path === savedRulePath);
+        const sources = rulePlaces(refreshedTool).flatMap(({ tool }) => tool.rule_sources || []);
+        const createdRule = sources.find((/** @type {any} */ rule) => rule.path === savedRulePath);
         if (createdRule) {
           selectedToolRule = { ...createdRule, content: draft, identity: savedIdentity };
           selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [savedToolId]: savedRulePath };
-        } else if ((refreshedTool?.rule_sources || []).length > 1) {
+        } else if (sources.length > 1) {
           selectedToolRule = null;
         }
       }
@@ -1052,7 +1064,7 @@
 
   async function createSelectedToolRule() {
     if (!currentTool || currentTool.id !== ruleCreateDialogToolId || !selectedToolRuleCreateOption || !canCreateSelectedToolRuleDraft) return;
-    await createToolRuleFromOption(currentTool, selectedToolRuleCreateOption, ruleCreateDraftPath);
+    await createToolRuleFromOption(ownerOf(ruleCreateDraftPath), selectedToolRuleCreateOption, ruleCreateDraftPath);
   }
 
   /** @param {any} tool @param {string} path */
@@ -1080,15 +1092,15 @@
         content: initial,
         identity,
         isNewlyCreated: true,
-        toolId: tool.id,
+        toolId: agentOf(tool.id),
       };
-      selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [tool.id]: path };
+      selectedToolRulePathByTool = { ...selectedToolRulePathByTool, [agentOf(tool.id)]: path };
       singleToolRuleContent = initial;
       singleToolRuleOriginal = initial;
       singleToolRuleMsg = "";
       ruleCreateDialogOpen = false;
       setRulesTab("tool");
-      activeToolId.set(tool.id);
+      activeToolId.set(agentOf(tool.id));
       void tick().then(() => {
         isSingleToolRuleEditing = true;
       });
@@ -1141,10 +1153,10 @@
     const actions = [];
     if (item.kind !== "file" && canCreateInToolRuleDirectory(item)) {
       actions.push("new_file");
-      const flat = currentTool?.capabilities?.some((/** @type {any} */ c) =>
+      const flat = ownerOf(item.raw?.path)?.capabilities?.some((/** @type {any} */ c) =>
         isFlatRuleDirectory(c)
           && c.source_path === item.raw?.path);
-      if (!flat && toolRulePathAllowsAction(currentTool, joinRulePath(item.raw.path, "child"), "create", true)) actions.push("new_directory");
+      if (!flat && toolRulePathAllowsAction(ownerOf(item.raw.path), joinRulePath(item.raw.path, "child"), "create", true)) actions.push("new_directory");
     }
     if (canSetToolRuleItemAsGlobalRuleFile(item)) actions.push("set_global_rule_file");
     if (canResetGlobalRuleFile(item)) actions.push("reset_global_rule_file");
@@ -1259,7 +1271,7 @@
     }
     return cleanRuleFileNameForFormat(
       ruleTreeNameDialogValue,
-      ruleFileDefaultSuffixForPath(currentTool, ruleTreeNameDialog.parentPath),
+      ruleFileDefaultSuffixForPath(ownerOf(ruleTreeNameDialog.parentPath), ruleTreeNameDialog.parentPath),
     );
   });
   let ruleTreeNameDialogTargetPath = $derived.by(() => {
@@ -1271,7 +1283,7 @@
   });
   let ruleTreeNameDialogTargetExists = $derived.by(() => {
     if (!currentTool || !ruleTreeNameDialog || ruleTreeNameDialog.mode !== "new_file" || !ruleTreeNameDialogTargetPath) return false;
-    return toolRulePathKnownForTool(currentTool, ruleTreeNameDialogTargetPath, { caseInsensitive: true });
+    return toolRulePathKnownForTool(ownerOf(ruleTreeNameDialogTargetPath), ruleTreeNameDialogTargetPath, { caseInsensitive: true });
   });
   let ruleTreeNameDialogInvalid = $derived.by(() => {
     if (!ruleTreeNameDialog) return "";
@@ -1320,12 +1332,13 @@
     ruleTreeActionBusy = true;
     const dialog = ruleTreeNameDialog;
     const targetPath = ruleTreeNameDialogTargetPath;
+    const owner = ownerOf(dialog.currentPath);
     try {
       if (dialog.mode === "new_file") {
-        const initial = newRuleContent(currentTool, targetPath);
-        const review = await previewRuleChange(currentTool.id, targetPath, "create", initial);
+        const initial = newRuleContent(owner, targetPath);
+        const review = await previewRuleChange(owner.id, targetPath, "create", initial);
         if (!await confirmImpact($t, ruleFileConfirmDialog, review)) return;
-        const identity = await createRuleFile(currentTool.id, targetPath, initial, review.revision);
+        const identity = await createRuleFile(owner.id, targetPath, initial, review.revision);
         await loadTools();
         selectedToolRule = {
           label: baseName(targetPath),
@@ -1347,7 +1360,7 @@
         return;
       }
       if (dialog.mode === "new_directory") {
-        await createRuleDirectory(currentTool.id, targetPath);
+        await createRuleDirectory(owner.id, targetPath);
         const baseId = dialog.item?.raw?.id || "";
         const directoryId = baseId ? `${baseId}/${ruleTreeNameDialogCleanName}` : ruleTreeNameDialogCleanName;
         rememberLocalToolRuleDirectory(currentTool.id, directoryId, targetPath);
@@ -1356,9 +1369,9 @@
         ruleTreeNameDialog = null;
         return;
       }
-      const review = await previewRuleChange(currentTool.id, dialog.currentPath, "rename", ruleTreeNameDialogCleanName);
+      const review = await previewRuleChange(owner.id, dialog.currentPath, "rename", ruleTreeNameDialogCleanName);
       if (!await confirmImpact($t, ruleFileConfirmDialog, review)) return;
-      const renamedPath = await renameRuleEntry(currentTool.id, dialog.currentPath, ruleTreeNameDialogCleanName, review.revision);
+      const renamedPath = await renameRuleEntry(owner.id, dialog.currentPath, ruleTreeNameDialogCleanName, review.revision);
       const oldPath = dialog.currentPath;
       const newPath = String(renamedPath || targetPath);
       if (dialog.item?.kind === "file") {
@@ -1390,10 +1403,11 @@
     if (!currentTool?.id || !item || !ruleFileConfirmDialog || ruleTreeActionBusy) return;
     const path = item.kind === "file" ? item.rule?.path : item.raw?.path;
     if (!path) return;
+    const ownerId = ownerOf(path).id;
     ruleTreeActionBusy = true;
     try {
-      const review = await previewRuleChange(currentTool.id, path, "delete");
-      const preview = await deleteRuleEntry(currentTool.id, path, true);
+      const review = await previewRuleChange(ownerId, path, "delete");
+      const preview = await deleteRuleEntry(ownerId, path, true);
       preview.operationGuide = impactLines($t, review);
       const ok = await ruleFileConfirmDialog.show({
         title: item.kind === "file" ? $t("rules.tool.context_delete_file_title") : $t("rules.tool.context_delete_directory_title"),
@@ -1402,7 +1416,7 @@
         confirmLabel: $t("rules.tool.context_delete_confirm"),
       });
       if (!ok) return;
-      await deleteRuleEntry(currentTool.id, path, false, review.revision);
+      await deleteRuleEntry(ownerId, path, false, review.revision);
       const cleanPath = withoutTrailingSlash(path);
       if (activeToolRule?.path) {
         const selectedPath = withoutTrailingSlash(activeToolRule.path);
@@ -1864,6 +1878,46 @@
     }
   }
 
+  /** Takes out a rule that was copied into a member with its profile, or left there when syncing stopped. @param {any} member */
+  async function removeLeftRule(member) {
+    managedRulesBusy = true;
+    try {
+      const review = await previewRuleChange(member.tool_id, member.target_path, "remove");
+      if (review.blocked) throw $t("rules.preview." + review.blocked);
+      const agreed = await ruleFileConfirmDialog.show({
+        title: $t("rules.members.remove_title", { tool: formatToolLabel(member.tool_id) }),
+        preview: { message: member.target_path, operationGuide: impactLines($t, review), operationGuideTitle: $t("rules.preview.details") },
+        confirmLabel: $t("rules.members.remove"),
+      });
+      if (!agreed) return;
+      const result = await leaveRuleManagementTargets("common_rule", [member.tool_id], {
+        removeManagedBlock: true, revision: review.revision, expectedPath: member.target_path,
+      });
+      if (result.failed?.length) throw result.failed[0].message;
+      managedRulesState = result.state;
+      await loadTools();
+      managedRulesMsg = $t("rules.members.removed");
+    } catch (error) {
+      managedRulesMsg = $t("rules.managed.leave_failed", { err: error });
+    } finally {
+      managedRulesBusy = false;
+      showTargets = false;
+    }
+  }
+
+  /** @param {string} toolId */
+  function membersOf(toolId) {
+    return (managedRulesState?.members || []).filter((/** @type {any} */ member) => member.agent === toolId);
+  }
+
+  /** @param {any} member */
+  function memberRuleStatus(member) {
+    if (member.with_agent) return $t("rules.members.with_agent");
+    if (member.obstacle) return $t("rules.members." + member.obstacle);
+    if (member.chosen) return $t("rules.preview.state." + (findManagedRuleTarget(member.tool_id)?.classification || "in_sync"));
+    return $t(member.has_managed_block ? "rules.members.left" : "rules.preview.state.unmanaged");
+  }
+
   function closeLeaveManaged() {
     if (leaveManagedBusy) return;
     leaveManagedContext = null;
@@ -1986,7 +2040,7 @@
 
   /** @param {string} toolId */
   function formatToolLabel(toolId) {
-    return getToolName(toolId, $managedTools) || toolId;
+    return placeName($managedTools, toolId);
   }
 
   /** @param {string} toolId */
@@ -2953,7 +3007,7 @@
       <div class="modal-body rule-create-body">
         <div class="rule-create-tool">
           <ToolIcon toolId={ruleCreateDialogToolId} size={22} />
-          <strong>{currentTool?.name || ruleCreateDialogToolId}</strong>
+          <strong>{formatToolLabel(ownerOf(location?.path || "")?.id || ruleCreateDialogToolId)}</strong>
         </div>
         {#if toolRuleCreateOptions.length > 1}
           <select
@@ -3222,6 +3276,31 @@
                   <span class="inject-preview-reason">{targetReasonLabel(target)}</span>
                 {/if}
               </div>
+            {/if}
+            {@const members = membersOf(tool.id)}
+            {#if members.length}
+              <details class="target-members" open={members.some((/** @type {any} */ one) => one.chosen || one.has_managed_block)}>
+                <summary>{$t("rules.members.summary", { tool: tool.name, chosen: members.filter((/** @type {any} */ one) => one.chosen || one.with_agent).length, count: members.length })}</summary>
+                {#each members as member (member.tool_id)}
+                  <div class="inject-preview-row target-row">
+                    <span class="inject-preview-tool">{member.name}</span>
+                    <span class="inject-preview-path">{memberRuleStatus(member)}<br/>{formatPath(member.target_path)}</span>
+                    <span class="target-actions">
+                      {#if member.with_agent}
+                        <!-- Nothing to choose: the file is that of the agent. -->
+                      {:else if member.chosen}
+                        <button type="button" class="btn btn-secondary btn-sm" disabled={managedRulesBusy}
+                          onclick={() => openLeaveManaged({ ...member, tool_name: formatToolLabel(member.tool_id) })}>{$t("rules.managed.leave")}</button>
+                      {:else if !member.obstacle}
+                        {#if member.has_managed_block}
+                          <button type="button" class="btn btn-secondary btn-sm" disabled={managedRulesBusy} onclick={() => removeLeftRule(member)}>{$t("rules.members.remove")}</button>
+                        {/if}
+                        <button type="button" class="btn btn-secondary btn-sm" disabled={managedRulesBusy} onclick={() => resumeManagement(member.tool_id)}>{$t("rules.preview.resume")}</button>
+                      {/if}
+                    </span>
+                  </div>
+                {/each}
+              </details>
             {/if}
           {/each}
           {#if !managedRulesState?.targets?.length && !injectableRuleToolIds.size && !$managedTools.some(tool => isWorkBuddy(tool.id))}
@@ -3765,7 +3844,9 @@
   .inject-blocked-row { grid-template-columns: 124px minmax(0, 1fr); }
   .inject-blocked-row .inject-preview-tool { padding-left: 24px; }
   .inject-blocked-reason { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; color: var(--color-text-muted); overflow-wrap: anywhere; }
-  .inject-file-tool { display: flex; align-items: center; gap: 8px; white-space: normal; }
+  .inject-file-tool { display: flex; align-items: center; gap: 8px; }
+  /* A member is named after its agent, so the end of the name tells them apart. */
+  .inject-files-modal .inject-preview-tool { white-space: normal; overflow-wrap: anywhere; }
   .inject-file-path { display: flex; min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
   .inject-file-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .inject-file-name { flex-shrink: 0; }
@@ -3775,6 +3856,10 @@
   .inject-file-warning { grid-column: 1 / -1; padding-left: 24px; line-height: 1.5; overflow-wrap: anywhere; }
   .target-list { overflow-y:auto; max-height:60vh; }
   .target-row { grid-template-columns:minmax(88px, 128px) minmax(0, 1fr) auto; min-height:fit-content; }
+  .target-actions { display:flex; gap:6px; }
+  .target-members, .target-members + .inject-preview-row { border-top:1px solid color-mix(in srgb, var(--border-color) 70%, transparent); }
+  .target-members summary { padding:8px 0; font-size:12px; color:var(--color-text-muted); cursor:pointer; }
+  .target-members .target-row { padding-left:14px; }
   .inject-preview-row + .inject-preview-row {
     border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
   }

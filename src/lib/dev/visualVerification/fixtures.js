@@ -595,6 +595,13 @@ function skillInventoryFixture() {
       ? [metadataDriftSkill, ...skills]
     : skills;
   const cloned = clone(list);
+  if (showsMembers()) {
+    const shared = cloned.find((/** @type {any} */ item) => item.name === "visual-review");
+    if (shared) shared.memberStatuses = [
+      memberStatus("hermes-agent:coder", "/Users/visual/.hermes/profiles/coder"),
+      memberStatus("openclaw:main", "/Users/visual/.openclaw/workspace"),
+    ];
+  }
   if (state === "skill-detail-content-source-selector") {
     const toolConfig = cloned.find((/** @type {any} */ item) => item.name === "tool-config");
     if (toolConfig) {
@@ -795,6 +802,63 @@ function isFirstRunOnboardingState() {
   return getVisualVerificationState() === "first-run-onboarding";
 }
 
+/** Hermes Agent and OpenClaw with members, and a Skill that differs between them. */
+function showsMembers() {
+  return getVisualVerificationState() === "members";
+}
+
+/** @param {string} id @param {string} name @param {string} folder @param {string} ruleFile @param {any} [more] */
+function memberTool(id, name, folder, ruleFile, more = {}) {
+  const actions = ["view", "read", "edit", "save", "install", "copy", "uninstall", "delete"];
+  const rule = `${folder}/${ruleFile}`;
+  return {
+    id, name, detected: true, config_dir: folder, skills_dir: `${folder}/skills`, folders: [],
+    rule_sources: [{ label: ruleFile, path: rule, content: `# ${name}\n\nAnswer in short sentences.\n` }],
+    capabilities: [{
+      id: "tool-skills", kind: "skill", scope: "tool", access: "writable", format: "skill_directory",
+      source_path: `${folder}/skills`, label: `${name} Skills`, action_evidence: actions.map((action) => ({ action, supported: true })),
+    }, {
+      id: "global-rule", kind: "rule", scope: "global", access: "writable", format: "markdown", source_path: rule, label: ruleFile,
+      action_evidence: ["view", "read", "edit", "save", "create", "inject"].map((action) => ({ action, supported: true })),
+    }, { id: "mcp-config", kind: "mcp", scope: "global", access: "writable", source_path: `${folder}/config.yaml` }],
+    ...more,
+  };
+}
+
+/** @param {string} agent @param {string} id @param {string} root @param {string} ruleFile @param {any} [more] */
+function memberFixture(agent, id, root, ruleFile, more = {}) {
+  return {
+    address: `${agent}:${id}`, agent, id, name: id, is_default: false, is_agent: false, root, rule_file: `${root}/${ruleFile}`,
+    skills_dir: `${root}/skills`, linked: false, own_settings: agent === "hermes-agent", settings_linked: false, ...more,
+  };
+}
+
+const memberTools = [
+  memberTool("hermes-agent", "Hermes Agent", "/Users/visual/.hermes", "SOUL.md", { members: [
+    memberFixture("hermes-agent", "default", "/Users/visual/.hermes", "SOUL.md", { address: "hermes-agent", name: "", is_default: true, is_agent: true, tool: null }),
+    memberFixture("hermes-agent", "coder", "/Users/visual/.hermes/profiles/coder", "SOUL.md", {
+      tool: memberTool("hermes-agent:coder", "Hermes Agent · coder", "/Users/visual/.hermes/profiles/coder", "SOUL.md") }),
+    memberFixture("hermes-agent", "researcher", "/Users/visual/.hermes/profiles/researcher", "SOUL.md", {
+      tool: memberTool("hermes-agent:researcher", "Hermes Agent · researcher", "/Users/visual/.hermes/profiles/researcher", "SOUL.md") }),
+    memberFixture("hermes-agent", "writer", "/Users/visual/.hermes/profiles/writer", "SOUL.md", { linked: true,
+      tool: memberTool("hermes-agent:writer", "Hermes Agent · writer", "/Users/visual/.hermes/profiles/writer", "SOUL.md") }),
+  ] }),
+  memberTool("openclaw", "OpenClaw", "/Users/visual/.openclaw", "workspace/AGENTS.md", {
+    rule_sources: ["workspace", "workspace-helper"].map((folder) => ({
+      label: `${folder} · AGENTS.md`, path: `/Users/visual/.openclaw/${folder}/AGENTS.md`, content: "# OpenClaw\n\nAnswer in short sentences.\n" })),
+    members: [
+      memberFixture("openclaw", "main", "/Users/visual/.openclaw/workspace", "AGENTS.md", { is_default: true,
+        tool: memberTool("openclaw:main", "OpenClaw · main", "/Users/visual/.openclaw/workspace", "AGENTS.md") }),
+      memberFixture("openclaw", "helper", "/Users/visual/.openclaw/workspace-helper", "AGENTS.md", { only_skills: ["weather"],
+        tool: memberTool("openclaw:helper", "OpenClaw · helper", "/Users/visual/.openclaw/workspace-helper", "AGENTS.md") }),
+    ] }),
+];
+
+/** @param {string} id @param {string} folder */
+function memberStatus(id, folder) {
+  return { toolId: id, toolName: id, status: "installed", path: `${folder}/skills/visual-review`, pathOrigin: "tool", sources: [] };
+}
+
 function usesExtendedToolSet() {
   const state = getVisualVerificationState();
   return state === "tool-selector-many"
@@ -806,7 +870,8 @@ function usesExtendedToolSet() {
 
 export function getVisualVerificationToolId() {
   const requested = browserSearchParams().get("tool") || "codex";
-  const selectableToolIds = usesExtendedToolSet() ? toolSelectorManyManagedToolIds : managedToolIds;
+  const selectableToolIds = usesExtendedToolSet() ? toolSelectorManyManagedToolIds
+    : [...managedToolIds, ...(showsMembers() ? memberTools.map((tool) => tool.id) : [])];
   return selectableToolIds.includes(requested) ? requested : "codex";
 }
 
@@ -873,6 +938,21 @@ function agentContextFixture(toolId, project) {
   });
   /** @param {string[]} events @param {string} command @param {any} [more] */
   const hook = (events, command, more = {}) => ({ events, command, path: `${home}/.claude/settings.json`, origin: "personal", state: "active", removable: "entry", ...more });
+  const place = memberTools.flatMap((tool) => [tool, ...tool.members.map((/** @type {any} */ member) => member.tool).filter(Boolean)])
+    .find((tool) => tool.id === toolId);
+  if (place) {
+    const openclaw = toolId.startsWith("openclaw");
+    return {
+      rules: place.rule_sources.slice(0, 1).map((/** @type {any} */ rule) => entry(rule.label, rule.path, "personal", { tokens: 320 })),
+      skills: [skill("visual-review", place.skills_dir, "personal"),
+        ...(openclaw ? [skill("weather", `${home}/.openclaw/skills`, "personal"),
+          skill("pdf", `${home}/.openclaw/skills`, "personal", { state: "blocked", reason: "not_allowed", tokens: undefined })] : [])],
+      mcp: [entry("browser-tools", openclaw ? `${home}/.openclaw/openclaw.json` : `${place.config_dir}/config.yaml`, "personal")],
+      hooks: openclaw ? [hook(["command:new"], "session-memory", { path: `${home}/.openclaw/hooks/session-memory` })] : [],
+      plugins: [{ id: "notes", name: "notes", path: openclaw ? `${home}/.openclaw/extensions/notes` : `${place.config_dir}/plugins/notes`, enabled: true, apps: 0 }],
+      unknown: [], skillListFull: false,
+    };
+  }
   if (toolId === "codex") {
     return {
       rules: [entry("AGENTS.md", `${home}/.codex/AGENTS.md`, "personal", { tokens: 640 }),
@@ -1020,6 +1100,27 @@ function mcpConfigSourcesFixture(toolId) {
 }
 
 function managedRulesStateFixture() {
+  if (showsMembers()) {
+    /** @param {string} id @param {string} name @param {string} path @param {any} [more] */
+    const inSync = (id, name, path, more = {}) => ({ tool_id: id, tool_name: name, target_path: `/Users/visual/${path}`, classification: "in_sync", reason: "in_sync", can_write: true, ...more });
+    /** @param {string} agent @param {string} name @param {string} path @param {any} [more] */
+    const member = (agent, name, path, more = {}) => ({ tool_id: `${agent}:${name}`, agent, name, target_path: `/Users/visual/${path}`, chosen: false, with_agent: false, has_managed_block: false, ...more });
+    return {
+      summary: { managed_targets: 5, requires_sync_targets: 1, drifted_targets: 0, unresolved_targets: 0, pending_source_rule_sets: 0 },
+      targets: [
+        inSync("codex", "Codex", ".codex/AGENTS.md"), inSync("claude-code", "Claude Code", ".claude/CLAUDE.md"),
+        inSync("hermes-agent", "Hermes Agent", ".hermes/SOUL.md"), inSync("openclaw", "OpenClaw", ".openclaw/workspace/AGENTS.md"),
+        inSync("hermes-agent:coder", "Hermes Agent · coder", ".hermes/profiles/coder/SOUL.md", {
+          classification: "requires_sync", reason: "missing_managed_block", issue: "change", expected_block: visualRuleBlock, current_block: "" }),
+      ],
+      members: [
+        member("hermes-agent", "coder", ".hermes/profiles/coder/SOUL.md", { chosen: true }),
+        member("hermes-agent", "researcher", ".hermes/profiles/researcher/SOUL.md", { has_managed_block: true }),
+        member("hermes-agent", "writer", ".hermes/profiles/writer/SOUL.md", { obstacle: "rule_unsafe_path" }),
+        member("openclaw", "helper", ".openclaw/workspace-helper/AGENTS.md"),
+      ],
+    };
+  }
   if (getVisualVerificationState() === "rules-tool-override") {
     return {
       summary: { managed_targets: 2, requires_sync_targets: 0, drifted_targets: 0, unresolved_targets: 0, pending_source_rule_sets: 0 },
@@ -1164,6 +1265,7 @@ const commandFixtures = {
     if (usesExtendedToolSet()) {
       tools.push(...clone(toolSelectorManyTools));
     }
+    if (showsMembers()) tools.push(...clone(memberTools));
     if (state === "rules-tool-override") {
       const codex = tools.find((/** @type {any} */ tool) => tool.id === "codex");
       const primary = codex?.capabilities?.find((/** @type {any} */ c) => c.id === "global-rule");
@@ -1257,7 +1359,7 @@ const commandFixtures = {
     ? []
     : usesExtendedToolSet()
     ? clone(toolSelectorManyManagedToolIds)
-    : clone(managedToolIds),
+    : [...managedToolIds, ...(showsMembers() ? memberTools.map((tool) => tool.id) : [])],
   set_managed_tools: () => true,
   get_handled_new_tool_ids: () => [],
   set_handled_new_tool_ids: () => true,
@@ -1301,6 +1403,8 @@ const commandFixtures = {
       { id: "generic", root: "/Users/visual/.agents/skills", existing: [] },
       { id: "claude-code", root: "/Users/visual/.claude/skills", existing: [{ path: "/Users/visual/.claude/skills/pdf", copy: "different" }] },
       { id: "codex", root: "/Users/visual/.codex/skills", existing: [] },
+      ...(showsMembers() ? memberTools.flatMap((tool) => [tool, ...tool.members.filter((/** @type {any} */ member) => member.tool && !member.linked).map((/** @type {any} */ member) => member.tool)])
+        .map((/** @type {any} */ tool) => ({ id: tool.id, root: tool.skills_dir, existing: [] })) : []),
     ],
   }),
   discover_read: ({ file } = {}) => file === "SKILL.md"
@@ -1322,6 +1426,8 @@ const commandFixtures = {
     { tool_id: "claude-code", source_id: "mcp-config", label: "MCP", path: "/Users/visual/.claude.json", problem: null, twin: null },
     { tool_id: "codex", source_id: "mcp-config", label: "MCP", path: "/Users/visual/.codex/config.toml", problem: null, twin: "docs" },
     { tool_id: "openclaw", source_id: "mcp-config", label: "MCP", path: "/Users/visual/.openclaw/openclaw.json", problem: "exists", twin: null },
+    ...(showsMembers() ? ["hermes-agent", "hermes-agent:coder", "hermes-agent:researcher"].map((tool_id) => ({
+      tool_id, source_id: "mcp-config", label: "MCP", path: `/Users/visual/.hermes/${tool_id.includes(":") ? `profiles/${tool_id.split(":")[1]}/` : ""}config.yaml`, problem: null, twin: null })) : []),
   ],
   mcp_add_preview: ({ server, targets = [] } = {}) => targets.map((/** @type {any} */ target) => ({
     ...target, creates: false, path: target.tool_id === "codex" ? "/Users/visual/.codex/config.toml" : "/Users/visual/.claude.json",
@@ -1377,7 +1483,8 @@ const commandFixtures = {
 	  inject_default_rules: () => true,
 	  copy_rule: () => true,
 	  read_rule_content: ({ path } = {}) => {
-	    const sources = commandFixtures.list_tools().flatMap((/** @type {any} */ tool) => tool.rule_sources || []);
+	    const sources = commandFixtures.list_tools().flatMap((/** @type {any} */ tool) => [tool, ...(tool.members || []).map((/** @type {any} */ member) => member.tool)])
+	      .flatMap((/** @type {any} */ tool) => tool?.rule_sources || []);
 	    return { identity: "sample-file", content: sources.find((/** @type {any} */ source) => source.path === path)?.content || "# Visual rule\n" };
 	  },
 	  get_default_rule_injection_baselines: () => {

@@ -1,7 +1,8 @@
 //! The agents whose plugins Modus can add or remove, and how each one's own command does it.
 use super::markets::{self, List};
 use super::{plain, text};
-use crate::platform::{config::load_config, env::home_dir, programs, tool_adapters::Folders};
+use crate::platform::tool_adapters::{members::{hermes_members, split_member, Member}, Folders};
+use crate::platform::{config::load_config, env::home_dir, programs};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -77,6 +78,27 @@ impl Agent {
         let mut all = Self::ALL.into_iter();
         all.find(|agent| agent.id() == id)
             .ok_or_else(|| "not_found".into())
+    }
+
+    /// The agent, and the member when the address names one that has plugins of its own.
+    pub fn with_member(address: &str) -> Result<(Self, Option<Member>), String> {
+        let (id, member) = split_member(address);
+        let agent = Self::parse(id)?;
+        let Some(member) = member else {
+            return Ok((agent, None));
+        };
+        if agent != Self::Hermes {
+            return Err("members_share".into());
+        }
+        let all = hermes_members(&agent.dir()?.path);
+        let found = all.iter().find(|known| known.id == member).ok_or("member_gone")?;
+        if found.is_agent {
+            return Ok((agent, None));
+        }
+        if found.borrows_settings(&all) {
+            return Err("member_settings_linked".into());
+        }
+        Ok((agent, Some(found.clone())))
     }
 
     pub fn id(self) -> &'static str {
@@ -198,7 +220,7 @@ impl Agent {
         }
     }
 
-    pub fn arguments(self, dir: &Path, id: &str, row: Option<&Value>) -> Result<Vec<String>, String> {
+    pub fn arguments(self, dir: &Path, member: Option<&Member>, id: &str, row: Option<&Value>) -> Result<Vec<String>, String> {
         let name = self.key(id);
         let source;
         let words: Vec<&str> = match (self, row) {
@@ -252,7 +274,8 @@ impl Agent {
             }
             // Without a terminal it does not ask, and does nothing.
             (Self::OpenClaw, None) => vec!["plugins", "uninstall", id, "--force"],
-            (Self::Hermes, None) => vec!["plugins", "remove", id],
+            // Without a name the command changes the profile that was used last.
+            (Self::Hermes, None) => vec!["-p", member.map_or("default", |member| &member.id), "plugins", "remove", id],
             (Self::Pi, None) => vec!["remove", id],
             (Self::DeepSeek, None) => {
                 let (profile, package) = id.split_once('/').ok_or("not_found")?;
@@ -266,8 +289,8 @@ impl Agent {
         Ok(words.into_iter().map(String::from).collect())
     }
 
-    /// The plugins the agent has for all projects.
-    pub fn installed(self) -> Result<Installed, String> {
+    /// The plugins the agent or the member has for all projects.
+    pub fn installed(self, member: Option<&Member>) -> Result<Installed, String> {
         let dir = self.dir()?;
         let ids = match self {
             Self::Claude => return claude(&dir.path),
@@ -283,7 +306,11 @@ impl Agent {
                 let found = found.ok_or("unknown_state")?;
                 found.iter().map(|row| text(row, "pluginId").to_string()).collect()
             }
-            _ => crate::domains::agents::installed_plugins(self.id())?,
+            _ => {
+                let default = home_dir().join(self.facts().1);
+                let member = member.map(|member| (default.as_path(), member.root.as_path()));
+                crate::domains::agents::installed_plugins(self.id(), member)?
+            }
         };
         let known = ids.into_iter().map(|id| (id, State::Yes)).collect();
         Ok(Installed { agent: self, known })
@@ -547,7 +574,7 @@ mod tests {
         let row = json!({ "name": "a", "source": { "source": "git-subdir",
             "url": "https://github.com/o/r.git", "path": "plugins/a", "sha": "abc" } });
         let line = |agent: Agent, id: &str, add: bool| {
-            agent.arguments(dir, id, add.then_some(&row)).unwrap().join(" ")
+            agent.arguments(dir, None, id, add.then_some(&row)).unwrap().join(" ")
         };
         assert_eq!(line(Agent::Grok, "a@m", true), "plugin install o/r@abc#plugins/a --trust");
         assert_eq!(line(Agent::Grok, "a@m", false), "plugin uninstall a --confirm --keep-data");
@@ -557,9 +584,9 @@ mod tests {
         assert_eq!(line(Agent::Antigravity, "a@m", false), "plugin uninstall a");
         for (url, path) in [("https://github.com/--x/r", "a"), ("https://github.com/o/r", "a#b"), ("https://github.com/o/r", "a/../b")] {
             let row = json!({ "name": "a", "source": { "source": "git-subdir", "url": url, "path": path } });
-            assert_eq!(Agent::Grok.arguments(dir, "a@m", Some(&row)).unwrap_err(), "unknown_source");
+            assert_eq!(Agent::Grok.arguments(dir, None, "a@m", Some(&row)).unwrap_err(), "unknown_source");
         }
-        assert!(Agent::Qoder.arguments(dir, "a@m", Some(&row)).is_err());
+        assert!(Agent::Qoder.arguments(dir, None, "a@m", Some(&row)).is_err());
         let fine = |agent: Agent, id: &str| well_formed(agent, id);
         assert!(fine(Agent::Claude, "a@m") && fine(Agent::Claude, "a"));
         assert!(["--all", "a@--m", "a b", "a@m@n", ""].iter().all(|id| !fine(Agent::Claude, id)));
@@ -572,7 +599,7 @@ mod tests {
         assert!(fine(Agent::DeepSeek, "tui/@me/a") && fine(Agent::DeepSeek, "tui/a"));
         assert!(["tui", "--x/a", "tui/--all", "tui/@me/a/b"].iter().all(|id| !fine(Agent::DeepSeek, id)));
         assert_eq!(line(Agent::OpenClaw, "a", false), "plugins uninstall a --force");
-        assert_eq!(line(Agent::Hermes, "a", false), "plugins remove a");
+        assert_eq!(line(Agent::Hermes, "a", false), "-p default plugins remove a");
         assert_eq!(line(Agent::Pi, "npm:a", false), "remove npm:a");
         assert_eq!(line(Agent::DeepSeek, "tui/@me/a", false), "plugin --profile tui remove @me/a");
     }

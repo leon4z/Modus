@@ -719,10 +719,13 @@ pub(super) fn openclaw_hooks(scene: &Scene, found: &mut Vec<Hook>, context: &mut
     };
     let own = scene.own(".openclaw");
     // Hooks in the workspace stay off until the user names them.
+    let workspace = scene.places.workspace.clone().unwrap_or_else(|| own.join("workspace"));
+    // An agent can work in the very folder of OpenClaw, where both are the same.
+    let same = workspace.canonicalize().is_ok_and(|workspace| own.canonicalize().is_ok_and(|own| workspace == own));
     for (dir, default) in [
-        (own.join("hooks"), true),
-        (own.join("workspace/hooks"), false),
-    ] {
+        Some((own.join("hooks"), true)),
+        (!same).then(|| (workspace.join("hooks"), false)),
+    ].into_iter().flatten() {
         for (name, dir) in folders(&dir) {
             let file = dir.join("HOOK.md");
             let Some(text) = sources::text(&file) else {

@@ -11,7 +11,7 @@ use crate::domains::agents::masked;
 use crate::domains::discover;
 use crate::domains::mcp::adding::{self, AddTarget, Edit, Prepared};
 use crate::domains::mcp::dialects::{NewServer, Transport};
-use crate::domains::mcp::list_mcp_config_sources_domain;
+use crate::domains::mcp::sources_of;
 use crate::platform::programs;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -172,8 +172,8 @@ fn gone(name: &str) -> Failure {
 
 fn found(context: &Context, asked: &Agents, name: Option<&str>) -> Result<Vec<Value>, Failure> {
     let mut found = Vec::new();
-    for tool in context.agents(asked)? {
-        let sources = list_mcp_config_sources_domain(&context.registry(), tool.id.clone());
+    for tool in context.with_settings(context.everyone(asked)?)? {
+        let sources = sources_of(&context.registry(), &tool.id)?;
         for source in sources {
             for server in source.servers.iter().filter(|server| name.is_none_or(|name| server.name == name)) {
                 let online = server.url.as_deref().map(mask::host);
@@ -206,7 +206,7 @@ pub(super) fn same_as_plugin(context: &Context, agent: &str, from: &FromPlugins)
     if from.servers.is_empty() {
         return found;
     }
-    let sources = list_mcp_config_sources_domain(&context.registry(), agent.into());
+    let sources = sources_of(&context.registry(), agent).unwrap_or_default();
     for source in sources {
         for own in source.servers.iter().filter(|server| server.enabled) {
             let target = AddTarget { tool_id: agent.into(), source_id: source.id.clone() };
@@ -298,7 +298,7 @@ fn featured() -> Reply {
 }
 
 fn files(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
-    let agents: Vec<String> = context.agents(asked)?.into_iter().map(|tool| tool.id).collect();
+    let agents: Vec<String> = context.with_settings(context.everyone(asked)?)?.into_iter().map(|tool| tool.id).collect();
     // Any server will do to ask where one can go.
     let any = NewServer {
         name: "modus-looks-for-files".into(),
@@ -443,7 +443,7 @@ fn recommended(id: &str, local: bool, name: Option<&str>, given: &mut Given, not
 
 /// The file of an agent that has this server.
 fn having(context: &Context, name: &str, agent: &str, source: Option<&str>) -> Result<AddTarget, Failure> {
-    let sources = list_mcp_config_sources_domain(&context.registry(), agent.into());
+    let sources = sources_of(&context.registry(), agent).unwrap_or_default();
     let has: Vec<String> = sources.into_iter()
         .filter(|found| source.is_none_or(|source| found.id == source) && found.servers.iter().any(|server| server.name == name))
         .map(|source| source.id)
@@ -468,7 +468,7 @@ fn add(context: &Context, new: New) -> Result<Reply, Failure> {
     } else {
         let name = new.name.clone().unwrap_or_default();
         if let Some(agent) = &new.from {
-            let agent = context.agents(&Agents::just(agent))?.remove(0).id;
+            let agent = context.one_with_settings(&Agents::just(agent))?.id;
             let target = having(context, &name, &agent, new.from_source.as_deref())?;
             let (mut server, more) = adding::read_server(&context.registry(), &target, &name, &context.config())?;
             if new.drop_secrets {
@@ -515,7 +515,7 @@ fn add(context: &Context, new: New) -> Result<Reply, Failure> {
     }
     let detail = preview(&server, &given, from);
     context.change(|| {
-        let agents = context.chosen_agents(&new.to.agents)?;
+        let agents = context.chosen_settings(&new.to.agents)?;
         let config = context.config();
         let mut plan = Plan::new(format!("Add the MCP server {}", server.name));
         notes.iter().for_each(|note| plan.note(note));
@@ -563,7 +563,7 @@ fn step(plan: &mut Plan, action: &'static str, prepared: Prepared, detail: &str)
 /// Runs `check` on the file of each agent that has the server.
 fn each(context: &Context, name: &str, to: &Files, plan: &mut Plan, check: impl Fn(&mut Plan, &AddTarget) -> Result<(), Failure>) -> Result<(), Failure> {
     let any = RefCell::new(false);
-    for tool in context.chosen_agents(&to.agents)? {
+    for tool in context.chosen_settings(&to.agents)? {
         let done = having(context, name, &tool.id, to.source.as_deref()).and_then(|target| {
             *any.borrow_mut() = true;
             check(plan, &target)
@@ -591,7 +591,7 @@ fn edit(context: &Context, change: Change) -> Result<Reply, Failure> {
         let config = context.config();
         let mut plan = Plan::new(format!("Change the MCP server {}", change.name));
         each(context, &change.name, &change.to, &mut plan, |plan, target| {
-            let servers = list_mcp_config_sources_domain(&context.registry(), target.tool_id.clone());
+            let servers = sources_of(&context.registry(), &target.tool_id)?;
             let online = servers.iter().filter(|source| source.id == target.source_id).flat_map(|source| &source.servers)
                 .any(|server| server.name == change.name && server.url.is_some());
             let mut edit = Edit {

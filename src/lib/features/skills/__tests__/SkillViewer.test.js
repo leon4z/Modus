@@ -722,6 +722,25 @@ describe("SkillViewer local-source behavior", () => {
     expect(screen.queryByRole("button", { name: "从其他智能体复制" })).not.toBeInTheDocument();
   });
 
+  it("has a row for each member, and changes none that only borrows a folder", async () => {
+    const user = userEvent.setup();
+    const member = (id, linked = false) => ({ address: `hermes-agent:${id}`, name: id, is_agent: false, linked,
+      tool: { id: `hermes-agent:${id}`, name: `Hermes Agent · ${id}`, detected: true, skills_dir: `/h/${id}/skills`,
+        capabilities: [skillCapabilityWithActions({ id: "hermes-agent", skills_dir: `/h/${id}/skills` }, ["view", "read", "install", "copy", "delete", "uninstall"])] } });
+    setToolsForTest([{ id: "hermes-agent", name: "Hermes Agent", detected: true, skills_dir: "/h/skills",
+      members: [{ address: "hermes-agent", name: "", is_agent: true, is_default: true, tool: null }, member("coder"), member("writer", true)] }]);
+    const status = (id) => ({ tool_id: `hermes-agent:${id}`, tool_name: `Hermes Agent · ${id}`, status: "installed", path: `/h/${id}/skills/demo-skill`, path_origin: "tool" });
+    apiMocks.previewDeleteFromTool.mockResolvedValue({ summary: [], impact: [] });
+    render(SkillViewer, { skill: createSkill({ path: "/h/coder/skills/demo-skill", member_statuses: [status("coder"), status("writer")] }), initialTab: "install", onClose: vi.fn(), onChanged: vi.fn() });
+
+    await user.click(await screen.findByRole("button", { name: "管理" }));
+    const rows = [...document.querySelectorAll(".tool-status-item")];
+    expect(rows.map((row) => row.querySelector(".tool-status-name").textContent)).toEqual(["Hermes Agent · coder", "Hermes Agent · writer", "Hermes Agent · 默认"]);
+    expect(rows[1].querySelector(".btn-action-danger")).toBeNull();
+    await user.click(rows[0].querySelector(".btn-action-danger"));
+    await waitFor(() => expect(apiMocks.previewDeleteFromTool).toHaveBeenCalledWith("demo-skill", "hermes-agent:coder", "/h/coder/skills/demo-skill"));
+  });
+
   it("keeps normal tool-directory entries unlabeled and hides removed source-management actions", async () => {
     const user = userEvent.setup();
     render(SkillViewer, {
@@ -1564,7 +1583,7 @@ describe("SkillViewer local-source behavior", () => {
       ],
     });
     apiMocks.scanSkillInventory.mockResolvedValue({ skills: [skill] });
-    apiMocks.previewInstall.mockResolvedValue({ creates: ["/tmp/cursor-skills/demo-skill"] });
+    apiMocks.previewInstall.mockResolvedValue({ creates: ["/tmp/cursor-skills/demo-skill"], changes: [{ changeKind: "create", path: "/tmp/cursor-skills/demo-skill" }] });
 
     render(SkillViewer, {
       skill,
@@ -1586,7 +1605,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(document.querySelectorAll(".tool-status-item")).toHaveLength(2);
     await user.click(within(dialog).getByRole("button", { name: "添加" }));
     await waitFor(() => {
-      expect(apiMocks.executeInstall).toHaveBeenCalledWith("demo-skill", "cursor", "symlink", "/shared/demo-skill");
+      expect(apiMocks.executeInstall).toHaveBeenCalledWith("demo-skill", "cursor", "symlink", "/shared/demo-skill", "/tmp/cursor-skills/demo-skill");
     });
     expect(await screen.findByRole("status")).toHaveTextContent("已添加到 Cursor");
     expect(apiMocks.previewCopySkillToTool).not.toHaveBeenCalled();
@@ -1741,7 +1760,7 @@ describe("SkillViewer local-source behavior", () => {
     });
     apiMocks.scanSkillInventory.mockResolvedValue({ skills: [skill] });
     apiMocks.scanSkillInventoryEntry.mockResolvedValue(copiedSkill);
-    apiMocks.previewCopySkillToTool.mockResolvedValue({ creates: ["/tmp/cursor-skills/demo-skill"] });
+    apiMocks.previewCopySkillToTool.mockResolvedValue({ creates: ["/tmp/cursor-skills/demo-skill"], changes: [{ changeKind: "create", path: "/tmp/cursor-skills/demo-skill" }] });
 
     let currentSkill = skill;
     /** @type {(props: any) => Promise<void>} */
@@ -1778,7 +1797,7 @@ describe("SkillViewer local-source behavior", () => {
     expect(within(dialog).getByText("复制自：Codex · /tmp/codex-skills/demo-skill")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "添加" }));
     await waitFor(() => {
-      expect(apiMocks.executeCopySkillToTool).toHaveBeenCalledWith("demo-skill", "cursor", "/tmp/codex-skills/demo-skill");
+      expect(apiMocks.executeCopySkillToTool).toHaveBeenCalledWith("demo-skill", "cursor", "/tmp/codex-skills/demo-skill", "/tmp/cursor-skills/demo-skill");
     });
     expect(apiMocks.scanSkillInventoryEntry).toHaveBeenCalledWith("demo-skill");
     expect(apiMocks.scanSkillInventory).toHaveBeenCalledTimes(1);

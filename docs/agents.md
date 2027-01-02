@@ -4,6 +4,10 @@
 
 See which rules, Skills, MCP servers, hooks and plugins an agent can use, and why others are not available. Edit its config files here too. For an agent you added yourself, only the config files are listed, because Modus does not know its loading rules.
 
+## Choose a member
+
+If Hermes Agent has several profiles or OpenClaw several agents, choose one of these members from the menu next to the agents. The page then shows its rules, Skills and everything else. Each Hermes profile has its own MCP servers, hooks, plugins and configuration. OpenClaw agents share theirs, and a change to an item marked **All members** applies to each of them.
+
 ## Choose a project
 
 Without a project, the page shows what works everywhere. Choose a project to add its own rules, Skills and MCP servers, along with anything from the folders above it. The menu starts with projects you opened here recently, then groups the rest by folder. Search by name or path, or use **Choose Folder…** for any other folder.

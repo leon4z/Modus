@@ -1,6 +1,7 @@
 // Purpose: Hermes Agent adapter entry and runtime capability boundary.
 
 use crate::adapters::ToolAdapter;
+use crate::platform::tool_adapters::members::hermes_members;
 use crate::platform::tool_adapters::declared::{
     directory_diagnostics, file_diagnostics, DeclaredCapability, DeclaredToolAdapter,
 };
@@ -24,7 +25,8 @@ pub fn create(home: &Path) -> Box<dyn ToolAdapter> {
             capabilities(home),
         )
         .with_skills_dir(home.join(".hermes/skills"))
-        .with_detection_commands(&["hermes"]),
+        .with_detection_commands(&["hermes"])
+        .with_members(home, hermes_members, create),
     )
 }
 

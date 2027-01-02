@@ -13,6 +13,19 @@ export function hasAgentPage(toolId) {
   return SUPPORTED_AGENT_IDS.includes(String(toolId || ""));
 }
 
+/**
+ * Marks what every member of the agent has, where a member is chosen that has little of its own.
+ * @template {{ path: string, origin?: string }} T
+ * @param {T[]} items @param {string} root the folder of the member, or nothing when all is its own
+ * @param {string} common the folder of the agent, which a member can have as its own folder as well
+ */
+export function markShared(items, root, common = "") {
+  if (!root) return items;
+  const shared = ["hooks/", "skills/", "extensions/", "openclaw.json"].map((name) => `${common}/${name}`);
+  const isShared = (/** @type {string} */ path) => !path.startsWith(`${root}/`) || Boolean(common) && shared.some((place) => path.startsWith(place));
+  return items.map((item) => ({ ...item, everyone: (item.origin || "personal") === "personal" && isShared(item.path) }));
+}
+
 // What a project adds comes first, so choosing one shows its effect.
 /** @param {any} item */
 function projectRank(item) {

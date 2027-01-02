@@ -14,7 +14,7 @@
 
   /**
    * @type {{
-   *   plugins: { id: string | null, name: string, path: string, enabled: boolean | null, apps: number, own?: boolean, missing?: string }[], unknown: any[], agent: string,
+   *   plugins: { id: string | null, name: string, path: string, enabled: boolean | null, apps: number, everyone?: boolean, own?: boolean, missing?: string }[], unknown: any[], agent: string,
    *   contentOf: (plugin: any) => { skills: any[], mcp: any[], hooks: any[] },
    *   onOpen: (kind: string, item: any) => (() => void) | null, onRemove: (plugin: any) => void,
    * }}
@@ -71,6 +71,7 @@
     {:else}
       <div class="body plain">{@render text(row)}</div>
     {/if}
+    {#if row.everyone}<span class="tag">{$t("tools.member.all")}</span>{/if}
     {#if row.missing}<span class="tag warning">{$t("agents.plugins.missing")}</span>{/if}
     {#if row.problems}<span class="tag warning">{$t("agents.hooks.problems", { count: row.problems })}</span>{/if}
     {#if row.enabled === null}<Tooltip label={$t("agents.unknown.plugin_tip", { agent })} placement="left"><span class="tag">{$t("agents.unknown.tag")}</span></Tooltip>{:else if !row.enabled}<StatusTag item={{ reason: "turned_off" }} {agent} />{/if}

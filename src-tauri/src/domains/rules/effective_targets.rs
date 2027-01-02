@@ -83,7 +83,7 @@ pub(super) fn normalized_override_target(
     })
 }
 
-fn certified_default_global_rule_target(
+pub(super) fn certified_default_global_rule_target(
     registry: &ToolRegistry,
     canonical_tool_id: &str,
 ) -> Option<String> {

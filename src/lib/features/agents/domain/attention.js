@@ -1,5 +1,6 @@
 // Purpose: Collect the certain problems Home and Agents can send the user to fix.
 import { classifyRuleIssues } from "$lib/features/rules/index.js";
+import { agentOf } from "$lib/features/tools/index.js";
 
 const IGNORED_KEY = "modus.home.ignored";
 
@@ -19,9 +20,9 @@ export function collectProblems({ tools, skills, ruleTargets }) {
   ];
 }
 
-/** What is wrong with one agent itself. Its mark on Home and its own page both show exactly these. @param {any[]} problems @param {string} agentId */
+/** What is wrong with one agent itself, or with one of its members. Its mark on Home and its own page both show exactly these. @param {any[]} problems @param {string} agentId */
 export function problemsOf(problems, agentId) {
-  return problems.filter((problem) => (problem.agentIds || problem.toolIds).includes(agentId));
+  return problems.filter((problem) => (problem.agentIds || problem.toolIds).some((/** @type {string} */ id) => agentOf(id) === agentId));
 }
 
 const GROUPED_KINDS = ["broken_link", "different_copies", "hooks", "plugin_missing"];

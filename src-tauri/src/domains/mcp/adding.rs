@@ -3,7 +3,7 @@
 use super::dialects::{self, NewServer, Transport};
 use super::*;
 use crate::adapters::skills::McpServerInfo;
-use crate::adapters::{ToolCapability, ToolRegistry};
+use crate::adapters::{Seen, ToolCapability, ToolRegistry};
 use crate::platform::config::AppConfig;
 use crate::platform::config_writeback::{create_private, Snapshot, STALE_EDIT};
 use crate::platform::tool_capabilities::mcp_sources::{self, entries};
@@ -57,6 +57,16 @@ fn active_tools(registry: &ToolRegistry, config: &AppConfig) -> Vec<String> {
     let mut tools: Vec<String> = active.into_iter().collect();
     tools.sort();
     tools
+}
+
+/// Each agent, followed by its members that have files of their own.
+fn with_members(registry: &ToolRegistry, agents: Vec<String>) -> Vec<String> {
+    let members = registry.members();
+    let own = |id: &String| {
+        let own = members.iter().filter(|member| member.agent == *id && member.own_settings && !member.is_agent);
+        own.map(|member| member.address.clone()).collect::<Vec<_>>()
+    };
+    agents.into_iter().flat_map(|id| std::iter::once(id.clone()).chain(own(&id))).collect()
 }
 
 struct Source {
@@ -235,9 +245,12 @@ pub(crate) fn places(
     config: &AppConfig,
 ) -> Result<Vec<AddPlace>, String> {
     check(server)?;
-    let address = mcp_sources::address_key(&serde_json::json!({ "url": server.url }));
+    let url = mcp_sources::address_key(&serde_json::json!({ "url": server.url }));
     let mut found = Vec::new();
-    for tool in active_tools(registry, config) {
+    let all = registry;
+    for address in with_members(all, active_tools(all, config)) {
+        let Ok(registry) = &all.settings_of(&address) else { continue };
+        let tool = registry.agent().to_string();
         for source in sources(registry, &tool, config) {
             let problem = match plan(registry, &tool, &source, server, config) {
                 Ok(_) => None,
@@ -249,10 +262,10 @@ pub(crate) fn places(
             let twin = neighbours(registry, &tool, &source, config)
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|_| address.is_some())
-                .find(|other| other.address_key == address && other.name != server.name);
+                .filter(|_| url.is_some())
+                .find(|other| other.address_key == url && other.name != server.name);
             found.push(AddPlace {
-                tool_id: tool.clone(),
+                tool_id: address.clone(),
                 source_id: source.capability.id.clone(),
                 label: source.capability.label.clone(),
                 path: source.path.to_string_lossy().to_string(),
@@ -265,11 +278,11 @@ pub(crate) fn places(
 }
 
 fn find(
-    registry: &ToolRegistry,
+    registry: &Seen,
     target: &AddTarget,
     config: &AppConfig,
 ) -> Result<(String, Source), String> {
-    let tool = crate::domains::tools::canonical_active_tool_id(registry, config, &target.tool_id)
+    let tool = crate::domains::tools::canonical_active_tool_id(registry, config, registry.agent())
         .map_err(|_| "mcp_unsupported")?;
     let source = sources(registry, &tool, config)
         .into_iter()
@@ -335,6 +348,7 @@ fn for_tool(tool: &str, server: &NewServer) -> NewServer {
 
 /// One entry as it was checked. Writing uses exactly this, so nothing is worked out twice.
 pub(crate) struct Prepared {
+    /// The agent or the member, as it was asked for.
     pub tool: String,
     pub source_id: String,
     pub path: PathBuf,
@@ -351,11 +365,12 @@ pub(crate) fn prepare(
     config: &AppConfig,
 ) -> Result<Prepared, String> {
     check(server)?;
+    let registry = &registry.settings_of(&target.tool_id)?;
     let (tool, source) = find(registry, target, config)?;
     let server = for_tool(&tool, server);
     let (snapshot, saved) = plan(registry, &tool, &source, &server, config)?;
     Ok(Prepared {
-        tool,
+        tool: address(registry, tool),
         source_id: source.capability.id.clone(),
         path: source.path,
         capability: source.capability,
@@ -418,13 +433,17 @@ pub(crate) fn add(
         .collect())
 }
 
+fn address(registry: &Seen, agent: String) -> String {
+    registry.member().map_or(agent, |member| member.address.clone())
+}
+
 /// The file an entry is in, also for tools that take no new ones.
 fn locate(
-    registry: &ToolRegistry,
+    registry: &Seen,
     target: &AddTarget,
     config: &AppConfig,
 ) -> Result<(String, Source, Snapshot), String> {
-    let tool = crate::domains::tools::canonical_active_tool_id(registry, config, &target.tool_id)
+    let tool = crate::domains::tools::canonical_active_tool_id(registry, config, registry.agent())
         .map_err(|_| "mcp_unsupported")?;
     let (capability, path) = writable_mcp_sources(registry, &tool, config)
         .into_iter()
@@ -453,7 +472,9 @@ pub(crate) fn remove(
     revision: &str,
     config: &AppConfig,
 ) -> Result<String, String> {
+    let registry = &registry.settings_of(&target.tool_id)?;
     let (tool, Source { capability, path }, snapshot) = locate(registry, target, config)?;
+    let tool = address(registry, tool);
     let fragment = mcp_sources::extract_capability_fragment(&capability, &snapshot.content, name)
         .map_err(|_| STALE_EDIT)?;
     if entry_revision(&snapshot, &capability, name, &snapshot.content, &fragment) != revision {
@@ -470,7 +491,9 @@ pub(crate) fn prepare_removal(
     name: &str,
     config: &AppConfig,
 ) -> Result<Prepared, String> {
+    let registry = &registry.settings_of(&target.tool_id)?;
     let (tool, Source { capability, path }, snapshot) = locate(registry, target, config)?;
+    let tool = address(registry, tool);
     entries::read(&capability, &snapshot.content, name)?;
     let saved = without(&capability, &snapshot.content, name)?;
     Ok(Prepared {
@@ -491,7 +514,7 @@ pub(crate) fn read_server(
     name: &str,
     config: &AppConfig,
 ) -> Result<(NewServer, Vec<String>), String> {
-    let (_, source, snapshot) = locate(registry, target, config)?;
+    let (_, source, snapshot) = locate(&registry.of(&target.tool_id)?, target, config)?;
     let entry = entries::read(&source.capability, &snapshot.content, name)?;
     dialects::read(name, &entry).ok_or_else(|| "mcp_not_portable".into())
 }
@@ -518,6 +541,7 @@ pub(crate) fn prepare_edit(
     edit: &Edit,
     config: &AppConfig,
 ) -> Result<(Prepared, Vec<String>), String> {
+    let registry = &registry.settings_of(&target.tool_id)?;
     let (tool, Source { capability, path }, snapshot) = locate(registry, target, config)?;
     let mut entry = entries::read(&capability, &snapshot.content, name)?;
     let kept = change(&tool, &capability.id, &mut entry, edit)?;
@@ -529,7 +553,7 @@ pub(crate) fn prepare_edit(
         return Err(entries::NOT_PRESERVED.into());
     }
     let prepared = Prepared {
-        tool,
+        tool: address(registry, tool),
         source_id: capability.id.clone(),
         path,
         name: name.into(),

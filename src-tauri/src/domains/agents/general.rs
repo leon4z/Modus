@@ -21,6 +21,10 @@ pub(super) struct Personal {
     /// The folder of each skill, and whether it is the shared copy.
     pub skills: Vec<(PathBuf, Origin)>,
     pub reads_shared: bool,
+    /// Of skills with one name, it loads the first.
+    pub only_first: bool,
+    /// The only skills the settings let it use.
+    pub only_skills: Option<Vec<String>>,
     /// Name, file and whether it is on.
     pub servers: Vec<(String, PathBuf, bool)>,
     pub unreadable: Vec<PathBuf>,
@@ -407,7 +411,10 @@ fn skills(
             project.extend(entry.map(|entry| gated(entry, scene.gate(Section::Skills))));
         }
     }
-    let order = scene.profile.same_skill;
+    let order = match personal.only_first {
+        true => SameName::UserWins,
+        false => scene.profile.same_skill,
+    };
     let (first, second) = match order {
         SameName::ProjectWins => (project, own),
         _ => (own, project),
@@ -441,7 +448,14 @@ fn skills(
             }
         }
     }
-    found
+    let Some(only) = &personal.only_skills else {
+        return found;
+    };
+    let allow = |entry: ContextItem| {
+        let usable = entry.state == LoadState::Blocked || only.contains(&entry.name);
+        if usable { entry } else { entry.blocked(Reason::NotAllowed) }
+    };
+    found.into_iter().map(allow).collect()
 }
 
 // ── MCP ────────────────────────────────────────────────────────────

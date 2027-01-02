@@ -7,9 +7,10 @@
 
   /**
    * `single` is for a page about one agent, where naming the agents involved adds nothing.
-   * @type {{ problems: any[], toolName: (id: string) => string, single?: boolean, onOpen: (problem: any) => void, onIgnore: (problem: any) => void }}
+   * `member` names the member that has the problem, where the page is about its agent.
+   * @type {{ problems: any[], toolName: (id: string) => string, single?: boolean, member?: (problem: any) => string, onOpen: (problem: any) => void, onIgnore: (problem: any) => void }}
    */
-  let { problems, toolName, single = false, onOpen, onIgnore } = $props();
+  let { problems, toolName, single = false, member = () => "", onOpen, onIgnore } = $props();
 
   const IGNORABLE = ["different_copies", "hooks", "plugin_missing"];
 
@@ -42,6 +43,11 @@
 
   /** @param {any} problem */
   function detail(problem) {
+    return [member(problem), what(problem)].filter(Boolean).join(" · ");
+  }
+
+  /** @param {any} problem */
+  function what(problem) {
     if (problem.kind === "hooks") return hookDetail(problem);
     if (single && problem.kind === "plugin_missing") return formatPath(problem.path);
     if (single && ["broken_link", "rules"].includes(problem.kind)) return "";

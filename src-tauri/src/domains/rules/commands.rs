@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adapters::ToolRegistry;
-use crate::platform::lock;
+use crate::platform::{lock, tool_adapters::members::split_member};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::State;
@@ -40,9 +40,10 @@ pub fn write_rule(
         &content,
         &revision,
     )?;
+    let seen = registry.of(&tool_id)?;
     files::save_snapshot(
-        &registry,
-        &tool_id,
+        &seen,
+        seen.agent(),
         &path,
         &content,
         &expected_content,
@@ -69,7 +70,8 @@ pub fn create_rule_file(
         &content,
         &revision,
     )?;
-    create_rule_file_domain(&registry, tool_id, path, content)?;
+    let seen = registry.of(&tool_id)?;
+    create_rule_file_domain(&seen, seen.agent().into(), path, content)?;
     Ok(preview::identity(&checked.path).ok())
 }
 
@@ -81,7 +83,8 @@ pub fn create_rule_directory(
 ) -> Result<(), String> {
     let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
-    create_rule_directory_domain(&registry, tool_id, path)
+    let seen = registry.of_rule(&tool_id, &path)?;
+    create_rule_directory_domain(&seen, seen.agent().into(), path)
 }
 
 #[tauri::command]
@@ -95,7 +98,8 @@ pub fn delete_rule_entry(
     let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
     if dry_run {
-        return plan_rule_delete(&registry, tool_id, path);
+        let seen = registry.of_rule(&tool_id, &path)?;
+        return plan_rule_delete(&seen, seen.agent().into(), path);
     }
     let checked = preview::verify(
         &registry,
@@ -106,7 +110,7 @@ pub fn delete_rule_entry(
         revision.as_deref().unwrap_or(""),
     )?;
     let entry = checked.entry.ok_or("missing deletion preview")?;
-    entry.apply(&tool_id)?;
+    entry.apply(split_member(&tool_id).0)?;
     Ok(entry.listing)
 }
 
@@ -131,7 +135,7 @@ pub fn rename_rule_entry(
     checked
         .entry
         .ok_or("missing rename preview")?
-        .apply(&tool_id)
+        .apply(split_member(&tool_id).0)
         .map(|p| p.to_string_lossy().into_owned())
 }
 
@@ -147,7 +151,7 @@ pub fn copy_rule(
 ) -> Result<(), String> {
     let _turn = lock::files()?;
     let registry = registry.lock().unwrap();
-    crate::platform::tool_catalog::availability::require_tool(&source_tool_id)?;
+    crate::platform::tool_catalog::availability::require_tool(split_member(&source_tool_id).0)?;
     let op = if append {
         Operation::Append
     } else {
@@ -161,9 +165,10 @@ pub fn copy_rule(
         &content,
         &revision,
     )?;
+    let seen = registry.of(&target_tool_id)?;
     files::copy_snapshot(
-        &registry,
-        &target_tool_id,
+        &seen,
+        seen.agent(),
         &target_path,
         &content,
         append,
@@ -233,7 +238,7 @@ pub fn inject_default_rules(
         "",
         &revision,
     )?;
-    preview::apply_injection(checked, &tool_id)
+    preview::apply_injection(checked, split_member(&tool_id).0)
 }
 
 #[tauri::command(async)]

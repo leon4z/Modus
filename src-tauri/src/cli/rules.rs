@@ -5,7 +5,7 @@ use super::plan::{difference, Plan};
 use super::reply::{or_empty, table, Failure, Reply};
 use crate::adapters::{DetectedTool, RuleFormat};
 use crate::domains::rules::{self, prepare, Operation, Prepared};
-use crate::platform::config::DefaultRule;
+use crate::platform::{config::DefaultRule, tool_adapters::members::split_member};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -135,7 +135,7 @@ pub(super) fn run(context: &Context, command: Command) -> Result<Reply, Failure>
 
 fn list(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
     let mut found = Vec::new();
-    for tool in context.agents(asked)? {
+    for tool in context.everyone(asked)? {
         let global = rules::global_rule_file(&context.registry(), &tool.id);
         for source in &tool.rule_sources {
             found.push(json!({
@@ -161,7 +161,7 @@ fn global() -> Option<DefaultRule> {
 
 fn read(context: &Context, path: &str) -> Result<String, Failure> {
     let path = absolute(path).to_string_lossy().into_owned();
-    let known = context.enabled().iter().any(|tool| tool.rule_sources.iter().any(|source| source.path == path));
+    let known = context.everyone(&Agents::default())?.iter().any(|tool| tool.rule_sources.iter().any(|source| source.path == path));
     if !known {
         return Err(Failure::usage("not_a_rule", "This is not a rule file of an enabled agent. See `modus rule list`."));
     }
@@ -205,22 +205,26 @@ fn status(context: &Context) -> Result<Reply, Failure> {
 
 /// Agents that get the rule and whose file needs it. Agents with one file between them come once.
 fn due(context: &Context, asked: &Agents) -> Result<Vec<Result<Prepared, (String, Failure)>>, Failure> {
-    let agents = context.agents(asked)?;
     let state = rules::get_managed_rules_state_domain(&context.registry());
+    let mut agents: Vec<String> = context.agents_or_members(asked)?.into_iter().map(|tool| tool.id).collect();
+    if asked.is_empty() || asked.all() {
+        // The user gave them the global rule one by one, so they belong to all.
+        agents.extend(state.targets.iter().map(|target| target.tool_id.clone()).filter(|id| split_member(id).1.is_some()));
+    }
     let mut found: Vec<Result<Prepared, (String, Failure)>> = Vec::new();
-    for tool in &agents {
-        let Some(target) = state.targets.iter().find(|target| target.tool_id == tool.id) else { continue };
+    for id in &agents {
+        let Some(target) = state.targets.iter().find(|target| target.tool_id == *id) else { continue };
         let Some(issue) = target.issue else { continue };
         if issue == rules::RuleIssue::Exception {
             let reason = target.message.clone().unwrap_or_else(|| "read_only".into());
-            found.push(Err((tool.id.clone(), Failure::from(reason))));
+            found.push(Err((id.clone(), Failure::from(reason))));
             continue;
         }
-        if found.iter().flatten().any(|prepared| prepared.tools().contains(&tool.id)) {
+        if found.iter().flatten().any(|prepared| prepared.tools().contains(id)) {
             continue;
         }
-        let path = rules::global_rule_file(&context.registry(), &tool.id).ok_or("rule_unresolved_target")?;
-        found.push(prepare(&context.registry(), &tool.id, &path, Operation::Inject, "").map_err(|error| (tool.id.clone(), error.into())));
+        let path = rules::global_rule_file(&context.registry(), id).ok_or("rule_unresolved_target")?;
+        found.push(prepare(&context.registry(), id, &path, Operation::Inject, "").map_err(|error| (id.clone(), error.into())));
     }
     Ok(found)
 }
@@ -308,7 +312,7 @@ fn add<'a>(context: &'a Context, plan: &mut Plan<'a>, prepared: Prepared) {
 }
 
 fn sync(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
-    context.chosen_agents(asked)?;
+    chosen(context, asked)?;
     context.change(|| {
         let mut plan = Plan::new("Sync the global rule");
         for due in due(context, asked)? {
@@ -322,8 +326,16 @@ fn sync(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
     })
 }
 
+/// `all` leaves out the members, because nobody chose them one by one.
+fn chosen(context: &Context, asked: &Agents) -> Result<Vec<DetectedTool>, Failure> {
+    if asked.is_empty() {
+        return context.chosen_agents(asked);
+    }
+    context.agents_or_members(asked)
+}
+
 fn join(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
-    let agents = context.chosen_agents(asked)?;
+    let agents = chosen(context, asked)?;
     context.change(|| {
         let mut plan = Plan::new("Give agents the global rule");
         if global().is_none() {
@@ -331,6 +343,12 @@ fn join(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
         }
         let state = rules::get_managed_rules_state_domain(&context.registry());
         let joined = |tool: &DetectedTool| state.targets.iter().any(|target| target.tool_id == tool.id && !target.rule_set_ids.is_empty());
+        for tool in agents.iter().filter(|tool| split_member(&tool.id).1.is_some()) {
+            let member = state.members.iter().find(|member| member.tool_id == tool.id).ok_or("rule_member_is_default")?;
+            if let Some(problem) = member.with_agent.then_some("rule_member_with_agent").or(member.obstacle) {
+                return Err(problem.into());
+            }
+        }
         let ids: Vec<String> = agents.iter().filter(|tool| !joined(tool)).map(|tool| tool.id.clone()).collect();
         if ids.is_empty() {
             return Ok(plan);
@@ -354,11 +372,33 @@ fn one(result: rules::ManagedRulesActionResult) -> Result<Option<String>, String
 }
 
 fn leave(context: &Context, asked: &Agents, remove_text: bool) -> Result<Reply, Failure> {
-    let agents = context.chosen_agents(asked)?;
+    let agents = chosen(context, asked)?;
     context.change(|| {
         let mut plan = Plan::new("Stop giving agents the global rule");
         let state = rules::get_managed_rules_state_domain(&context.registry());
+        let others: Vec<_> = state.members.iter().filter(|member| member.chosen).map(|member| member.tool_id.as_str()).collect();
+        if asked.all() && !others.is_empty() {
+            plan.note(format!("These members still get the global rule, unless you name them: {}.", others.join(", ")));
+        }
         for tool in &agents {
+            if split_member(&tool.id).1.is_some() {
+                let member = state.members.iter().find(|member| member.tool_id == tool.id).ok_or("rule_member_is_default")?;
+                if remove_text && member.has_managed_block {
+                    add(context, &mut plan, prepare(&context.registry(), &tool.id, &member.target_path, Operation::Remove, "")?);
+                    continue;
+                }
+                if !member.chosen {
+                    continue;
+                }
+                if member.has_managed_block {
+                    plan.note("The text already in the files stays. Use --remove-text to take it out as well.");
+                }
+                let id = tool.id.clone();
+                plan.step("setting", "no longer gets the global rule", &[tool.id.clone()], "", move || {
+                    one(rules::leave_rule_management_targets_domain(&context.registry(), GLOBAL.into(), vec![id], false, false, None)?)
+                });
+                continue;
+            }
             let target = state.targets.iter().find(|target| target.tool_id == tool.id && !target.rule_set_ids.is_empty());
             let Some(target) = target else { continue };
             if remove_text && target.has_managed_block {
@@ -409,10 +449,10 @@ fn target(context: &Context, asked: &Agents, path: Option<String>) -> Result<Rep
 /// The agent a rule file belongs to. A new one has to be told.
 fn owner(context: &Context, path: &str, asked: &Agents) -> Result<String, Failure> {
     if !asked.is_empty() {
-        return Ok(context.one_agent(asked)?.id);
+        return Ok(context.one(asked)?.id);
     }
     let has = |tool: &DetectedTool| tool.rule_sources.iter().any(|source| source.path == path);
-    let found = context.enabled().into_iter().find(has).map(|tool| tool.id);
+    let found = context.everyone(asked)?.into_iter().find(has).map(|tool| tool.id);
     found.ok_or_else(|| Failure::usage("no_agent", "Say which agent this file belongs to with --agent ID."))
 }
 
@@ -461,7 +501,9 @@ fn create_folder(context: &Context, path: &str, asked: &Agents) -> Result<Reply,
         let mut plan = Plan::new("Create a rule folder");
         let (id, path) = (tool.clone(), path.clone());
         plan.step("create", path.clone(), &[tool.clone()], "", move || {
-            rules::create_rule_directory_domain(&context.registry(), id, path).map(|()| None)
+            let registry = context.registry();
+            let seen = registry.of_rule(&id, &path)?;
+            rules::create_rule_directory_domain(&seen, seen.agent().into(), path).map(|()| None)
         });
         Ok(plan)
     })

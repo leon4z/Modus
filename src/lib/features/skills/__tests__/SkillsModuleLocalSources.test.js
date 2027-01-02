@@ -42,33 +42,9 @@ vi.mock("$lib/shared/components/ConfirmDialog.svelte", async () => {
   const mod = await import("../../../../test/stubs/ConfirmDialogStub.svelte");
   return { default: mod.default };
 });
-vi.mock("$lib/features/tools/index.js", async (importOriginal) => {
-  const { derived, writable } = await import("svelte/store");
-  const tools = writable([{ id: "codex", name: "Codex", detected: true }]);
-  const managedToolIds = writable(["codex"]);
-  const activeToolId = writable("codex");
-  const activeTool = derived([tools, activeToolId], ([$tools, $activeToolId]) =>
-    $tools.find((tool) => tool.id === $activeToolId) || null
-  );
-  const managedTools = derived([tools, managedToolIds], ([$tools, $managedToolIds]) => {
-    const managed = new Set($managedToolIds.map(String));
-    return $tools.filter((tool) => tool.detected && managed.has(tool.id));
-  });
-  const pendingSubTab = writable(null);
-  return {
-    clientLabelsForPaths: (await importOriginal()).clientLabelsForPaths,
-    limitedSkillClients: (await importOriginal()).limitedSkillClients,
-    loadTools: toolStoreMocks.loadTools,
-    activeTool,
-    activeToolId,
-    tools,
-    managedToolIds,
-    managedTools,
-    pendingSubTab,
-  };
-});
+vi.mock("$lib/features/tools/index.js", async (importOriginal) => ({ ...await importOriginal(), loadTools: toolStoreMocks.loadTools }));
 import SkillsModule from "$lib/features/skills/components/SkillsModule.svelte";
-import { managedToolIds, tools } from "$lib/features/tools/index.js";
+import { activeToolId, chosenMembers, managedToolIds, tools } from "$lib/features/tools/index.js";
 import { setModulePerformanceDiagnosticsEnabledState } from "$lib/shared/diagnostics/modulePerformance.js";
 import { locale } from "$lib/shared/i18n/index.js";
 
@@ -91,6 +67,8 @@ describe("SkillsModule local-source behavior", () => {
     locale.set("en");
     tools.set([{ id: "codex", name: "Codex", detected: true }]);
     managedToolIds.set(["codex"]);
+    activeToolId.set("codex");
+    chosenMembers.set({});
     toolStoreMocks.loadTools.mockResolvedValue([]);
     settingsApiMocks.getSkillPerformanceDiagnosticsEnabled.mockResolvedValue(false);
     loggingApiMocks.writeSkillPerformanceLog.mockResolvedValue(undefined);
@@ -119,6 +97,36 @@ describe("SkillsModule local-source behavior", () => {
     cleanup();
     vi.clearAllMocks();
     vi.useRealTimers();
+  });
+
+  it("shows one member at a time, with what all of them share", async () => {
+    const member = (id, name) => ({ address: `openclaw:${id}`, id, name, is_default: id === "main", is_agent: false, linked: false,
+      tool: { id: `openclaw:${id}`, name: `OpenClaw · ${name}`, detected: true } });
+    tools.set([{ id: "openclaw", name: "OpenClaw", detected: true, members: [member("main", "main"), member("helper", "helper")] }]);
+    managedToolIds.set(["openclaw"]);
+    activeToolId.set("openclaw");
+    const own = { openclaw: ["shared-one", "both"], "openclaw:main": ["both"], "openclaw:helper": ["helper-only"] };
+    skillApiMocks.listSkills.mockImplementation(async (id) => own[id].map((name) => ({ name, display_name: name === "both" && id === "openclaw:main" ? "Zebra" : name, path: `/${id}/${name}`, tool_id: id })));
+    const status = (id, name) => ({ toolId: id, status: "installed", path: `/${id}/${name}` });
+    inventoryMocks.getSkillInventory.mockResolvedValue({ skills: [
+      { name: "shared-one", toolStatuses: [status("openclaw", "shared-one")] },
+      { name: "both", toolStatuses: [status("openclaw", "both")], memberStatuses: [status("openclaw:main", "both")] },
+      { name: "helper-only", toolStatuses: [], memberStatuses: [status("openclaw:helper", "helper-only")] },
+    ] });
+    render(SkillsModule);
+    // A Skill that only a member has can still be opened from the list of all Skills.
+    expect(await screen.findByRole("button", { name: "helper-only" })).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Agents" }));
+    // Its own copy wins over the one all members share, whatever they are called.
+    expect((await findCard("Zebra")).textContent).toContain("OpenClaw · main");
+    expect(screen.queryByRole("button", { name: "both" })).toBeNull();
+    expect((await findCard("shared-one")).textContent).toContain("OpenClaw · All members");
+    expect(screen.queryByRole("button", { name: "helper-only" })).toBeNull();
+
+    await fireEvent.change(screen.getByRole("combobox", { name: "Choose a member" }), { target: { value: "openclaw:helper" } });
+    expect((await findCard("helper-only")).textContent).toContain("OpenClaw · helper");
+    expect((await findCard("both")).textContent).toContain("OpenClaw · All members");
   });
 
   it("adds the folder name when two skills show the same title", async () => {

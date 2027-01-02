@@ -5,6 +5,7 @@ use super::mask;
 use super::plan::Plan;
 use super::reply::{or_empty, table, Failure, Reply};
 use crate::domains::{agents, discover};
+use crate::platform::tool_adapters::members::split_member;
 use serde_json::{json, Value};
 use std::path::Path;
 use tauri::async_runtime::block_on;
@@ -69,7 +70,7 @@ fn value(found: impl serde::Serialize) -> Result<Value, Failure> {
 
 fn list(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
     let mut found = Vec::new();
-    for tool in context.agents(asked)? {
+    for tool in context.with_settings(context.everyone(asked)?)? {
         let look = match agents::look(&context.registry, &tool.id, None) {
             Err(_) if asked.is_empty() || asked.all() => continue,
             look => look?,
@@ -158,7 +159,7 @@ fn change(context: &Context, id: &str, asked: &Agents, add: bool) -> Result<Repl
     // Downloads and runs programs, so nothing is locked. The domain compares the command again.
     context.change_unlocked(|| {
         let mut plan = Plan::new(title.clone());
-        for tool in &context.chosen_agents(asked)? {
+        for tool in &context.chosen_settings(asked)? {
             let agent = tool.id.clone();
             match one(&mut plan, context, &agent, id, add) {
                 Err(failure) if asked.all() && matches!(failure.code.as_str(), "not_found" | "not_installed" | "unsupported_agent") => {}
@@ -204,7 +205,7 @@ fn one<'a>(plan: &mut Plan<'a>, context: &'a Context, agent: &str, id: &str, add
         let has = agents::look(&context.registry, agent, None)?.plugins;
         let plugin = has.into_iter().flatten().find(|plugin| plugin.id.as_deref() == Some(id)).ok_or("not_installed")?;
         // The commands of these agents delete the folder, also one the user wrote.
-        if matches!(agent, "openclaw" | "hermes-agent" | "antigravity-2") {
+        if matches!(split_member(agent).0, "openclaw" | "hermes-agent" | "antigravity-2") {
             plan.seal.add_path(Path::new(&plugin.path))?;
             detail.push(format!("deletes {}", plugin.path));
             plan.note("Its files are deleted for good and cannot be restored.");
@@ -217,7 +218,7 @@ fn one<'a>(plan: &mut Plan<'a>, context: &'a Context, agent: &str, id: &str, add
     let (owner, id) = (agent.to_string(), id.to_string());
     plan.step("run", line.clone(), &[agent.into()], detail.join("\n"), move || {
         // An earlier command can take minutes, and the agent may be turned off by then.
-        if !context.enabled().iter().any(|tool| tool.id == owner) {
+        if !context.enabled().iter().any(|tool| tool.id == split_member(&owner).0) {
             return Err("agent_disabled".into());
         }
         let result = block_on(discover::discover_plugin_change(owner, id, add, line))?;
@@ -234,7 +235,7 @@ fn one<'a>(plan: &mut Plan<'a>, context: &'a Context, agent: &str, id: &str, add
 }
 
 fn delete(context: &Context, path: &str, asked: &Agents) -> Result<Reply, Failure> {
-    let agent = context.one_agent(asked)?.id;
+    let agent = context.one_with_settings(asked)?.id;
     let path = super::context::absolute(path).to_string_lossy().into_owned();
     context.change(|| {
         let plugins = agents::look(&context.registry, &agent, None)?.plugins;

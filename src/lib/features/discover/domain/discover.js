@@ -46,7 +46,7 @@ export function existingCopies(places) {
 /** Error codes from the backend that have their own message. */
 const KNOWN_ERRORS = new Set([
   "offline", "busy", "not_found", "not_a_link", "no_skills", "too_large", "unreadable", "closed",
-  "not_text", "skill_exists", "unsafe_path",
+  "not_text", "skill_exists", "unsafe_path", "member_gone", "member_linked",
 ]);
 
 /** @param {unknown} cause */

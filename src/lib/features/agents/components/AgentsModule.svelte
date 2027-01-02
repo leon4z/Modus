@@ -4,7 +4,7 @@
   import { onMount, tick, untrack } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import ProtectedToolSelector from "$lib/shared/components/ProtectedToolSelector.svelte";
-  import { activeToolId, activeView, loadTools, managedToolIds, managedTools, pendingSubTab } from "$lib/features/tools/index.js";
+  import { activeToolId, activeView, chosenMembers, findMember, loadTools, managedToolIds, managedTools, MemberPicker, pendingSubTab, shownMember } from "$lib/features/tools/index.js";
   import { requestedSkill } from "$lib/features/skills/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { RemovePluginDialog } from "$lib/features/discover/index.js";
@@ -21,7 +21,7 @@
   import { getAgentContext, listAgentProjects } from "../api/agents.js";
   import { listConfigFiles } from "../api/configFiles.js";
   import { getDashboard, scanProblemSources } from "../api/overview.js";
-  import { folderName, hasAgentPage, hookName, skillFolder } from "../domain/agentContext.js";
+  import { folderName, hasAgentPage, hookName, markShared, skillFolder } from "../domain/agentContext.js";
   import { collectProblems, ignoreProblem, ignoredProblems, problemsOf } from "../domain/attention.js";
   import { configItems } from "../domain/configFiles.js";
   import { agentProject, forgetProject, recentProjects, rememberProject } from "../stores/agentProject.js";
@@ -31,6 +31,14 @@
   let agents = $derived($managedTools);
   let agent = $derived(agents.find((tool) => tool.id === $activeToolId) || agents[0] || null);
   let agentId = $derived(agent?.id || "");
+  // `hermes-agent:coder` for a member with files of its own, and the id of the agent otherwise.
+  let address = $derived(shownMember(agent, $chosenMembers));
+  let member = $derived(agent && findMember([agent], address));
+  // The members of OpenClaw share their servers, plugins and configuration, which belong to the agent.
+  let settingsId = $derived(member && !member.own_settings ? agentId : address);
+  let several = $derived((agent?.members?.length || 0) > 1);
+  let shownName = $derived(member && several ? `${agent.name} · ${member.name}` : agent?.name || "");
+  let ownFolder = $derived(member && several && !member.own_settings ? member.root : "");
   // What an agent the user added loads is unknown. Its configuration files can still be edited.
   let known = $derived(hasAgentPage(agentId));
   let projectName = $derived($agentProject ? folderName($agentProject) : "");
@@ -66,17 +74,23 @@
   /** @param {string} toolId @param {string | null} project */
   async function load(toolId, project) {
     const current = ++request;
+    const folder = ownFolder, common = agent?.config_dir || "";
     try {
       const next = await getAgentContext(toolId, project);
       if (current !== request) return;
-      context = next;
+      context = {
+        ...next, rules: markShared(next.rules, folder, common), skills: markShared(next.skills, folder, common), mcp: markShared(next.mcp, folder, common),
+        hooks: next.hooks && markShared(next.hooks, folder, common), plugins: next.plugins && markShared(next.plugins, folder, common),
+      };
       error = "";
       if (project) rememberProject(project);
     } catch (cause) {
       if (current !== request) return;
       context = null;
       const unavailable = String(cause) === "project_unavailable";
-      error = unavailable ? $t("agents.project.unavailable") : $t("agents.failed", { err: cause });
+      // The member was deleted, and the list of agents does not say so yet.
+      if (String(cause) === "member_gone") void loadTools().catch(() => {});
+      error = String(cause) === "member_gone" ? $t("tools.member.gone") : unavailable ? $t("agents.project.unavailable") : $t("agents.failed", { err: cause });
       if (unavailable && project) forgetProject(project);
     }
   }
@@ -84,10 +98,11 @@
   /** @param {string} toolId */
   async function loadConfigs(toolId) {
     const current = ++configRequest;
+    const folder = ownFolder, common = agent?.config_dir || "";
     try {
       const found = await listConfigFiles(toolId);
       if (current !== configRequest) return;
-      configs = configItems(toolId, found);
+      configs = markShared(configItems(agentId, found), folder, common);
       configError = "";
     } catch (cause) {
       if (current !== configRequest) return;
@@ -96,9 +111,9 @@
     }
   }
 
-  /** @param {string} toolId @param {string | null} project */
-  async function loadPage(toolId, project) {
-    await Promise.all([hasAgentPage(toolId) ? load(toolId, project) : null, loadConfigs(toolId)]);
+  /** @param {string | null} project */
+  async function loadPage(project) {
+    await Promise.all([known ? load(address, project) : null, loadConfigs(settingsId)]);
   }
 
   /** Reads every agent, so it follows what the page itself needs. @param {string} key @param {boolean} [force] */
@@ -128,6 +143,7 @@
 
   $effect(() => {
     if (!agentId) return;
+    void [address, settingsId];
     // An answer for the agent before must not appear under this one.
     request += 1;
     context = null;
@@ -136,7 +152,7 @@
     configError = "";
     showing = null;
     removing = null;
-    pageLoad = loadPage(agentId, $agentProject);
+    pageLoad = loadPage($agentProject);
   });
 
   $effect(() => {
@@ -153,7 +169,7 @@
     if (refreshing || !agentId) return;
     refreshing = true;
     try {
-      await Promise.all([loadPage(agentId, $agentProject).then(() => loadOverview(managedKey, true)), loadProjects()]);
+      await Promise.all([loadPage($agentProject).then(() => loadOverview(managedKey, true)), loadProjects()]);
     } finally {
       setTimeout(() => (refreshing = false), 400);
     }
@@ -164,7 +180,7 @@
     // The Rules page takes its files from the list of tools, and the settings of OpenCode can name some.
     const listed = showing.kind === "rules" ? showing.item.origin === "personal" : showing.kind === "config" && agentId === "opencode";
     if (listed) void loadTools().catch(() => {});
-    void loadPage(agentId, $agentProject).then(() => loadOverview(managedKey, true));
+    void loadPage($agentProject).then(() => loadOverview(managedKey, true));
   }
 
   /** What a plugin brings goes with it, so it is removed as a whole. @param {any} item */
@@ -184,14 +200,14 @@
 
   function afterRemoving() {
     void loadTools().catch(() => {});
-    void loadPage(agentId, $agentProject).then(() => loadOverview(managedKey, true));
+    void loadPage($agentProject).then(() => loadOverview(managedKey, true));
   }
 
   /** Leaves this page for the one that can also create, share or remove. */
   function manageShown() {
     const { kind, item } = showing;
-    if (kind === "rules") requestedRule.set({ toolId: agentId, path: item.path });
-    else requestedServer.set({ toolId: agentId, path: item.path, name: item.name });
+    if (kind === "rules") requestedRule.set({ toolId: address, path: item.path });
+    else requestedServer.set({ toolId: settingsId, path: item.path, name: item.name });
     activeToolId.set(agentId);
     pendingSubTab.set("tool");
     activeView.set(kind);
@@ -224,7 +240,7 @@
   /** @param {any} item */
   function skillAction(item) {
     if (item.reason === "shared_not_read" && item.origin === "shared") {
-      return { label: $t("agents.action.add"), run: () => openSkill(item, "install", `add:${agentId}`) };
+      return { label: $t("agents.action.add"), run: () => openSkill(item, "install", `add:${address}`) };
     }
     if (item.reason === "broken_link" && (item.origin === "personal" || item.origin === "shared")) {
       return { label: $t("agents.action.resolve"), run: () => openBrokenLink(skillFolder(item), folderName(skillFolder(item))) };
@@ -238,12 +254,22 @@
     return problem ? () => compareCopies(problem) : null;
   }
 
+  /** Who the change is for: the member, or the agent for what its members share. @param {string} kind @param {any} item */
+  function ownerOf(kind, item) {
+    return kind === "config" || kind === "mcp" && item.origin === "personal" || item.everyone ? settingsId : address;
+  }
+
+  /** @param {any} problem */
+  function memberWith(problem) {
+    return problem.toolIds.length === 1 && findMember([agent], problem.toolIds[0])?.name || "";
+  }
+
   /** @type {HTMLElement | null} */
   let content = $state(null);
 
   /** @param {any} problem */
   function resolve(problem) {
-    const config = problem.view === "config" && configs?.find((item) => item.path === problem.path);
+    const config = problem.view === "config" && problem.toolIds[0] === settingsId && configs?.find((item) => item.path === problem.path);
     if (config) return openConfig(config);
     openProblem(problem);
   }
@@ -295,6 +321,7 @@
             onSelect={(/** @type {string} */ id) => activeToolId.set(id)}
           />
         </div>
+        <MemberPicker {agent} />
         {#if known}<ProjectPicker {projects} recent={$recentProjects} value={$agentProject} onSelect={(path) => agentProject.set(path)} />{/if}
       </div>
     </div>
@@ -308,7 +335,7 @@
     {:else}
       {#if agentProblems.length}
         <AttentionList
-          problems={agentProblems} toolName={() => agent.name} single onOpen={resolve}
+          problems={agentProblems} toolName={() => agent.name} member={memberWith} single onOpen={resolve}
           onIgnore={(problem) => (ignored = ignoreProblem(problem.key, allProblems))}
         />
       {/if}
@@ -317,7 +344,7 @@
       {:else if error}
         <PrimaryState message={error} tone="error" />
       {:else}
-        {#key `${agentId}:${$agentProject}`}
+        {#key `${address}:${$agentProject}`}
           <ContextSection kind="rules" items={context.rules} unknown={unknownFor("rules")} agent={agent.name} {projectName} onOpen={openerFor} />
           <ContextSection
             kind="skills" {...apart(context.skills)} unknown={unknownFor("skills")} agent={agent.name} {projectName}
@@ -341,16 +368,17 @@
 
 {#if showing}
   {@const plugin = pluginOf(showing.item)}
+  {@const owner = ownerOf(showing.kind, showing.item)}
   <ContextFileDialog
-    bind:this={dialog} kind={showing.kind} item={showing.item} {agent} project={$agentProject} onRemovePlugin={plugin && (() => startRemoving(plugin))} ownPlugin={Boolean(plugin?.own)}
+    bind:this={dialog} kind={showing.kind} item={showing.item} agent={{ ...agent, name: shownName }} {owner} project={$agentProject} onRemovePlugin={plugin && (() => startRemoving(plugin))} ownPlugin={Boolean(plugin?.own)}
     onClose={() => (showing = null)} onManage={manageShown} onSaved={afterSave}
   />
 {/if}
 
 {#if removing?.own}
-  <DeletePluginDialog agent={agentId} agentName={agent.name} plugin={removing} onClose={() => (removing = null)} onChanged={afterRemoving} />
+  <DeletePluginDialog agent={settingsId} agentName={shownName} plugin={removing} onClose={() => (removing = null)} onChanged={afterRemoving} />
 {:else if removing}
-  <RemovePluginDialog agent={agentId} agentName={agent.name} id={removing.id} name={removing.name} onClose={() => (removing = null)} onChanged={afterRemoving} />
+  <RemovePluginDialog agent={settingsId} agentName={shownName} id={removing.id} name={removing.name} onClose={() => (removing = null)} onChanged={afterRemoving} />
 {/if}
 
 <style>

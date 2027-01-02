@@ -21,12 +21,16 @@ pub struct AppConfig {
     pub default_rule_injection_baselines: DefaultRuleInjectionBaselines,
     #[serde(default)]
     pub replaced_rule_hashes: Vec<String>, // earlier global rules saved here, oldest first
+    /// Members the user gave the global rule, by agent. The default member goes with its agent.
+    #[serde(default)]
+    pub member_rule_targets: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub injection_targets: HashMap<String, String>,
     #[serde(default)]
     pub tool_paths: HashMap<String, ToolPaths>,
-    /// Where the user keeps the folders of a built-in agent, by built-in location.
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    /// Where the user keeps the folders of a built-in agent, by built-in location. Written even when
+    /// empty: a key that is left out counts as unknown, and its old value would come back.
+    #[serde(default)]
     pub tool_folders: HashMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     pub custom_tools: Vec<CustomTool>,
@@ -406,6 +410,7 @@ pub fn default_config() -> AppConfig {
         default_rules: vec![],
         default_rule_injection_baselines: DefaultRuleInjectionBaselines::default(),
         replaced_rule_hashes: vec![],
+        member_rule_targets: BTreeMap::new(),
         injection_targets: HashMap::new(),
         tool_paths: HashMap::new(),
         tool_folders: HashMap::new(),
@@ -888,6 +893,10 @@ mod tests {
         let loaded = load_config_from(&path);
 
         assert_eq!(loaded.tool_folders, config.tool_folders);
+
+        config.tool_folders.clear();
+        save_config_to(&config, &path).unwrap();
+        assert!(load_config_from(&path).tool_folders.is_empty());
         assert!(loaded.initialized);
         assert!(loaded.skills_page_visited);
         assert!(loaded.skill_local_inventory.initialized);

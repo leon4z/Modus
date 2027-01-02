@@ -33,6 +33,7 @@
       <button type="button" class="tag" aria-label={$t("home.action_for", { action: $t("home.action.different_copies"), name: item.name })} onclick={onCompare}>{$t("agents.versions.tag")}</button>
     </Tooltip>
   {/if}
+  {#if item.everyone}<span class="tag">{$t("tools.member.all")}</span>{/if}
   {#each tags as tag (tag)}<span class="tag">{tag}</span>{/each}
   {#if showOrigin && item.origin !== "personal" && item.reason !== "shared_not_read"}<span class="tag">{$t(`agents.origin.${item.origin}`)}</span>{/if}
   {#if showTokens}<span class="tokens">{item.tokens ? $t("agents.tokens_short", { count: formatTokens(item.tokens) }) : ""}</span>{/if}

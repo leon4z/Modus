@@ -5,6 +5,7 @@ use crate::platform::{
     config_writeback::{Snapshot, STALE_EDIT},
     tool_catalog::{availability, registry::is_workbuddy},
 };
+use crate::platform::tool_adapters::members::split_member;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -27,7 +28,7 @@ pub enum Operation {
     Remove,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct Preview {
     #[serde(skip)]
     pub snapshot: Option<Snapshot>,
@@ -35,7 +36,7 @@ pub struct Preview {
     pub(super) entry: Option<super::entry::EntryChange>,
     #[serde(skip)]
     /// The built-in folder and the one in use.
-    workbuddy_root: Option<(PathBuf, PathBuf)>,
+    pub(super) workbuddy_root: Option<(PathBuf, PathBuf)>,
     #[serde(skip)]
     pub(super) injection_content: Option<String>,
     pub managed_paths: Vec<PathBuf>,
@@ -50,6 +51,15 @@ pub struct Preview {
     pub missing: bool,
     pub current_block: Option<String>,
     pub expected_block: Option<String>,
+}
+
+impl Preview {
+    /// With a revision that stands for all of it, and for what was hashed so far.
+    pub(super) fn sealed(mut self, mut hash: Sha256) -> Self {
+        token(&mut hash, serde_json::to_vec(&self).unwrap());
+        self.revision = format!("{:x}", hash.finalize());
+        self
+    }
 }
 
 pub(super) fn identity(path: &Path) -> Result<String, String> {
@@ -162,6 +172,9 @@ fn relationships(
             }
         }
     }
+    for reader in members::readers(registry, config, active).into_iter().filter(|reader| reader.chosen && !reader.with_agent) {
+        result.insert((reader.member.rule_file, reader.member.address, "common_rule".into()));
+    }
     result
 }
 
@@ -175,7 +188,7 @@ pub(super) fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn token(hash: &mut Sha256, data: impl AsRef<[u8]>) {
+pub(super) fn token(hash: &mut Sha256, data: impl AsRef<[u8]>) {
     hash.update(data.as_ref().len().to_le_bytes());
     hash.update(data);
 }
@@ -282,7 +295,10 @@ pub(super) fn inspect_with_config(
     config: app_config::AppConfig,
 ) -> Result<Preview, String> {
     use Operation::*;
-    let id = canonical_tool_id(tool, &[]);
+    // The files of one member are found in its own registry, and who else uses them in the whole one.
+    let seen = registry.of_rule(tool, raw)?;
+    let agent = canonical_tool_id(seen.agent(), &[]);
+    let id = seen.member().map_or(agent.clone(), |member| member.address.clone());
     let raw_path = PathBuf::from(shellexpand::tilde(raw).to_string());
     if raw_path.components().any(|c| c == Component::ParentDir) {
         return Err("unsafe_rule_path".into());
@@ -290,6 +306,9 @@ pub(super) fn inspect_with_config(
     let path = crate::platform::tool_capabilities::normalized_path(&raw_path);
     let mut entry = None;
     let managed = matches!(op, Inject | Remove);
+    if managed && seen.member().is_some() {
+        return members::inspect(registry, &config, &id, &path, op);
+    }
     let active = if managed || !config.initialized {
         all_rule_tool_ids(registry, &config)
     } else {
@@ -315,8 +334,8 @@ pub(super) fn inspect_with_config(
         manual = target.source == EffectiveGlobalRuleTargetSource::UserOverride;
     } else if matches!(op, Delete | Rename) {
         let plan = super::entry::EntryChange::prepare(
-            registry,
-            &id,
+            &seen,
+            &agent,
             raw,
             (op == Rename).then_some(proposed),
         )?;
@@ -328,7 +347,7 @@ pub(super) fn inspect_with_config(
         } else {
             ToolCapabilityAction::Save
         };
-        files::ensure_rule_file_action_path(registry, &id, raw, action)?;
+        files::ensure_rule_file_action_path(&seen, &agent, raw, action)?;
     }
     let identity = identity(&path)?;
     let missing = identity == "missing";
@@ -369,6 +388,10 @@ pub(super) fn inspect_with_config(
     let managed_paths = managed_paths.into_iter().collect();
     token(&mut hash, serde_json::to_vec(&relations).unwrap());
     for (other, rule) in &relations {
+        // An agent shows the files of its members as its own, so that is no second user.
+        if !managed && split_member(other).0 == agent {
+            continue;
+        }
         if !tools.contains(other) {
             tools.push(other.clone());
         }
@@ -477,7 +500,8 @@ pub(super) fn inspect_with_config(
         }
         let automatic = effective_targets::normalized_override_target(&config, owner).is_none();
         token(&mut hash, [u8::from(automatic)]);
-        let Some(adapter) = registry.get_adapter(owner) else {
+        let adapter = if owner == &id { seen.get_adapter(&agent) } else { registry.get_adapter(owner) };
+        let Some(adapter) = adapter else {
             // Custom tools have no built-in target. Their explicit path was validated above.
             if managed && automatic {
                 blocked = Some("unresolved_target");
@@ -510,7 +534,7 @@ pub(super) fn inspect_with_config(
     token(&mut hash, serde_json::to_vec(&op).unwrap());
     warnings.sort();
     warnings.dedup();
-    let mut preview = Preview {
+    Ok(Preview {
         workbuddy_root,
         injection_content,
         snapshot,
@@ -527,10 +551,8 @@ pub(super) fn inspect_with_config(
         missing,
         current_block,
         expected_block,
-    };
-    token(&mut hash, serde_json::to_vec(&preview).unwrap());
-    preview.revision = format!("{:x}", hash.finalize());
-    Ok(preview)
+    }
+    .sealed(hash))
 }
 
 pub(super) fn apply_injection(checked: Preview, owner: &str) -> Result<String, String> {

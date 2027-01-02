@@ -10,6 +10,7 @@ mod entry;
 mod files;
 mod injection;
 mod management;
+mod members;
 mod prepared;
 mod preview;
 mod types;

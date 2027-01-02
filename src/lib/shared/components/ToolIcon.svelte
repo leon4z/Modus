@@ -92,12 +92,14 @@
     },
   };
 
-  let brandId = $derived(toolId === "qoder-cn" ? "qoder" : toolId === "workbuddy-ai" ? "workbuddy" : String(toolId));
+  // A member of an agent has the address `agent:member`.
+  let agentId = $derived(String(toolId).split(":")[0]);
+  let brandId = $derived(agentId === "qoder-cn" ? "qoder" : agentId === "workbuddy-ai" ? "workbuddy" : agentId);
   let brandIcon = $derived(brandIcons[brandId]);
 
   /** Editions that share a logo. The mark is the part of the name that differs. @type {Record<string, string>} */
   const editionMarks = { "qoder-cn": "CN", "trae-cn": "CN", "workbuddy-ai": "AI" };
-  let editionMark = $derived(editionMarks[String(toolId)]);
+  let editionMark = $derived(editionMarks[agentId]);
 </script>
 
 <div class="tool-icon-wrapper {className}" {style} style:width="{size}px" style:height="{size}px" style:display="flex" style:align-items="center" style:justify-content="center">

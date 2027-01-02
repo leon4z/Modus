@@ -48,7 +48,7 @@ pub(super) fn hook(context: &Context, command: HookCommand) -> Result<Reply, Fai
     match command {
         HookCommand::List { at } => hooks(context, &at),
         HookCommand::Show { id, at } => {
-            let agent = context.one_agent(&at.agents)?.id;
+            let agent = context.one(&at.agents)?.id;
             let text = mask::output(&agents::hook_text(&context.registry, &agent, at.project(), &id)?);
             Ok(Reply::new(json!({ "id": id, "agent": agent, "content": text }), text))
         }
@@ -58,7 +58,7 @@ pub(super) fn hook(context: &Context, command: HookCommand) -> Result<Reply, Fai
 
 fn hooks(context: &Context, at: &At) -> Result<Reply, Failure> {
     let mut found = Vec::new();
-    for tool in context.agents(&at.agents)? {
+    for tool in context.everyone(&at.agents)? {
         let look = match agents::look(&context.registry, &tool.id, at.project()) {
             Err(error) if error == "unsupported_agent" && (at.agents.is_empty() || at.agents.all()) => continue,
             look => look?,
@@ -79,10 +79,9 @@ fn hooks(context: &Context, at: &At) -> Result<Reply, Failure> {
 }
 
 fn delete_hook(context: &Context, id: &str, at: &At) -> Result<Reply, Failure> {
-    let agent = context.one_agent(&at.agents)?.id;
+    let agent = context.one(&at.agents)?.id;
     context.change(|| {
-        let hooks = agents::look(&context.registry, &agent, at.project())?.hooks;
-        let hook = hooks.into_iter().flatten().find(|hook| hook.id == id).ok_or("hook_gone")?;
+        let hook = agents::hook_to_delete(&context.registry, &agent, at.project(), id)?;
         let removable = hook.removable.ok_or("read_only")?;
         let mut plan = Plan::new("Delete a hook");
         // The id already stands for the content, and this covers it once more.
@@ -136,8 +135,8 @@ pub(super) fn config(context: &Context, command: ConfigCommand) -> Result<Reply,
     match command {
         ConfigCommand::List { agents } => configs(context, &agents),
         ConfigCommand::Read { id, agents, raw } => {
-            let agent = context.one_agent(&agents)?.id;
-            let file = tools::read_config_file_domain(&context.registry(), agent.clone(), id)?;
+            let agent = context.one_with_settings(&agents)?.id;
+            let file = tools::config_file_of(&context.registry(), &agent, id)?;
             let content = if raw { file.content } else { mask::document(&file.format, &file.content)? };
             let json = json!({ "agent": agent, "id": file.id, "path": file.path, "editable": file.editable, "raw": raw, "content": content });
             Ok(Reply::new(json, content))
@@ -148,8 +147,8 @@ pub(super) fn config(context: &Context, command: ConfigCommand) -> Result<Reply,
 
 fn configs(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
     let mut found = Vec::new();
-    for tool in context.agents(asked)? {
-        for file in tools::list_config_files_domain(&context.registry(), tool.id.clone()) {
+    for tool in context.with_settings(context.everyone(asked)?)? {
+        for file in tools::config_files_of(&context.registry(), &tool.id)? {
             found.push(json!({
                 "agent": tool.id, "id": file.id, "label": file.label, "path": file.path, "exists": file.exists,
                 "editable": file.editable, "unreadable": tools::is_unreadable_config_file(&file),
@@ -180,13 +179,17 @@ fn lost_comments(before: &str, after: &str) -> usize {
 }
 
 fn write(context: &Context, id: &str, asked: &Agents, content: &str) -> Result<Reply, Failure> {
-    let agent = context.one_agent(asked)?.id;
+    let agent = context.one_with_settings(asked)?.id;
     context.change(|| {
-        let file = tools::read_config_file_domain(&context.registry(), agent.clone(), id.into())?;
+        let file = tools::config_file_of(&context.registry(), &agent, id.into())?;
         if mask::is_covered(&file.format, content) {
             return Err(Failure::usage("covered_text", "This text has covered values in it, which would replace the real ones. Start from `modus config read --raw`."));
         }
-        tools::check_config_file_domain(&context.registry(), &agent, id, content, &context.config())?;
+        {
+            let registry = context.registry();
+            let seen = registry.settings_of(&agent)?;
+            tools::check_config_file_domain(&seen, seen.agent(), id, content, &context.config())?;
+        }
         let mut plan = Plan::new(format!("Change a configuration file of {agent}"));
         if file.content == content {
             return Ok(plan);
@@ -207,7 +210,9 @@ fn write(context: &Context, id: &str, asked: &Agents, content: &str) -> Result<R
         }
         let (owner, revision) = (agent.clone(), file.revision);
         plan.step("change", file.path, &[agent.clone()], difference(&before, &after), move || {
-            let saved = tools::save_config_file_domain(&context.registry(), owner, id.into(), content.into(), revision, &context.config())?;
+            let registry = context.registry();
+            let seen = registry.settings_of(&owner)?;
+            let saved = tools::save_config_file_domain(&seen, seen.agent().into(), id.into(), content.into(), revision, &context.config())?;
             Ok(Some(format!("backup: {}", saved.backup_path)))
         });
         Ok(plan)

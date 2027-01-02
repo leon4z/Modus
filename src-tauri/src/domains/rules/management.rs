@@ -5,6 +5,7 @@ use crate::adapters::{
     capability_matches_eligible_global_rule_target, ToolCapabilityAccess, ToolRegistry,
 };
 use crate::domains::tools::canonical_active_tool_id;
+use crate::platform::tool_adapters::members::split_member;
 use crate::platform::tool_catalog::availability::ProtectedSources;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -17,11 +18,13 @@ pub(crate) enum ManagedBlockParse {
 }
 
 #[derive(Debug, Clone)]
-struct RuleCapabilityState {
+pub(super) struct RuleCapabilityState {
     can_read: bool,
     can_write: bool,
     reason: Option<ManagedRuleTargetReason>,
 }
+
+pub(super) const WRITABLE: RuleCapabilityState = RuleCapabilityState { can_read: true, can_write: true, reason: None };
 
 fn unique_sorted<I>(items: I) -> Vec<String>
 where
@@ -330,7 +333,7 @@ fn rule_target_base_capabilities(
         .map(|tool| (tool.id, tool.capabilities))
 }
 
-fn classify_target(
+pub(super) fn classify_target(
     expected_block: Option<String>,
     current: ManagedBlockParse,
     source_pending: bool,
@@ -632,6 +635,8 @@ pub(crate) fn get_managed_rules_state_for_config(
         });
     }
 
+    let (members, chosen) = members::states(registry, config, &all_tool_ids, &tool_names);
+    targets.extend(chosen);
     for target in &mut targets {
         target.issue = target.needs();
     }
@@ -639,6 +644,7 @@ pub(crate) fn get_managed_rules_state_for_config(
     ManagedRulesState {
         rule_sets,
         targets,
+        members,
         summary,
     }
 }
@@ -705,7 +711,12 @@ pub(crate) fn adopt_rule_management_targets_domain(
         .position(|rule| rule.id == rule_id)
         .ok_or_else(|| format!("Rule set not found: {}", rule_id))?;
     for tool_id in &requested {
-        match validate_writable_target(registry, &config, tool_id, &all_tool_ids) {
+        let checked = if members::is_address(tool_id) {
+            members::check_can_join(registry, &config, &all_tool_ids, tool_id)
+        } else {
+            validate_writable_target(registry, &config, tool_id, &all_tool_ids)
+        };
+        match checked {
             Ok(()) => succeeded.push(tool_id.clone()),
             Err(message) => failed.push(ManagedRulesActionFailure {
                 tool_id: tool_id.clone(),
@@ -713,11 +724,15 @@ pub(crate) fn adopt_rule_management_targets_domain(
             }),
         }
     }
-    if !succeeded.is_empty() {
+    let (chosen, agents): (Vec<String>, Vec<String>) = succeeded.iter().cloned().partition(|id| members::is_address(id));
+    if !chosen.is_empty() {
+        config = members::choose(&chosen, true)?;
+    }
+    if !agents.is_empty() {
         let mut targets =
             persisted_rule_relationship_tool_ids(&config.default_rules[rule_index], &all_tool_ids);
         targets.extend(
-            succeeded
+            agents
                 .iter()
                 .map(|tool_id| canonical_tool_id(tool_id, &all_tool_ids)),
         );
@@ -742,6 +757,16 @@ pub(crate) fn sync_managed_rule_targets_domain(
     let config = app_config::load_config();
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for tool_id in &requested {
+        if members::is_address(tool_id) {
+            match registry.of(tool_id).map(|seen| seen.member().map(|member| member.rule_file.clone())) {
+                Ok(Some(path)) => groups.entry(path.to_string_lossy().into_owned()).or_default().push(tool_id.clone()),
+                found => failed.push(ManagedRulesActionFailure {
+                    tool_id: tool_id.clone(),
+                    message: found.err().unwrap_or_else(|| "rule_member_is_default".into()),
+                }),
+            }
+            continue;
+        }
         let canonical_tool_id = match canonical_active_tool_id(registry, &config, tool_id) {
             Ok(canonical) => canonical,
             Err(message) => {
@@ -790,7 +815,7 @@ pub(crate) fn sync_managed_rule_targets_domain(
             {
                 return Err("preview_required".into());
             }
-            preview::apply_injection(review, &primary_tool_id)
+            preview::apply_injection(review, split_member(&primary_tool_id).0)
         });
         match result {
             Ok(_) => succeeded.extend(group_tool_ids.iter().cloned()),
@@ -832,6 +857,14 @@ pub(crate) fn leave_rule_management_targets_domain(
     let mut succeeded = vec![];
 
     for tool_id in &requested {
+        if members::is_address(tool_id) {
+            let taken = if remove_managed_block && !dry_run { members::take_out(tool_id, checked.take()) } else { Ok(()) };
+            match taken {
+                Ok(()) => succeeded.push(tool_id.clone()),
+                Err(message) => failed.push(ManagedRulesActionFailure { tool_id: tool_id.clone(), message }),
+            }
+            continue;
+        }
         if let Err(message) = validate_writable_target(registry, &config, tool_id, &all_tool_ids) {
             failed.push(ManagedRulesActionFailure {
                 tool_id: tool_id.clone(),
@@ -874,8 +907,12 @@ pub(crate) fn leave_rule_management_targets_domain(
         succeeded.push(tool_id.clone());
     }
 
-    if !succeeded.is_empty() && !dry_run {
-        let remove_set: HashSet<String> = succeeded
+    let (chosen, agents): (Vec<String>, Vec<String>) = succeeded.iter().cloned().partition(|id| members::is_address(id));
+    if !chosen.is_empty() && !dry_run {
+        config = members::choose(&chosen, false)?;
+    }
+    if !agents.is_empty() && !dry_run {
+        let remove_set: HashSet<String> = agents
             .iter()
             .map(|tool_id| canonical_tool_id(tool_id, &all_tool_ids))
             .collect();
@@ -949,6 +986,9 @@ pub(super) fn validate_writable_target(
     tool_id: &str,
     active: &[String],
 ) -> Result<(), String> {
+    if members::is_address(tool_id) {
+        return members::check_can_join(registry, config, active, tool_id);
+    }
     let canonical_tool_id = canonical_tool_id(tool_id, active);
     if !active.contains(&canonical_tool_id) {
         return Err(format!("Tool is not enabled for management: {}", tool_id));
@@ -975,6 +1015,11 @@ pub(super) fn validate_writable_target(
 }
 
 pub(super) fn update_baselines_after_successful_sync(succeeded_tool_ids: &[String]) -> Result<(), String> {
+    // The record only tells whether agents have the latest text.
+    let succeeded_tool_ids: Vec<String> = succeeded_tool_ids.iter().filter(|id| !members::is_address(id)).cloned().collect();
+    if succeeded_tool_ids.is_empty() {
+        return Ok(());
+    }
     app_config::update_config(|config| {
         let all_tool_ids = {
             let registry = ToolRegistry::new();
@@ -982,7 +1027,7 @@ pub(super) fn update_baselines_after_successful_sync(succeeded_tool_ids: &[Strin
         };
         update_baselines_after_successful_sync_for_config(
             config,
-            succeeded_tool_ids,
+            &succeeded_tool_ids,
             &all_tool_ids,
         );
         Ok(())

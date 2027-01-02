@@ -107,9 +107,10 @@ export async function previewInstall(skillName, toolId, mode, sourcePath = null)
  * @param {string} toolId
  * @param {string} mode - Shared-directory install uses "symlink".
  * @param {string|null} sourcePath - absolute path to the source skill directory
+ * @param {string} [target] - where the preview said it goes. Nothing is done if that is not true any more.
  */
-export async function executeInstall(skillName, toolId, mode, sourcePath = null) {
-  return invoke("install_skill_v2", { skillName, toolId, mode, sourcePath, dryRun: false });
+export async function executeInstall(skillName, toolId, mode, sourcePath = null, target = undefined) {
+  return invoke("install_skill_v2", { skillName, toolId, mode, sourcePath, target, dryRun: false });
 }
 
 /**
@@ -125,9 +126,10 @@ export async function previewCopySkillToTool(skillName, toolId, sourcePath) {
  * @param {string} skillName
  * @param {string} toolId
  * @param {string} sourcePath
+ * @param {string} [target] - where the preview said it goes
  */
-export async function executeCopySkillToTool(skillName, toolId, sourcePath) {
-  return invoke("copy_skill_to_tool", { skillName, toolId, sourcePath, dryRun: false });
+export async function executeCopySkillToTool(skillName, toolId, sourcePath, target = undefined) {
+  return invoke("copy_skill_to_tool", { skillName, toolId, sourcePath, target, dryRun: false });
 }
 
 /**

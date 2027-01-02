@@ -15,6 +15,7 @@
     <span class="detail">{#if hook.source}{hookTitle($t, hook)}{:else}<code>{hook.command}</code>{/if}</span>
   </button>
   {#if showStatus}<StatusTag item={hook} {agent} />{/if}
+  {#if hook.everyone}<span class="tag">{$t("tools.member.all")}</span>{/if}
   {#if showOrigin && hook.origin !== "personal"}<span class="tag">{$t(`agents.origin.${hook.origin}`)}</span>{/if}
   <span class="end"><ChevronRight size={14} strokeWidth={1.8} /></span>
 </div>

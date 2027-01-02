@@ -29,6 +29,7 @@ vi.mock("$lib/shared/components/ToolIcon.svelte", async () => {
 
 import AgentsModule from "$lib/features/agents/components/AgentsModule.svelte";
 import { formatTokens, groupBySource, groupProjects, hasAgentPage, keepOverview, openProblem } from "$lib/features/agents/index.js";
+import { markShared } from "$lib/features/agents/domain/agentContext.js";
 import { agentProject, recentProjects } from "$lib/features/agents/stores/agentProject.js";
 import { requestedServer } from "$lib/features/mcp/index.js";
 import { requestedRule } from "$lib/features/rules/index.js";
@@ -86,6 +87,38 @@ describe("AgentsModule", () => {
     expect(await screen.findByText(/2 available · about 400 tokens · 1 from plugins · built-in not included/)).toBeInTheDocument();
     expect(api.getAgentContext).toHaveBeenCalledWith("claude-code", null);
     expect(screen.getByText("Skills in your claude.ai account")).toBeInTheDocument();
+  });
+
+  it("shows one member, and edits what its members share in the name of the agent", async () => {
+    const member = (/** @type {string} */ address, /** @type {any} */ more) => ({ address, name: address.split(":")[1] || "", tool: { id: address }, ...more });
+    tools.set([
+      { id: "hermes-agent", name: "Hermes Agent", detected: true, members: [
+        member("hermes-agent", { is_agent: true, is_default: true, own_settings: true, root: "/home/.hermes" }),
+        member("hermes-agent:coder", { own_settings: true, root: "/home/.hermes/profiles/coder" })] },
+      { id: "openclaw", name: "OpenClaw", detected: true, members: [
+        member("openclaw:main", { is_default: true, root: "/home/.openclaw/workspace" }),
+        member("openclaw:helper", { root: "/home/.openclaw/workspace-helper" })] },
+    ]);
+    managedToolIds.set(["hermes-agent", "openclaw"]);
+    activeToolId.set("hermes-agent");
+    render(AgentsModule);
+    await waitFor(() => expect(api.getAgentContext).toHaveBeenLastCalledWith("hermes-agent", null));
+    await fireEvent.change(screen.getByLabelText("Choose a member"), { target: { value: "hermes-agent:coder" } });
+    await waitFor(() => expect(api.getAgentContext).toHaveBeenLastCalledWith("hermes-agent:coder", null));
+    expect(configApi.listConfigFiles).toHaveBeenLastCalledWith("hermes-agent:coder");
+
+    api.getAgentContext.mockResolvedValue(context({ skills: [], plugins: [],
+      rules: [{ name: "AGENTS.md", path: "/home/.openclaw/workspace/AGENTS.md", origin: "personal", state: "active" }],
+      mcp: [{ name: "docs", path: "/home/.openclaw/openclaw.json", origin: "personal", state: "active" }] }));
+    await fireEvent.click(screen.getByRole("button", { name: "OpenClaw" }));
+    await waitFor(() => expect(api.getAgentContext).toHaveBeenLastCalledWith("openclaw:main", null));
+    expect(configApi.listConfigFiles).toHaveBeenLastCalledWith("openclaw");
+    expect(await screen.findAllByText("All members")).toHaveLength(1);
+  });
+
+  it("keeps shared items apart for a member that works in the folder of the agent itself", () => {
+    const paths = ["AGENTS.md", "hooks/a/HOOK.md", "openclaw.json"].map((name) => ({ path: `/home/.openclaw/${name}` }));
+    expect(markShared(paths, "/home/.openclaw", "/home/.openclaw").map((item) => /** @type {any} */ (item).everyone)).toEqual([false, true, true]);
   });
 
   it("says why each unconfirmed item cannot be settled", async () => {

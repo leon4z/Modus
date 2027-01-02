@@ -627,11 +627,12 @@ pub fn discover_add(
             runs: file.runs,
         })
         .collect();
-    let registry = registry.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
     Ok(targets
         .into_iter()
         .map(|Target { id, root }| {
-            let added = creation::add(&registry, &id, &root, &skill.name, &files);
+            let added = registry.focus_to_change(&id)
+                .and_then(|(registry, agent)| creation::add(&registry, &agent, &root, &skill.name, &files));
             let (path, error) = match added {
                 Ok(path) => (Some(path), None),
                 Err(error) => (None, Some(error)),

@@ -5,6 +5,7 @@ use super::reply::{Failure, Reply};
 use crate::adapters::{DetectedTool, ToolRegistry};
 use crate::domains::tools::active_managed_tool_ids;
 use crate::platform::config::{load_config, AppConfig};
+use crate::platform::tool_adapters::members::{member_address, split_member};
 use crate::platform::tool_catalog::normalization::canonical_tool_id;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ pub(super) struct Context {
     pub consent: Consent,
 }
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Default)]
 pub(super) struct Agents {
     /// Agent id such as `claude-code`. Several with commas, or `all` for every enabled agent
     #[arg(long = "agent", short = 'a', value_name = "ID", value_delimiter = ',')]
@@ -96,6 +97,128 @@ impl Context {
             return Err(Failure::usage("no_agent", "Say which agents with --agent ID, or --agent all."));
         }
         self.agents(asked)
+    }
+
+    /// The same where `hermes-agent:coder` means one member of an agent alone. An agent
+    /// id, and `all`, never include the members that have an address.
+    pub fn agents_or_members(&self, asked: &Agents) -> Result<Vec<DetectedTool>, Failure> {
+        if asked.is_empty() || asked.all() {
+            return self.agents(asked);
+        }
+        let mut found: Vec<DetectedTool> = Vec::new();
+        for id in &asked.ids {
+            let (agent, member) = split_member(id.trim());
+            if agent == "all" {
+                return Err(Failure::usage("unknown_agent", format!("`{id}` does not exist. Use `all` alone, or name the agent.")));
+            }
+            let agent = self.agents(&Agents::just(agent))?.remove(0);
+            let tool = match member {
+                None => agent,
+                Some(member) => self.member(agent, member)?,
+            };
+            if !found.iter().any(|known| known.id == tool.id) {
+                found.push(tool);
+            }
+        }
+        Ok(found)
+    }
+
+    fn member(&self, agent: DetectedTool, member: &str) -> Result<DetectedTool, Failure> {
+        let address = member_address(&agent.id, member);
+        let members = self.registry().members().into_iter().filter(|known| known.agent == agent.id).collect::<Vec<_>>();
+        if members.iter().any(|known| known.is_agent && known.id == member) {
+            return Ok(agent);
+        }
+        let config = self.config();
+        let found = self.registry().detect_members(std::slice::from_ref(&agent), &config);
+        found.into_iter().find(|tool| tool.id == address).ok_or_else(|| {
+            let known: Vec<_> = members.into_iter().map(|known| known.address).collect();
+            let known = if known.is_empty() { format!("{} has only one.", agent.id) } else { format!("Known: {}.", known.join(", ")) };
+            Failure::usage("unknown_agent", format!("`{address}` does not exist. {known}"))
+        })
+    }
+
+    /// For Skills: what changes something never guesses where.
+    pub fn chosen_members(&self, asked: &Agents) -> Result<Vec<DetectedTool>, Failure> {
+        if asked.is_empty() {
+            return self.chosen_agents(asked);
+        }
+        let chosen = self.agents_or_members(asked)?;
+        let members = self.registry().members();
+        if members.iter().any(|member| member.linked && chosen.iter().any(|tool| tool.id == member.address)) {
+            return Err("member_linked".into());
+        }
+        Ok(chosen)
+    }
+
+    /// Runs something for an agent, or for one member alone.
+    pub fn on<R>(&self, address: &str, act: impl FnOnce(&ToolRegistry, &str) -> Result<R, String>) -> Result<R, String> {
+        let mut registry = self.registry();
+        let (registry, agent) = registry.focus_to_change(address)?;
+        act(&registry, &agent)
+    }
+
+    /// Runs something for whoever has the Skill at this place.
+    pub fn on_skill<R>(&self, path: &Path, act: impl FnOnce(&ToolRegistry) -> Result<R, String>) -> Result<R, String> {
+        let mut registry = self.registry();
+        let registry = registry.focus_on_skill(path)?;
+        act(&registry)
+    }
+
+    /// For commands that list MCP servers, plugins, hooks, configuration files and rules. Without a
+    /// name this also covers members that have files of their own.
+    pub fn everyone(&self, asked: &Agents) -> Result<Vec<DetectedTool>, Failure> {
+        if !asked.is_empty() && !asked.all() {
+            return self.agents_or_members(asked);
+        }
+        let agents = self.agents(asked)?;
+        let own: Vec<_> = self.registry().members().into_iter().filter(|member| member.own_settings).map(|member| member.address).collect();
+        let mut members = self.registry().detect_members(&agents, &self.config());
+        members.retain(|member| own.contains(&member.id));
+        let mut found = Vec::new();
+        for agent in agents {
+            let (its, others) = members.into_iter().partition(|member| split_member(&member.id).0 == agent.id);
+            members = others;
+            found.push(agent);
+            found.extend::<Vec<_>>(its);
+        }
+        Ok(found)
+    }
+
+    /// For MCP servers, plugins and configuration files, which members of some agents have in common.
+    pub fn with_settings(&self, tools: Vec<DetectedTool>) -> Result<Vec<DetectedTool>, Failure> {
+        let members = self.registry().members();
+        let shares = |tool: &&DetectedTool| members.iter().any(|member| member.address == tool.id && !member.own_settings);
+        match tools.iter().find(shares) {
+            Some(tool) => {
+                let agent = split_member(&tool.id).0;
+                Err(Failure::usage("members_share", format!("All members of {agent} share this. Use --agent {agent}.")))
+            }
+            None => Ok(tools),
+        }
+    }
+
+    /// For changes to the same, which never guess where.
+    pub fn chosen_settings(&self, asked: &Agents) -> Result<Vec<DetectedTool>, Failure> {
+        if asked.is_empty() {
+            return self.chosen_agents(asked);
+        }
+        self.with_settings(self.agents_or_members(asked)?)
+    }
+
+    /// For things that belong to a single agent or member.
+    pub fn one(&self, asked: &Agents) -> Result<DetectedTool, Failure> {
+        if asked.is_empty() {
+            return self.one_agent(asked);
+        }
+        match &self.agents_or_members(asked)?[..] {
+            [tool] => Ok(tool.clone()),
+            _ => Err(Failure::usage("one_agent", "Choose one agent with --agent ID.")),
+        }
+    }
+
+    pub fn one_with_settings(&self, asked: &Agents) -> Result<DetectedTool, Failure> {
+        Ok(self.with_settings(vec![self.one(asked)?])?.remove(0))
     }
 
     /// For things that belong to a single agent.

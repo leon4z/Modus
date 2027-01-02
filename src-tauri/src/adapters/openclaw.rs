@@ -6,7 +6,7 @@ use super::{
 use crate::platform::tool_adapters::declared::{
     directory_diagnostics, existing_rule, file_diagnostics, write_registered_rule,
 };
-use crate::platform::tool_adapters::{command_exists, Folders, MacAppInventory, ToolPresence};
+use crate::platform::tool_adapters::{command_exists, Folders, MacAppInventory, Member, ToolPresence};
 use crate::platform::tool_capabilities::{
     runtime_action_gates, ToolCapabilityAccess, ToolCapabilityAction, ToolCapabilityActionEvidence,
     ToolCapabilityFormat, ToolCapabilityScope, ToolCapabilitySourceConfidence,
@@ -20,6 +20,8 @@ use std::path::{Component, Path, PathBuf};
 pub struct OpenClawAdapter {
     home: PathBuf,
     folders: Folders,
+    /// Only the files of this agent, out of those OpenClaw runs side by side.
+    member: Option<Member>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,11 +29,12 @@ struct OpenClawWorkspaceBinding {
     pub path: PathBuf,
     pub agent_ids: Vec<String>,
     pub is_default: bool,
+    pub only_skills: Option<Vec<String>>,
 }
 
 impl OpenClawAdapter {
     pub fn new(home: PathBuf) -> Self {
-        Self { home, folders: Folders::default() }
+        Self { home, folders: Folders::default(), member: None }
     }
 
     fn definition(&self) -> &'static ToolDefinition {
@@ -82,6 +85,7 @@ impl OpenClawAdapter {
                         path: standard,
                         agent_ids: vec!["main".to_string()],
                         is_default: true,
+                        only_skills: None,
                     })
                     .into_iter()
                     .collect();
@@ -104,6 +108,7 @@ impl OpenClawAdapter {
                     path: standard,
                     agent_ids: vec!["main".to_string()],
                     is_default: true,
+                    only_skills: None,
                 })
                 .into_iter()
                 .collect();
@@ -119,7 +124,12 @@ impl OpenClawAdapter {
         let base = configured_base
             .and_then(Value::as_str)
             .and_then(|raw| self.workspace_path(raw));
-        let mut roots = std::collections::BTreeMap::<PathBuf, Vec<String>>::new();
+        let allowed = |row: Option<&Value>| -> Option<Vec<String>> {
+            let names = row?.get("skills")?.as_array()?;
+            Some(names.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        };
+        let usual = allowed(defaults);
+        let mut roots = std::collections::BTreeMap::<PathBuf, (Vec<String>, Option<Vec<String>>)>::new();
         let mut default = None;
         let mut add = |id: &str, row: &Value, primary: bool| {
             let id = id.trim().to_ascii_lowercase();
@@ -137,6 +147,7 @@ impl OpenClawAdapter {
                 Some(value) => value.as_str().and_then(|raw| self.workspace_path(raw)),
                 None if primary && configured_base.is_none() => Some(standard.clone()),
                 None if primary => base.clone(),
+                None if configured_base.is_none() => Some(root.join(format!("workspace-{id}"))),
                 None => base.as_ref().map(|dir| dir.join(&id)),
             };
             let Some(path) = path.filter(|p| p.is_dir() && !p.is_symlink()) else {
@@ -145,7 +156,15 @@ impl OpenClawAdapter {
             if primary {
                 default = Some(path.clone());
             }
-            roots.entry(path).or_default().push(id);
+            // A list of its own replaces the usual one. Where agents share a workspace, a Skill
+            // is only sure to work when each of them may use it.
+            let only = allowed(Some(row)).or_else(|| usual.clone());
+            let (ids, known) = roots.entry(path).or_default();
+            ids.push(id);
+            *known = match (known.take(), only) {
+                (Some(known), Some(only)) => Some(known.into_iter().filter(|name| only.contains(name)).collect()),
+                (known, only) => known.or(only),
+            };
         };
         if let Some(entries) = agents.get("entries") {
             // Explicit ownership has no implicit first agent.
@@ -184,19 +203,33 @@ impl OpenClawAdapter {
         }
         roots
             .into_iter()
-            .map(|(path, mut agent_ids)| {
+            .map(|(path, (mut agent_ids, only_skills))| {
                 agent_ids.sort();
                 OpenClawWorkspaceBinding {
                     is_default: default.as_ref() == Some(&path),
                     path,
                     agent_ids,
+                    only_skills,
                 }
             })
             .collect()
     }
 
+    /// The agent that answers when nothing else is set up, by the settings of newer versions.
+    fn system_agent(&self) -> Option<String> {
+        let text = fs::read_to_string(self.config_dir().join("openclaw.json")).ok()?;
+        let config = parse_config(&text).ok()?;
+        let id = config.pointer("/agents/defaults/systemAgent/agentId")?.as_str()?;
+        Some(id.trim().to_ascii_lowercase())
+    }
+
+    fn is_mine(&self, workspace: &Path) -> bool {
+        self.member.as_ref().is_none_or(|member| member.root == workspace)
+    }
+
     fn configured_workspaces(&self, capabilities: &mut Vec<ToolCapability>) -> Option<PathBuf> {
-        let bindings = self.resolve_configured_workspace_bindings();
+        let mut bindings = self.resolve_configured_workspace_bindings();
+        bindings.retain(|binding| self.is_mine(&binding.path));
         for binding in &bindings {
             if capabilities.iter().any(|cap| {
                 cap.kind == ToolCapabilityKind::Rule
@@ -747,6 +780,39 @@ impl ToolAdapter for OpenClawAdapter {
         self.folders = folders;
     }
 
+    fn members(&self) -> Vec<Member> {
+        if self.member.is_some() {
+            return vec![];
+        }
+        let bindings = self.resolve_configured_workspace_bindings();
+        let system = bindings.iter().all(|binding| !binding.is_default).then(|| self.system_agent()).flatten();
+        let only = bindings.len() == 1;
+        let mut known = std::collections::HashSet::new();
+        bindings.into_iter()
+            // OpenClaw does not tell ids apart by case, so one address never stands for two.
+            .filter(|binding| known.insert(binding.agent_ids[0].clone()))
+            .map(|binding| Member {
+                is_default: only || binding.is_default
+                    || system.as_ref().is_some_and(|id| binding.agent_ids.contains(id)),
+                is_agent: false,
+                only_skills: binding.only_skills,
+                // Agents that share a workspace share every file Modus manages in it.
+                name: binding.agent_ids.join(", "),
+                id: binding.agent_ids[0].clone(),
+                rule_file: binding.path.join("AGENTS.md"),
+                root: binding.path,
+            })
+            .collect()
+    }
+
+    fn for_member(&self, member: &Member) -> Option<Box<dyn ToolAdapter>> {
+        Some(Box::new(Self {
+            home: self.home.clone(),
+            folders: self.folders.clone(),
+            member: Some(member.clone()),
+        }))
+    }
+
     fn detect(&self) -> bool {
         self.presence().detected
     }
@@ -770,6 +836,9 @@ impl ToolAdapter for OpenClawAdapter {
     }
 
     fn skills_dir(&self) -> Option<PathBuf> {
+        if let Some(member) = &self.member {
+            return Some(member.skills_dir());
+        }
         Some(self.folders.usable(&self.default_config_dir())?.join("skills"))
     }
 
@@ -785,7 +854,8 @@ impl ToolAdapter for OpenClawAdapter {
         let Some(root) = self.folders.usable(&self.default_config_dir()) else {
             return vec![];
         };
-        let workspace_dirs = self.workspace_rule_dirs();
+        let mut workspace_dirs = self.workspace_rule_dirs();
+        workspace_dirs.retain(|(_, path)| self.is_mine(path));
         let mut capabilities = vec![];
         for (name, path) in workspace_dirs {
             let display_name = title_case_words(&name.replace('-', " "));
@@ -852,7 +922,10 @@ impl ToolAdapter for OpenClawAdapter {
             ));
         }
 
-        let skills_dir = root.join("skills");
+        let skills_dir = match &self.member {
+            Some(member) => member.skills_dir(),
+            None => root.join("skills"),
+        };
         capabilities.push(capability(
             "dedicated-skills",
             ToolCapabilityKind::Skill,
@@ -902,6 +975,31 @@ impl ToolAdapter for OpenClawAdapter {
                 ],
             ),
         ));
+        if let Some(folder) = self.member.as_ref().map(|member| member.root.join(".agents/skills")) {
+            // Other agents read this folder too when the workspace is a project.
+            if folder.is_dir() && !folder.is_symlink() {
+                capabilities.push(capability(
+                    "workspace-agents-skills",
+                    ToolCapabilityKind::Skill,
+                    ToolCapabilityScope::Tool,
+                    ToolCapabilityAccess::ReadOnly,
+                    ToolCapabilityFormat::SkillDirectory,
+                    folder.to_string_lossy().to_string(),
+                    "Workspace .agents Skills",
+                    directory_diagnostics(),
+                    "OpenClaw discovers Skills from .agents/skills in the workspace of an agent.",
+                    runtime_action_gates(
+                        "OpenClaw workspace .agents Skills directory",
+                        "<workspace>/.agents/skills",
+                        &[
+                            ToolCapabilityAction::View,
+                            ToolCapabilityAction::Read,
+                            ToolCapabilityAction::Diagnose,
+                        ],
+                    ),
+                ));
+            }
+        }
         let config = root.join("openclaw.json");
         capabilities.push(capability(
             "ordinary-config",
@@ -947,6 +1045,10 @@ impl ToolAdapter for OpenClawAdapter {
                 ],
             ),
         ));
+        if self.member.is_some() {
+            // The configuration file is listed for OpenClaw. What it says about servers applies to this member too.
+            capabilities.retain(|capability| capability.kind != ToolCapabilityKind::OrdinaryConfig);
+        }
         capabilities
     }
 }

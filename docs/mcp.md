@@ -36,6 +36,8 @@ The detailed editor shows the selected configuration fragment so the user can in
 
 Install new servers from [Discover](./discover.md#mcp-servers). To uninstall one, open its entry here or on the [Agents](./agents.md) page and choose **Uninstall**. Modus deletes only that entry and shows where the backup is. Programs, accounts and sign-ins of the server are not touched.
 
+Each Hermes profile has its own servers. In the **Agents** view, choose the profile from the menu next to the agents. When you install from Discover, choose one or more profiles. All OpenClaw agents share one set of servers.
+
 ## File Safety
 
 When a save is supported, Modus edits the selected MCP fragment and preserves unrelated configuration in the same file. The save path uses validation and backup before write.

@@ -30,9 +30,9 @@
   import { readSkillContent, listSkillFiles, readSkillFile, writeSkillFile, translateMarkdown, scanSkillInventoryEntry, previewInstall, executeInstall, previewCopySkillToTool, executeCopySkillToTool, previewRenameSkillSource, executeRenameSkillSource, previewUninstall, executeUninstall, previewDeleteFromTool, executeDeleteFromTool, previewCleanupDuplicateSkillSources, executeCleanupDuplicateSkillSources, createSkillEntry, changeSkillEntry, changeSharedSource } from "$lib/features/skills/api/skills.js";
   import { revealInFinder } from "$lib/shared/api/openFile.js";
   import { getSkillInventory, invalidateSkillInventory } from "$lib/features/skills/queries/skillInventoryQuery.js";
-  import { entryMode, hasDuplicateSources, normalizeSkillStatus, parseOperationPreview, statusToInstallMode } from "$lib/features/skills/domain/skillDomain.js";
+  import { allStatuses, entryMode, hasDuplicateSources, normalizeSkillStatus, parseOperationPreview, statusToInstallMode } from "$lib/features/skills/domain/skillDomain.js";
   import { translationTargetFor } from "$lib/features/skills/domain/translationTarget.js";
-  import { clientLabelsForPaths, detectedTools, limitedSkillClients, managedTools, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
+  import { clientLabelsForPaths, detectedPlaces, limitedSkillClients, managedPlaces, tools, getToolName, pathIsInsideDirectory, listCapabilityProjections, projectionAllowsAction, hasProjectionAction } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import { buildFileWorkspaceSearchGroups } from "$lib/shared/utils/fileWorkspaceSearch.js";
   import { holdUnsavedChanges } from "$lib/shared/unsavedChanges.js";
@@ -260,13 +260,18 @@
 
   /** @param {string} toolId */
   function getDetectedTool(toolId) {
-    return $detectedTools.find((item) => item.id === toolId);
+    return $detectedPlaces.find((item) => item.id === toolId);
+  }
+
+  /** A member whose folder is really that of another one is only changed there. @param {any} tool @param {string} action */
+  function canChange(tool, action) {
+    return !tool?.linked && hasProjectionAction(tool, "skills", action);
   }
 
   /** @param {string} toolId @param {string} action */
   function canUseSkillActionForTool(toolId, action) {
     const tool = getDetectedTool(toolId);
-    return hasProjectionAction(tool, "skills", action);
+    return canChange(tool, action);
   }
 
   /** @param {string} toolId */
@@ -305,10 +310,10 @@
   function getSkillActionStateForTool(toolId) {
     const tool = getDetectedTool(toolId);
     return {
-      canInstallSkill: hasProjectionAction(tool, "skills", "install"),
-      canCopySkill: hasProjectionAction(tool, "skills", "copy"),
-      canDeleteSkill: hasProjectionAction(tool, "skills", "delete"),
-      canSaveSkill: hasProjectionAction(tool, "skills", "save") || hasProjectionAction(tool, "skills", "edit"),
+      canInstallSkill: canChange(tool, "install"),
+      canCopySkill: canChange(tool, "copy"),
+      canDeleteSkill: canChange(tool, "delete"),
+      canSaveSkill: canChange(tool, "save") || canChange(tool, "edit"),
     };
   }
 
@@ -320,13 +325,13 @@
 
   /** @param {string} toolId */
   function canEditToolSkillForTool(toolId) {
-    const tool = $detectedTools.find((item) => item.id === toolId);
+    const tool = $detectedPlaces.find((item) => item.id === toolId);
     return canSaveSkillForTool(tool?.id || toolId);
   }
 
   /** @param {string} toolId */
   function canRenameSkillSourceForTool(toolId) {
-    const resolvedToolId = $detectedTools.find((item) => item.id === toolId)?.id || toolId;
+    const resolvedToolId = $detectedPlaces.find((item) => item.id === toolId)?.id || toolId;
     return canSaveSkillForTool(resolvedToolId)
       || (canInstallSkillForTool(resolvedToolId) && canDeleteSkillForTool(resolvedToolId));
   }
@@ -401,7 +406,7 @@
       && pathIsInsideDirectory(source.path, cap.source_path)
     ))) return false;
     const tool = getDetectedTool(source.tool_id);
-    return listCapabilityProjections(tool, "skills").some(projection => {
+    return !tool?.linked && listCapabilityProjections(tool, "skills").some(projection => {
       const root = projection.evidence?.source_path;
       return root && pathIsInsideDirectory(source.path, root) && projectionAllowsAction(projection, "uninstall");
     });
@@ -463,11 +468,11 @@
 
   /** @param {any} skillEntry */
   function getRawToolStatuses(skillEntry) {
-    return filterStatusesForManagedTools(fetchedToolStatuses || skillEntry?.tool_statuses || skillEntry?.toolStatuses || []);
+    return filterStatusesForManagedTools(fetchedToolStatuses || allStatuses(skillEntry));
   }
 
   function currentManagedToolIdSet() {
-    return new Set($managedTools.map((/** @type {any} */ tool) => String(tool.id)));
+    return new Set($managedPlaces.map((/** @type {any} */ tool) => String(tool.id)));
   }
 
   /** @param {any[]} statuses */
@@ -524,13 +529,13 @@
     const paths = normalizeSourceEntries(status)
       .filter((source) => contentPathOriginForSource(source) === "tool" && isSkillStatusInstalledLike(normalizeSkillStatus(source.status)))
       .map((source) => source.path);
-    return [id, clientLabelsForPaths($tools.find((tool) => tool.id === id), "skill", paths)];
+    return [id, clientLabelsForPaths($detectedPlaces.find((tool) => tool.id === id), "skill", paths)];
   })));
 
   /** @param {any} source */
   function sourceLabel(source) {
     if (source?.pathOrigin === "generic") return $t("skills.viewer.source_shared");
-    const name = source?.tool_name || getToolName(source?.tool_id, $tools) || source?.tool_id || $t("skills.viewer.source_diff_unknown");
+    const name = source?.tool_name || getToolName(source?.tool_id, $detectedPlaces) || source?.tool_id || $t("skills.viewer.source_diff_unknown");
     const client = copyClients.get(source?.tool_id)?.get(source?.path);
     return [name, client].filter(Boolean).join(" · ");
   }
@@ -670,6 +675,7 @@
   function getInstallUnavailableReason(status, sharedInstallPath, hasCopyAction = false) {
     if (!status || status.status === "installed") return "";
     if (status.cleanupRequired || status.rawStatus === "brokenSymlink") return "";
+    if (getDetectedTool(status.tool_id)?.linked) return $t("skills.viewer.member_linked");
     if (!hasContentSources) return $t("skills.viewer.install_unavailable_no_source");
     if (hasCopyAction) return "";
     if (!sharedInstallPath) return $t("skills.viewer.install_unavailable_no_shared_source");
@@ -682,9 +688,9 @@
 
   let toolStatuses = $derived.by(() => {
     if (!skill) return [];
-    const displayedTools = $managedTools.filter((tool) => tool.detected);
+    const displayedTools = $managedPlaces.filter((tool) => tool.detected);
     const displayedToolIds = new Set(displayedTools.map((tool) => tool.id));
-    const inventoryStatuses = filterStatusesForManagedTools(fetchedToolStatuses || skill.tool_statuses || skill.toolStatuses);
+    const inventoryStatuses = filterStatusesForManagedTools(fetchedToolStatuses || allStatuses(skill));
     if (Array.isArray(inventoryStatuses) && inventoryStatuses.length > 0) {
       const mappedByToolId = new Map();
       for (const ts of inventoryStatuses) {
@@ -1140,8 +1146,8 @@
         const liveIdentity = `${skill?.name || ""}::${skill?.path || ""}`;
         if (liveIdentity !== requestIdentity) return;
         const entry = inv?.skills?.find((/** @type {any} */ item) => item.name === skillName);
-        const statuses = entry?.toolStatuses || entry?.tool_statuses;
-        if (Array.isArray(statuses)) fetchedToolStatuses = filterStatusesForManagedTools(statuses);
+        const statuses = entry && allStatuses(entry);
+        if (statuses) fetchedToolStatuses = filterStatusesForManagedTools(statuses);
       }).catch(() => {});
     }
   });
@@ -1548,8 +1554,8 @@
       const entry = options.force
         ? await scanSkillInventoryEntry(skill.name)
         : (await getSkillInventory())?.skills?.find((/** @type {any} */ item) => item.name === skill.name);
-      const statuses = entry?.toolStatuses || entry?.tool_statuses;
-      if (Array.isArray(statuses)) {
+      if (Array.isArray(entry?.toolStatuses || entry?.tool_statuses)) {
+        const statuses = allStatuses(entry);
         const filteredStatuses = filterStatusesForManagedTools(statuses);
         fetchedToolStatuses = filteredStatuses;
         if (entry.sharedSources && skill?.name === entry.name) skill.sharedSources = entry.sharedSources;
@@ -1571,7 +1577,7 @@
     const entry = await fetchLatestSkillEntry(options);
     const statuses = entry?.toolStatuses || entry?.tool_statuses;
     if (Array.isArray(statuses)) return filterStatusesForManagedTools(statuses);
-    return filterStatusesForManagedTools(fetchedToolStatuses || skill?.tool_statuses || skill?.toolStatuses || []);
+    return filterStatusesForManagedTools(fetchedToolStatuses || allStatuses(skill));
   }
 
   /** @param {number} value */
@@ -1608,7 +1614,7 @@
         candidates.push({
           key: sourceKey(source),
           tool_id: toolId,
-          tool_name: source.tool_name || ts.tool_name || ts.toolName || getToolName(toolId, $tools) || toolId,
+          tool_name: source.tool_name || ts.tool_name || ts.toolName || getToolName(toolId, $detectedPlaces) || toolId,
           path: source.path,
           sourceKind: "tool",
           versionLabel: formatLocalDateTime(source.updatedAt || ts.updated_at || ts.updatedAt)
@@ -1720,12 +1726,13 @@
   /**
    * @param {string} toolId
    * @param {{ action?: string, path?: string } | null} sourceContext
+   * @param {string | undefined} target
    */
-  async function executeInstallForContext(toolId, sourceContext) {
+  async function executeInstallForContext(toolId, sourceContext, target) {
     if (sourceContext?.action === "copy_tool") {
-      return await executeCopySkillToTool(skill.name, toolId, sourceContext.path || "");
+      return await executeCopySkillToTool(skill.name, toolId, sourceContext.path || "", target);
     }
-    return await executeInstall(skill.name, toolId, "symlink", sourceContext?.path || null);
+    return await executeInstall(skill.name, toolId, "symlink", sourceContext?.path || null, target);
   }
 
   /**
@@ -1739,6 +1746,13 @@
     const sourceLine = $t(`skills.viewer.${kind}`, { source, path });
     normalized.message = normalized.message ? `${sourceLine}\n${normalized.message}` : sourceLine;
     return normalized;
+  }
+
+  /** OpenClaw can be set to let a member use certain Skills only. @param {any} preview @param {string} toolId */
+  function withAllowedNote(preview, toolId) {
+    const only = getDetectedTool(toolId)?.onlySkills;
+    if (only && !only.includes(skill.name)) preview.message = `${preview.message}\n${$t("skills.viewer.not_allowed")}`;
+    return preview;
   }
 
   async function refreshToolStatuses() {
@@ -1794,7 +1808,7 @@
     loadingInstall = true;
     installMsg = "";
     try {
-      const tool = $detectedTools.find((item) => item.id === toolId);
+      const tool = $detectedPlaces.find((item) => item.id === toolId);
       if (!tool?.skills_dir) return;
       const sourceContext = resolveInstallSourceContext();
       if (!sourceContext) return;
@@ -1811,7 +1825,7 @@
         installMsgType = "err";
         return;
       }
-      const normalized = withSourceMessage(preview, "install_preview_source", sourceContext.sourceTool, sourceContext.path);
+      const normalized = withAllowedNote(withSourceMessage(preview, "install_preview_source", sourceContext.sourceTool, sourceContext.path), toolId);
       if (!previewHasExecutableChanges(normalized)) {
         installMsg = $t("skills.viewer.preview_failed");
         installMsgType = "err";
@@ -1823,12 +1837,12 @@
         { confirmLabel: $t("skills.ui.add") }
       );
       if (!confirmed) return;
-      await executeInstallForContext(toolId, sourceContext);
+      await executeInstallForContext(toolId, sourceContext, preview.changes?.[0]?.path);
       await refreshDetailAfterSourceWrite(null);
       installMsg = $t("skills.viewer.install_ok", { tool: tool.name });
       installMsgType = "ok";
     } catch (e) {
-      installMsg = $t("skills.viewer.install_fail", { err: String(e) });
+      installMsg = $t("skills.viewer.install_fail", { err: operationError(e) });
       installMsgType = "err";
     } finally {
       loadingInstall = false;
@@ -1839,6 +1853,7 @@
   function operationError(error) {
     const text = String(error);
     const prefix = "trash_failed: ";
+    if (["member_gone", "member_linked", "target_changed"].includes(text)) return $t(`skills.viewer.${text}`);
     return text.startsWith(prefix) ? $t("skills.ui.trash_failed", { err: text.slice(prefix.length) }) : text;
   }
 
@@ -1929,8 +1944,8 @@
       if (!preview || !previewHasExecutableChanges(preview)) throw new Error("preview_unavailable");
       previewCompleted = true;
       const confirmed = await confirmOperation(
-        $t("skills.viewer.add_dialog_title", { tool: getToolName(targetToolId, $tools) || targetToolId }),
-        withSourceMessage(preview, "copy_preview_source", sourceToolName, sourcePath),
+        $t("skills.viewer.add_dialog_title", { tool: getToolName(targetToolId, $detectedPlaces) || targetToolId }),
+        withAllowedNote(withSourceMessage(preview, "copy_preview_source", sourceToolName, sourcePath), targetToolId),
         { confirmLabel: $t("skills.ui.add") }
       );
       if (!confirmed) {
@@ -1939,19 +1954,19 @@
       }
       markModulePerformance(run, "confirmation-accepted");
       await trackModulePerformanceRequest(run, "copy-execute", () =>
-        executeCopySkillToTool(skill.name, targetToolId, sourcePath)
+        executeCopySkillToTool(skill.name, targetToolId, sourcePath, preview.changes?.[0]?.path)
       );
       await refreshDetailAfterSourceWrite(run);
       finishSkillDetailOperationRun(run, "success", "operation-complete");
       installMsg = $t("skills.viewer.copy_from_tool_ok", {
         source: sourceToolName || "",
-        target: getToolName(targetToolId, $tools) || targetToolId,
+        target: getToolName(targetToolId, $detectedPlaces) || targetToolId,
       });
       installMsgType = "ok";
     } catch (e) {
       finishSkillDetailOperationRun(run, "failed", "operation-failed");
       installMsg = previewCompleted
-        ? $t("skills.viewer.copy_from_tool_fail", { err: String(e) })
+        ? $t("skills.viewer.copy_from_tool_fail", { err: operationError(e) })
         : $t("skills.viewer.preview_failed");
       installMsgType = "err";
     } finally {
@@ -1971,7 +1986,7 @@
       await handleCopyFromTool(targetToolId, sourceContext.path, sourceContext.sourceTool, run);
     } catch (e) {
       finishSkillDetailOperationRun(run, "failed", "operation-failed");
-      installMsg = $t("skills.viewer.copy_from_tool_fail", { err: String(e) });
+      installMsg = $t("skills.viewer.copy_from_tool_fail", { err: operationError(e) });
       installMsgType = "err";
     }
   }
@@ -2011,7 +2026,7 @@
       installMsgType = "ok";
     } catch (e) {
       installMsg = previewCompleted
-        ? $t("skills.viewer.rename_source_fail", { err: String(e) })
+        ? $t("skills.viewer.rename_source_fail", { err: operationError(e) })
         : $t("skills.viewer.preview_failed");
       installMsgType = "err";
     } finally {

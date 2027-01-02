@@ -40,6 +40,8 @@ modus mcp add --featured context7 --agent codex
 
 规则、技能、MCP、插件、Hooks 和配置文件都可以这样修改。Modus 会备份它改动的文件，删除的技能会移到废纸篓。
 
+Hermes 的 profile 和 OpenClaw 的 Agent 可以单独指定，例如 `--agent hermes-agent:coder` 或 `--agent openclaw:main`。`modus agent list` 会列出名称。`all` 不会改动它们，已经加入全局规则同步的除外。
+
 ## 密钥
 
 命令会留在终端历史和你与智能体的对话里，所以 Modus 不接受直接写在命令中的密钥。请把密钥放进环境变量，在命令里写变量名：

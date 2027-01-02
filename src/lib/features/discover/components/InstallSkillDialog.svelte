@@ -3,7 +3,8 @@
   import { onMount } from "svelte";
   import PrimaryState from "$lib/shared/components/PrimaryState.svelte";
   import { invalidateSkillInventory, listSkillFiles, readSkillFile, SkillCompare } from "$lib/features/skills/index.js";
-  import { tools } from "$lib/features/tools/index.js";
+  import { detectedPlaces, tools } from "$lib/features/tools/index.js";
+  import ToolIcon from "$lib/shared/components/ToolIcon.svelte";
   import { t } from "$lib/shared/i18n/index.js";
   import { formatPath } from "$lib/shared/utils/utils.js";
   import Notice from "./Notice.svelte";
@@ -36,22 +37,43 @@
 
   let sharedPlace = $derived(detail?.places.find((/** @type {any} */ place) => place.id === "generic"));
   let agentPlaces = $derived((detail?.places || []).filter((/** @type {any} */ place) => place.id !== "generic"));
+  /** An agent with members comes before them as a heading. */
+  let groups = $derived.by(() => {
+    const found = new Map();
+    const known = new Map($detectedPlaces.map((place, index) => [place.id, { ...place, index }]));
+    for (const place of agentPlaces) {
+      const at = known.get(place.id);
+      const agentId = at?.agentId || place.id;
+      if (!found.has(agentId)) found.set(agentId, []);
+      found.get(agentId).push({ ...place, member: at?.member || "", onlySkills: at?.onlySkills, index: at?.index ?? 0 });
+    }
+    return [...found].map(([agentId, places]) => ({
+      agentId, members: places.some((/** @type {any} */ place) => place.member),
+      places: places.sort((/** @type {any} */ a, /** @type {any} */ b) => a.index - b.index),
+    }));
+  });
   let targets = $derived((shared ? [sharedPlace] : agentPlaces.filter((/** @type {any} */ place) => picked.includes(place.root)))
     .filter((/** @type {any} */ place) => place && !place.existing.length));
   let added = $derived(outcome.filter((item) => item.path));
   let failed = $derived(outcome.filter((item) => item.error));
-  let agentNames = $derived(new Set(agentPlaces.map((/** @type {any} */ place) => place.id)));
-  let nonReaders = $derived([...agentNames].filter((id) => !detail.shared_readers.includes(id)).map(name));
+  let agentNames = $derived(new Set(groups.map((group) => group.agentId)));
+  let nonReaders = $derived([...agentNames].filter((id) => !detail.shared_readers.includes(id)).map((id) => $tools.find((tool) => tool.id === id)?.name || id));
 
   /** @param {string} id */
   function name(id) {
-    return id === "generic" ? $t("discover.shared") : $tools.find((/** @type {any} */ tool) => tool.id === id)?.name || id;
+    return id === "generic" ? $t("discover.shared") : $detectedPlaces.find((place) => place.id === id)?.name || id;
   }
 
   /** @param {any} place */
   function placeLabel(place) {
     const several = agentPlaces.filter((/** @type {any} */ other) => other.id === place.id).length > 1;
-    return several ? `${name(place.id)} · ${formatPath(place.root)}` : name(place.id);
+    const label = place.member || name(place.id);
+    return several ? `${label} · ${formatPath(place.root)}` : label;
+  }
+
+  /** OpenClaw can be set to use certain Skills only. @param {any} place */
+  function placeHint(place) {
+    return place.onlySkills && !place.onlySkills.includes(opened?.skill.name) ? $t("skills.viewer.not_allowed") : "";
   }
 
   /** @param {any} place */
@@ -137,8 +159,13 @@
           <span class="body"><span>{$t("discover.agents")}</span><span class="muted">{$t("discover.agents_hint")}</span></span>
         </label>
         {#if !shared}
-          {#each agentPlaces as place (`${place.id}:${place.root}`)}
-            <TargetOption toolId={place.id} name={placeLabel(place)} value={place.root} bind:group={picked} busy={adding} taken={place.existing.length > 0} tag={placeState(place)} nested />
+          {#each groups as group (group.agentId)}
+            {#if group.members}
+              <div class="agent"><ToolIcon toolId={group.agentId} size={16} />{$tools.find((tool) => tool.id === group.agentId)?.name || group.agentId}</div>
+            {/if}
+            {#each group.places as place (`${place.id}:${place.root}`)}
+              <TargetOption toolId={place.id} name={placeLabel(place)} label={place.member ? name(place.id) : undefined} value={place.root} bind:group={picked} busy={adding} taken={place.existing.length > 0} tag={placeState(place)} hint={placeHint(place)} nested inside={group.members} />
+            {/each}
           {/each}
         {/if}
       {/if}
@@ -186,6 +213,7 @@
   .option:hover { background: var(--bg-hover); }
   .option input[type="radio"] { flex: none; margin: 0; accent-color: var(--accent); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+  .agent { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 6px 14px 0 38px; font-size: 13px; }
   .muted { font-size: 12px; color: var(--color-text-muted); }
   .tag { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--bg-subtle); color: var(--color-text-muted); font-size: 11px; white-space: nowrap; }
   /* The copy on this Mac opens before this appears. */

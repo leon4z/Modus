@@ -55,6 +55,8 @@ pub enum Reason {
     ScriptNotExecutable,
     SameHook,
     PluginOff,
+    /// The settings of the agent name the Skills this member may use, and this is none of them.
+    NotAllowed,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -14,6 +14,11 @@ The stable edition is `modus` and the Preview edition is `modus-preview`. Each h
 Agents have ids such as `claude-code` or `codex`. `--agent` takes one, several with commas, or `all` for every
 enabled agent. Commands that change something never guess the agent.
 
+Hermes Agent profiles and OpenClaw agents have files of their own. `--agent` takes them as `hermes-agent:coder` or
+`openclaw:main`, and `modus agent list` names them. `hermes-agent` alone is its default profile, `openclaw` alone is
+what all its agents share. Commands that change something leave the others out of `all`. OpenClaw agents share their MCP
+servers, plugins and configuration, so use `openclaw` there.
+
 ## How changes work
 
 1. Run the command. It changes nothing. It shows each file it would touch, and a code.
@@ -42,6 +47,8 @@ There is one global rule. Modus writes it into a marked section of the rule file
     modus rule diff                               what agents do not have yet
     modus rule sync --agent all                   write it to their files
     modus rule leave --agent codex --remove-text  stop, and take the text out
+
+Members get the global rule only after `modus rule join --agent hermes-agent:coder`. From then on, `all` updates them too.
 
 `modus rule list` shows the files of each agent. `rule show PATH`, `rule write`, `rule create`, `rule copy`,
 `rule rename` and `rule delete` work on one of them.

@@ -111,10 +111,27 @@ pub struct ManagedRulesSummary {
     pub affected_tool_ids: Vec<String>,
 }
 
+/// A member that can get the global rule besides its agent.
+#[derive(Debug, Clone, Serialize)]
+pub struct MemberRuleState {
+    pub tool_id: String,
+    pub agent: String,
+    pub name: String,
+    pub target_path: String,
+    pub chosen: bool,
+    /// Its file is the one the agent writes to, so there is nothing to choose.
+    pub with_agent: bool,
+    /// Why Modus cannot write its file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obstacle: Option<&'static str>,
+    pub has_managed_block: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ManagedRulesState {
     pub rule_sets: Vec<ManagedRuleSetState>,
     pub targets: Vec<ManagedRuleTargetState>,
+    pub members: Vec<MemberRuleState>,
     pub summary: ManagedRulesSummary,
 }
 

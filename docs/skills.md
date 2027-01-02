@@ -65,6 +65,16 @@ Click **Add** beside the tool in **Manage**. If both ways of adding are availabl
 
 Use **Copy to shared folder** to keep the original tool folder and create a separate shared copy. You can compare the two at any time. Editing one copy leaves the other unchanged.
 
+## Members of Hermes Agent and OpenClaw
+
+Hermes Agent can have several profiles and OpenClaw several agents, each with Skills of its own. Modus lists them as members of the agent.
+
+- On the Skills page, under **Agents**, choose a member from the menu next to the agents.
+- Under **Manage**, each member has its own row. Adding, uninstalling and deleting affect that member only.
+- When you install from Discover, choose one or more members. **All members** of OpenClaw is the folder they share.
+
+If OpenClaw is set to let a member use certain Skills only, Modus tells you when you install. It does not change that setting.
+
 ## File Safety
 
 Skill operations can affect folders, links, and multiple local sources. Modus should show a confirmation preview for file-changing operations such as install, copy, uninstall, and delete.

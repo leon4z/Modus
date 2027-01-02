@@ -1,5 +1,6 @@
 import { writable, derived, get } from "svelte/store";
 import { listTools } from "$lib/features/tools/api/tools.js";
+import { t } from "$lib/shared/i18n/index.js";
 
 /**
  * @typedef {{id: string, detected: boolean, [key: string]: any}} Tool
@@ -61,6 +62,82 @@ export const managedTools = derived(
     return sortToolsByDisplayName($detected.filter((/** @type {Tool} */ t) => managed.has(t.id)));
   }
 );
+
+/**
+ * Agents, each followed by its members as if they were agents of their own. Where there are members,
+ * the row of the agent says what it stands for: its default member, or what all of them share.
+ * `agentId` is the agent a row belongs to and `member` what it is called inside that agent.
+ * @param {Tool[]} list @param {(key: string) => string} translate
+ * @returns {(Tool & { agentId: string, member: string, onlySkills?: string[] })[]}
+ */
+export function withMembers(list, translate) {
+  return list.flatMap((agent) => {
+    if (!agent.members?.length) return [{ ...agent, agentId: agent.id, member: "" }];
+    const isMember = agent.members.some((/** @type {any} */ member) => member.is_agent);
+    const own = translate(isMember ? "tools.member.default" : "tools.member.all");
+    return [
+      { ...agent, agentId: agent.id, member: own, name: `${agent.name} · ${own}` },
+      ...agent.members.filter((/** @type {any} */ member) => member.tool)
+        .map((/** @type {any} */ member) => ({ ...member.tool, agentId: agent.id, member: member.name, linked: member.linked, onlySkills: member.only_skills })),
+    ];
+  });
+}
+
+/** Every place that can have Skills of its own. */
+export const detectedPlaces = derived([detectedTools, t], ([$detected, $t]) => withMembers($detected, $t));
+export const managedPlaces = derived([managedTools, t], ([$managed, $t]) => withMembers($managed, $t));
+
+/**
+ * Every place with MCP servers and plugins of its own. Members that have them in common are left to their agent.
+ * @param {Tool[]} list @param {(key: string) => string} translate
+ */
+export function withOwnSettings(list, translate) {
+  return list.flatMap((agent) => {
+    const own = (agent.members || []).some((/** @type {any} */ member) => member.own_settings);
+    return withMembers([own ? agent : { ...agent, members: [] }], translate);
+  });
+}
+
+export const detectedSettingsPlaces = derived([detectedTools, t], ([$detected, $t]) => withOwnSettings($detected, $t));
+export const managedSettingsPlaces = derived([managedTools, t], ([$managed, $t]) => withOwnSettings($managed, $t));
+
+/** The agent an address such as `hermes-agent:coder` belongs to. An agent id stays as it is. @param {string} address */
+export function agentOf(address) {
+  return String(address || "").split(":")[0];
+}
+
+/** The member an address names, or nothing for the agent itself. @param {any[]} list @param {string} address */
+export function findMember(list, address) {
+  const agent = list.find((tool) => tool.id === agentOf(address));
+  return agent?.members?.find((/** @type {any} */ member) => member.address === address && member.address !== agent.id) || null;
+}
+
+/** "Hermes Agent · coder", or the name of the agent. @param {any[]} list @param {string} address */
+export function placeName(list, address) {
+  const agent = list.find((tool) => tool.id === agentOf(address));
+  const member = findMember(list, address);
+  return member ? `${agent.name} · ${member.name}` : agent?.name || address;
+}
+
+/** Makes an agent the current one, and the member too when the address names one. @param {string} address */
+export function selectPlace(address) {
+  const agent = agentOf(address);
+  activeToolId.set(agent);
+  if (agent !== address || get(tools).find((tool) => tool.id === agent)?.members?.some((/** @type {any} */ member) => member.address === agent)) {
+    chosenMembers.update((chosen) => ({ ...chosen, [agent]: address }));
+  }
+}
+
+/** What was chosen for each agent, until Modus quits. @type {import("svelte/store").Writable<Record<string, string>>} */
+export const chosenMembers = writable({});
+
+/** The address of the member to show, or the agent itself without members. @param {any} agent @param {Record<string, string>} chosen */
+export function shownMember(agent, chosen) {
+  const members = agent?.members || [];
+  const member = members.find((/** @type {any} */ one) => one.address === chosen[agent.id])
+    || members.find((/** @type {any} */ one) => one.is_default) || members[0];
+  return member?.address || agent?.id || "";
+}
 
 export async function loadTools() {
   const previousActiveToolId = get(activeToolId);

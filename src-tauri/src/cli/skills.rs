@@ -9,6 +9,7 @@ use crate::domains::discover;
 use crate::domains::skills::creation::{self, EntryAction, NewFile};
 use crate::domains::skills::repositories::trash_skill_path;
 use crate::domains::skills::{self, OperationPreview, SkillEntry, SkillSourceEntry, SkillStatus};
+use crate::platform::tool_adapters::members::split_member;
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -199,6 +200,11 @@ impl Place {
         matches!(self.kind, "link" | "broken link")
     }
 
+    /// Only members with an address of their own have it here.
+    fn of_members(&self) -> bool {
+        !self.shared && !self.agents.is_empty() && self.agents.iter().all(|agent| split_member(agent).1.is_some())
+    }
+
     fn json(&self) -> Value {
         json!({
             "path": self.path, "shared": self.shared, "kind": self.kind, "agents": self.agents,
@@ -251,7 +257,19 @@ pub(super) fn same_as_plugin(entries: &[SkillEntry], agent: &str, from: &FromPlu
     found
 }
 
+/// Where the agents have it. Members with an address of their own are left out, so that a command
+/// which does not name one cannot change their files.
 fn places(entry: &SkillEntry) -> Vec<Place> {
+    places_of(entry, &entry.tool_statuses)
+}
+
+/// The same, with the members as well.
+fn all_places(entry: &SkillEntry) -> Vec<Place> {
+    let everyone: Vec<_> = entry.tool_statuses.iter().chain(&entry.member_statuses).cloned().collect();
+    places_of(entry, &everyone)
+}
+
+fn places_of(entry: &SkillEntry, tools: &[skills::ToolSkillStatus]) -> Vec<Place> {
     let mut found: Vec<Place> = Vec::new();
     let mut add = |agent: Option<&str>, source: &SkillSourceEntry| {
         if source.path.is_empty() || matches!(source.status, SkillStatus::NoVariant | SkillStatus::VariantNotInstalled) {
@@ -282,7 +300,7 @@ fn places(entry: &SkillEntry) -> Vec<Place> {
     for source in &entry.shared_sources {
         add(None, source);
     }
-    for tool in &entry.tool_statuses {
+    for tool in tools {
         for source in &tool.sources {
             add(Some(&tool.tool_id), source);
         }
@@ -309,8 +327,13 @@ fn find(context: &Context, name: &str) -> Result<(SkillEntry, Vec<Place>), Failu
     let entry = entries.into_iter().find(|entry| entry.name == name).ok_or_else(|| {
         Failure::usage("unknown_skill", format!("There is no Skill `{name}`. See `modus skill list`."))
     })?;
-    let places = places(&entry);
+    let places = all_places(&entry);
     Ok((entry, places))
+}
+
+/// The members that have it in a place of their own.
+fn owners(places: &[Place]) -> Vec<String> {
+    places.iter().filter(|place| place.of_members()).flat_map(|place| place.agents.clone()).collect()
 }
 
 /// The real folder that was asked for, never a link to it.
@@ -321,7 +344,7 @@ fn choose(places: &[Place], from: &From, wanted: impl Fn(&Place) -> bool) -> Res
         real().find(|real| real.path.canonicalize().is_ok_and(|path| path == to)).cloned()
     };
     let asked = |place: &&Place| match from.from.as_deref() {
-        None => true,
+        None => !place.of_members(),
         Some("shared") => place.shared,
         Some(from) => place.agents.iter().any(|agent| agent == from) || place.path == absolute(from),
     };
@@ -332,12 +355,25 @@ fn choose(places: &[Place], from: &From, wanted: impl Fn(&Place) -> bool) -> Res
     }
     match &found[..] {
         [one] => Ok(one.clone()),
+        [] if from.from.is_none() && places.iter().any(Place::of_members) => Err(Failure::usage(
+            "no_such_copy",
+            format!("Only members of an agent have this Skill. Choose one with --from: {}", owners(places).join(", ")),
+        )),
         [] => Err(Failure::usage("no_such_copy", "There is no such copy that this can be done with. See `modus skill show`.")),
         several => {
             let paths: Vec<_> = several.iter().map(|place| place.path.display().to_string()).collect();
             Err(Failure::usage("which_copy", format!("There are several copies. Choose one with --from: {}", paths.join(", "))))
         }
     }
+}
+
+/// The copy to change. A member whose folder is that of others is only changed there.
+fn choose_to_change(context: &Context, places: &[Place], from: &From, wanted: impl Fn(&Place) -> bool) -> Result<Place, Failure> {
+    let linked = |address: &str| context.registry().members().iter().any(|member| member.linked && member.address == address);
+    if from.from.as_deref().is_some_and(linked) {
+        return Err("member_linked".into());
+    }
+    choose(places, from, wanted)
 }
 
 /// What the domain would do, or why it does not.
@@ -354,11 +390,11 @@ fn target(preview: &OperationPreview) -> String {
 }
 
 fn list(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
-    let agents: Vec<String> = context.agents(asked)?.into_iter().map(|tool| tool.id).collect();
+    let agents: Vec<String> = context.agents_or_members(asked)?.into_iter().map(|tool| tool.id).collect();
     let notes = skills::get_all_skill_notes();
     let (mut found, mut rows) = (Vec::new(), Vec::new());
     for entry in skills::scan_skill_inventory_domain(&context.registry())?.skills {
-        let places = places(&entry);
+        let places = all_places(&entry);
         let mut has: Vec<&str> = Vec::new();
         for agent in places.iter().flat_map(|place| &place.agents) {
             if !has.contains(&agent.as_str()) {
@@ -559,12 +595,20 @@ fn preview(address: &str, name: Option<&str>, file: Option<&str>) -> Result<Repl
     Ok(Reply::new(json, text))
 }
 
+/// OpenClaw can be set to let an agent use certain Skills only.
+fn note_if_not_allowed(context: &Context, id: &str, name: &str, plan: &mut Plan) {
+    let only = context.registry().members().into_iter().find(|member| member.address == id).and_then(|member| member.only_skills);
+    if only.is_some_and(|only| !only.iter().any(|known| known == name)) {
+        plan.note(format!("{id} only uses the Skills its settings name, and {name} is not one of them. Modus does not change that list."));
+    }
+}
+
 /// The folders to write to, one for each place that was asked for.
 fn destinations(context: &Context, name: &str, to: &To, plan: &mut Plan, same: impl Fn(&Path) -> bool) -> Result<Vec<(String, PathBuf)>, Failure> {
     if !to.shared && to.agents.is_empty() {
         return Err(Failure::usage("no_agent", "Say where: --shared for the folder many agents read, or --agent ID."));
     }
-    let mut asked: Vec<String> = if to.agents.is_empty() { vec![] } else { context.agents(&to.agents)?.into_iter().map(|tool| tool.id).collect() };
+    let mut asked: Vec<String> = if to.agents.is_empty() { vec![] } else { context.chosen_members(&to.agents)?.into_iter().map(|tool| tool.id).collect() };
     if to.shared {
         asked.insert(0, SHARED.into());
     }
@@ -574,6 +618,7 @@ fn destinations(context: &Context, name: &str, to: &To, plan: &mut Plan, same: i
     }
     let mut found = Vec::new();
     for id in asked {
+        note_if_not_allowed(context, &id, name, plan);
         let label = if id == SHARED { "The shared folder" } else { &id };
         let Some(place) = places.iter().find(|place| place.id == id) else {
             if to.agents.all() {
@@ -619,7 +664,7 @@ fn install(context: &Context, address: &str, name: Option<&str>, to: &To) -> Res
             let detail = hint(&format!("{} files. Read them with `modus skill preview {address} --skill {}`", skill.files.len(), skill.name));
             plan.step("create", root.join(&skill.name).display().to_string(), &agents_of(&id), detail, move || {
                 let files: Vec<NewFile> = skill.files.iter().map(|(path, file)| NewFile { path, data: &file.data, runs: file.runs }).collect();
-                creation::add(&context.registry(), &id, &root, &skill.name, &files).map(|_| None)
+                context.on(&id, |registry, agent| creation::add(registry, agent, &root, &skill.name, &files)).map(|_| None)
             });
         }
         Ok(plan)
@@ -634,7 +679,7 @@ fn create(context: &Context, name: &str, to: &To, content: &str) -> Result<Reply
         for (id, root) in destinations(context, name, to, &mut plan, |_| false)? {
             let target = root.join(name).join("SKILL.md").display().to_string();
             plan.step("create", target, &agents_of(&id), difference("", content), move || {
-                creation::save(&context.registry(), id, root, name.into(), content.into()).map(|_| None)
+                context.on(&id, |registry, agent| creation::save(registry, agent.into(), root, name.into(), content.into())).map(|_| None)
             });
         }
         Ok(plan)
@@ -660,12 +705,12 @@ fn share(context: &Context, name: &str, from: &From) -> Result<Reply, Failure> {
 }
 
 fn shared_change(context: &Context, name: &str, path: &Path, remove: bool, expected: Option<String>) -> Result<(OperationPreview, String), String> {
-    creation::shared_change(&context.registry(), name.into(), path.into(), remove, expected, &trash_skill_path)
+    context.on_skill(path, |registry| creation::shared_change(registry, name.into(), path.into(), remove, expected, &trash_skill_path))
 }
 
 /// Runs `check` for every agent. With `all`, an agent it does not work for is only mentioned.
 fn for_agents<'a>(context: &Context, asked: &Agents, plan: &mut Plan<'a>, mut check: impl FnMut(&mut Plan<'a>, &str) -> Result<(), Failure>) -> Result<(), Failure> {
-    for tool in context.chosen_agents(asked)? {
+    for tool in context.chosen_members(asked)? {
         match check(plan, &tool.id) {
             Err(failure) if asked.all() => plan.note(format!("{} is left out. {}", tool.id, failure.message)),
             other => other?,
@@ -685,8 +730,9 @@ fn link(context: &Context, name: &str, asked: &Agents) -> Result<Reply, Failure>
                 plan.note(format!("{id} already {how}."));
                 return Ok(());
             }
-            let link = |dry| skills::link_shared_skill_to_tool_domain(&context.registry(), name.into(), id.into(), dry);
+            let link = |dry| context.on(id, |registry, agent| skills::link_shared_skill_to_tool_domain(registry, name.into(), agent.into(), dry));
             let path = target(&allowed(link(true))?);
+            note_if_not_allowed(context, id, name, plan);
             let owner = id.to_string();
             let shared = places.iter().find(|place| place.shared).ok_or("no_such_copy")?;
             plan.seal.add_path(&shared.path)?;
@@ -694,7 +740,7 @@ fn link(context: &Context, name: &str, asked: &Agents) -> Result<Reply, Failure>
             plan.seal.add_path(&shared.path.canonicalize().map_err(|_| Failure::from("unreadable"))?)?;
             let shared = shared.path.display();
             plan.step("link", path, &[id.into()], format!("to {shared}"), move || {
-                skills::link_shared_skill_to_tool_domain(&context.registry(), name.into(), owner, false).map(|_| None)
+                context.on(&owner, |registry, agent| skills::link_shared_skill_to_tool_domain(registry, name.into(), agent.into(), false)).map(|_| None)
             });
             Ok(())
         })?;
@@ -719,10 +765,11 @@ fn copy(context: &Context, name: &str, from: &From, asked: &Agents) -> Result<Re
                 plan.note(format!("{id} already has this copy."));
                 return Ok(());
             }
-            let preview = allowed(skills::copy_skill_to_tool_domain(&context.registry(), name.into(), id.into(), path.clone(), true))?;
+            let preview = allowed(context.on(id, |registry, agent| skills::copy_skill_to_tool_domain(registry, name.into(), agent.into(), path.clone(), true)))?;
+            note_if_not_allowed(context, id, name, plan);
             let (owner, path) = (id.to_string(), path.clone());
             plan.step("create", target(&preview), &[id.into()], format!("copy of {path}"), move || {
-                skills::copy_skill_to_tool_domain(&context.registry(), name.into(), owner, path, false).map(|_| None)
+                context.on(&owner, |registry, agent| skills::copy_skill_to_tool_domain(registry, name.into(), agent.into(), path, false)).map(|_| None)
             });
             Ok(())
         })?;
@@ -733,15 +780,15 @@ fn copy(context: &Context, name: &str, from: &From, asked: &Agents) -> Result<Re
 fn rename(context: &Context, name: &str, new_name: &str, from: &From) -> Result<Reply, Failure> {
     context.change(|| {
         let (_, places) = find(context, name)?;
-        let source = choose(&places, from, |place| !place.shared)?;
+        let source = choose_to_change(context, &places, from, |place| !place.shared)?;
         let path = source.path.to_string_lossy().into_owned();
-        allowed(skills::rename_skill_source_domain(&context.registry(), name.into(), path.clone(), new_name.into(), true))?;
+        allowed(context.on_skill(&source.path, |registry| skills::rename_skill_source_domain(registry, name.into(), path.clone(), new_name.into(), true)))?;
         let mut plan = Plan::new(format!("Rename the Skill {name}"));
         plan.seal.add_path(&source.path)?;
         plan.note("Links other agents have to this folder will break.");
         plan.note("The name inside SKILL.md stays. Change it with `modus skill write-file`.");
         plan.step("rename", path.clone(), &source.agents, format!("to {new_name}"), move || {
-            skills::rename_skill_source_domain(&context.registry(), name.into(), path, new_name.into(), false).map(|_| None)
+            context.on_skill(&source.path, |registry| skills::rename_skill_source_domain(registry, name.into(), path, new_name.into(), false)).map(|_| None)
         });
         Ok(plan)
     })
@@ -752,12 +799,13 @@ fn take<'a>(context: &'a Context, plan: &mut Plan<'a>, name: &'a str, place: &Pl
     let path = place.path.to_string_lossy().into_owned();
     let is_link = place.is_link();
     let act = move |agent: String, path: String, dry: bool| {
-        let registry = context.registry();
-        if is_link {
-            skills::uninstall_skill_v2_domain(&registry, name.into(), agent, Some(path), dry)
-        } else {
-            skills::delete_skill_from_tool_v2_domain(&registry, name.into(), agent, Some(path), dry, &trash_skill_path)
-        }
+        context.on(&agent, |registry, agent| {
+            if is_link {
+                skills::uninstall_skill_v2_domain(registry, name.into(), agent.into(), Some(path), dry)
+            } else {
+                skills::delete_skill_from_tool_v2_domain(registry, name.into(), agent.into(), Some(path), dry, &trash_skill_path)
+            }
+        })
     };
     allowed(act(agent.into(), path.clone(), true))?;
     plan.seal.add_path(&place.path)?;
@@ -779,12 +827,16 @@ fn remove(context: &Context, name: &str, asked: &Agents) -> Result<Reply, Failur
         let (_, places) = find(context, name)?;
         let mut plan = Plan::new(format!("Take the Skill {name} away from agents"));
         let mut taken: Vec<PathBuf> = Vec::new();
-        let chosen: Vec<String> = context.chosen_agents(asked)?.into_iter().map(|tool| tool.id).collect();
+        let chosen: Vec<String> = context.chosen_members(asked)?.into_iter().map(|tool| tool.id).collect();
         for_agents(context, asked, &mut plan, |plan, id| {
             let has: Vec<&Place> = places.iter().filter(|place| place.agents.iter().any(|agent| agent == id)).collect();
             let own: Vec<&&Place> = has.iter().filter(|place| !place.shared).collect();
             match (&own[..], &has[..]) {
-                ([], []) => plan.note(format!("{id} does not have this Skill.")),
+                ([], []) => {
+                    let members: Vec<_> = owners(&places).into_iter().filter(|member| split_member(member).0 == id).collect();
+                    let hint = if members.is_empty() { String::new() } else { format!(" Name a member to take it from: {}.", members.join(", ")) };
+                    plan.note(format!("{id} does not have this Skill.{hint}"));
+                }
                 ([], _) => return Err("direct_shared_reader_without_tool_link".into()),
                 (_, has) if has.iter().any(|place| place.shared) => plan.note(format!("{id} also reads the shared folder, so it still has the Skill from there.")),
                 _ => {}
@@ -810,6 +862,20 @@ fn delete(context: &Context, name: &str) -> Result<Reply, Failure> {
     context.change(|| {
         let (_, places) = find(context, name)?;
         let mut plan = Plan::new(format!("Delete the Skill {name} everywhere"));
+        let (kept, places): (Vec<Place>, Vec<Place>) = places.into_iter().partition(Place::of_members);
+        let (broken, kept): (Vec<Place>, Vec<Place>) = kept.into_iter().partition(|place| {
+            place.is_link() && places.iter().any(|gone| gone.shared && gone.path.canonicalize().ok() == place.path.canonicalize().ok())
+        });
+        if !broken.is_empty() {
+            plan.note(format!("The links of {} will lead nowhere.", owners(&broken).join(", ")));
+        }
+        if !kept.is_empty() {
+            if places.is_empty() {
+                let members = owners(&kept).join(",");
+                return Err(Failure::usage("no_such_copy", format!("Only members of an agent have this Skill. Use `modus skill remove {name} --agent {members}`.")));
+            }
+            plan.note(format!("Stays with {}. Take it away there with `modus skill remove {name} --agent ID`.", owners(&kept).join(", ")));
+        }
         let failed = Rc::new(Cell::new(false));
         let shared: Vec<&Place> = places.iter().filter(|place| place.shared).collect();
         let mut own: Vec<&Place> = places.iter().filter(|place| !place.shared).collect();
@@ -853,7 +919,7 @@ fn delete(context: &Context, name: &str) -> Result<Reply, Failure> {
             return Err("read_only".into());
         }
         let note = skills::get_skill_note(name.into());
-        if !failed.get() && !note.is_empty() {
+        if !failed.get() && kept.is_empty() && !note.is_empty() {
             plan.seal.add(&note);
             plan.step("delete", "your note", &[], "", move || {
                 if failed.get() {
@@ -888,7 +954,9 @@ fn dedupe(context: &Context, name: &str, keep: &str) -> Result<Reply, Failure> {
         for place in places.iter().filter(twin) {
             let act = {
                 let (keep, path) = (keep.to_string_lossy().into_owned(), place.path.to_string_lossy().into_owned());
-                move |dry| skills::cleanup_duplicate_skill_sources_domain(&context.registry(), name.into(), keep.clone(), vec![path.clone()], dry, &trash_skill_path)
+                move |dry| context.on_skill(Path::new(&keep), |registry| {
+                    skills::cleanup_duplicate_skill_sources_domain(registry, name.into(), keep.clone(), vec![path.clone()], dry, &trash_skill_path)
+                })
             };
             allowed(act(true))?;
             plan.seal.add_path(&place.path)?;
@@ -941,14 +1009,14 @@ fn write_file(context: &Context, name: &str, path: &str, from: &From, content: &
     let path = inside(path)?;
     context.change(|| {
         let (_, places) = find(context, name)?;
-        let source = choose(&places, from, |_| true)?;
+        let source = choose_to_change(context, &places, from, |_| true)?;
         let (full, folder) = (source.path.join(&path), source.path.to_string_lossy().into_owned());
         stays_inside(&source.path, &path)?;
         let is_new = full.symlink_metadata().is_err();
         if is_new {
-            creation::check_new_file(&context.registry(), &source.path, &path)?;
+            context.on_skill(&source.path, |registry| creation::check_new_file(registry, &source.path, &path))?;
         } else {
-            skills::writable_skill_file(&context.registry(), &folder, &path)?;
+            context.on_skill(&source.path, |registry| skills::writable_skill_file(registry, &folder, &path))?;
         }
         let before = match is_new {
             false => Some(discover::readable(&std::fs::read(&full).map_err(|_| Failure::from("unreadable"))?)?),
@@ -964,11 +1032,10 @@ fn write_file(context: &Context, name: &str, path: &str, from: &From, content: &
         let detail = difference(before.as_deref().unwrap_or_default(), content);
         let path = path.clone();
         plan.step(if before.is_some() { "change" } else { "create" }, full.display().to_string(), &source.agents, detail, move || {
-            let registry = context.registry();
-            match before {
-                None => creation::add_file(&registry, &source.path, &path, content),
-                Some(before) => skills::write_skill_file_domain(&registry, folder, path, content.into(), before),
-            }
+            context.on_skill(&source.path, |registry| match before {
+                None => creation::add_file(registry, &source.path, &path, content),
+                Some(before) => skills::write_skill_file_domain(registry, folder, path, content.into(), before),
+            })
             .map(|()| None)
         });
         Ok(plan)
@@ -978,7 +1045,7 @@ fn write_file(context: &Context, name: &str, path: &str, from: &From, content: &
 /// A file or folder inside a Skill that can be renamed or deleted.
 fn item(context: &Context, name: &str, path: &str, from: &From) -> Result<(Place, Vec<Place>, PathBuf), Failure> {
     let (_, places) = find(context, name)?;
-    let source = choose(&places, from, |_| true)?;
+    let source = choose_to_change(context, &places, from, |_| true)?;
     let full = source.path.join(path);
     if full.symlink_metadata().is_err() {
         return Err("item_gone".into());
@@ -1004,7 +1071,7 @@ fn rename_file(context: &Context, name: &str, path: &str, new_name: &str, from: 
         plan.seal.add_path(&full)?;
         let path = path.clone();
         plan.step("rename", full.display().to_string(), &source.agents, format!("to {new_name}"), move || {
-            creation::change_entry(&context.registry(), &source.path, &path, EntryAction::Rename(new_name.into())).map(|()| None)
+            context.on_skill(&source.path, |registry| creation::change_entry(registry, &source.path, &path, EntryAction::Rename(new_name.into()))).map(|()| None)
         });
         Ok(plan)
     })
@@ -1019,7 +1086,7 @@ fn delete_file(context: &Context, name: &str, path: &str, from: &From) -> Result
         plan.seal.add_path(&full)?;
         let (path, folder) = (path.clone(), full.is_dir());
         plan.step("delete", full.display().to_string(), &source.agents, "to the Trash", move || {
-            creation::change_entry(&context.registry(), &source.path, &path, EntryAction::Trash { folder }).map(|()| None)
+            context.on_skill(&source.path, |registry| creation::change_entry(registry, &source.path, &path, EntryAction::Trash { folder })).map(|()| None)
         });
         Ok(plan)
     })

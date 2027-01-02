@@ -1,6 +1,6 @@
 // Purpose: Declarative adapters for tools whose first support phase is capability discovery.
 
-use super::{
+use super::{Member,
     command_exists, discover_rule_sources_for_adapter, get_file_modified, AgentFolder, Folders,
     MacAppInventory,
     RuleFormat, RuleSource, ToolAdapter, ToolCapability, ToolCapabilityAccess,
@@ -76,7 +76,11 @@ pub struct DeclaredToolAdapter {
     allow_external_generic_symlink: bool,
     capabilities: Vec<DeclaredCapability>,
     existing_rules: Option<Box<dyn Fn(&Path) -> Vec<ToolCapability> + Send + Sync>>,
+    members: Option<(PathBuf, MembersIn, fn(&Path) -> Box<dyn ToolAdapter>)>,
 }
+
+/// Lists the members below the folder of an agent.
+type MembersIn = fn(&Path) -> Vec<Member>;
 
 impl DeclaredToolAdapter {
     pub fn new(
@@ -106,7 +110,14 @@ impl DeclaredToolAdapter {
             allow_external_generic_symlink: false,
             capabilities,
             existing_rules: None,
+            members: None,
         }
+    }
+
+    /// For agents whose members each have a whole copy of the configuration directory.
+    pub fn with_members(mut self, home: &Path, list: MembersIn, create: fn(&Path) -> Box<dyn ToolAdapter>) -> Self {
+        self.members = Some((home.to_path_buf(), list, create));
+        self
     }
 
     fn cli_detected(&self) -> bool {
@@ -267,6 +278,19 @@ impl ToolAdapter for DeclaredToolAdapter {
 
     fn follow_folders(&mut self, folders: Folders) {
         self.folders = folders;
+    }
+
+    fn members(&self) -> Vec<Member> {
+        self.members.as_ref().map(|(_, list, _)| list(&self.config_dir())).unwrap_or_default()
+    }
+
+    fn for_member(&self, member: &Member) -> Option<Box<dyn ToolAdapter>> {
+        let (home, _, create) = self.members.as_ref()?;
+        let mut adapter = create(home);
+        let moved = (self.config_dir.to_str()?, member.root.to_str()?);
+        adapter.follow_folders(Folders::new(home, [moved]));
+        // A folder that Modus would not accept in Settings must not fall back to the default one.
+        (adapter.config_dir() == member.root).then_some(adapter)
     }
 
     fn primary_config_dir(&self) -> PathBuf {

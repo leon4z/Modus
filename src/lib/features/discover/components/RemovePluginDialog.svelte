@@ -1,6 +1,7 @@
 <script>
   // Purpose: Ask before the agent's own command uninstalls a plugin, then show what came of it.
   import { onMount } from "svelte";
+  import { agentOf } from "$lib/features/tools/index.js";
   import { t } from "$lib/shared/i18n/index.js";
   import Notice from "./Notice.svelte";
   import StepDialog from "./StepDialog.svelte";
@@ -57,8 +58,8 @@
       <Notice>{$t("discover.plugin.not_removed", { agent: agentName })}</Notice>
       <pre>{outcome.output || $t("discover.plugin.no_output")}</pre>
     {:else}
-      <p>{$t("discover.plugin.remove_hint")}{#if KEEPS_DATA.has(agent)}{$t("discover.plugin.remove_keeps")}{/if}</p>
-      {#if REMOVE_CAUTIONS[agent]}<Notice>{$t(REMOVE_CAUTIONS[agent])}</Notice>{/if}
+      <p>{$t("discover.plugin.remove_hint")}{#if KEEPS_DATA.has(agentOf(agent))}{$t("discover.plugin.remove_keeps")}{/if}</p>
+      {#if REMOVE_CAUTIONS[agentOf(agent)]}<Notice>{$t(REMOVE_CAUTIONS[agentOf(agent)])}</Notice>{/if}
     {/if}
     {#if command}
       <h4>{$t("discover.plugin.will_run")}</h4>

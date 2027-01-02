@@ -1,7 +1,7 @@
 // Purpose: Take the user to where one problem can be fixed.
 import { activeSettingsTab, focusedSettingsToolId } from "$lib/features/settings/index.js";
 import { requestedSkill } from "$lib/features/skills/index.js";
-import { activeToolId, activeView, loadTools, pendingSubTab } from "$lib/features/tools/index.js";
+import { activeToolId, activeView, loadTools, pendingSubTab, selectPlace } from "$lib/features/tools/index.js";
 import { locate } from "$lib/shared/utils/spotlight.js";
 
 /** Several versions of one skill, side by side. @param {any} problem */
@@ -31,7 +31,7 @@ export function openProblem(problem) {
     activeView.set("settings");
     void loadTools().catch(() => {});
   } else {
-    activeToolId.set(toolId);
+    selectPlace(toolId);
     /** @type {Record<string, string>} */
     const marks = { hooks: "hook-problem", plugin_missing: "plugin-missing" };
     const mark = marks[problem.kind];

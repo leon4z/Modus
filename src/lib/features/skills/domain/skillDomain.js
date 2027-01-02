@@ -347,14 +347,19 @@ export function sharedEntries(entry) {
     .filter((/** @type {any} */ s) => entryMode(s) === "direct");
 }
 
+/** Of agents and of their members. Only the first are what Modus counts as the agent. @param {any} item */
+export function allStatuses(item) {
+  return [...(item?.tool_statuses || item?.toolStatuses || []), ...(item?.member_statuses || item?.memberStatuses || [])];
+}
+
 /** The skill that owns a folder, or the one with the same name. @param {any[]} items @param {string} path @param {string} name */
 export function findSkill(items, path, name) {
-  return items.find((item) => [...sharedEntries(item), ...(item.tool_statuses || item.toolStatuses || []).flatMap(skillEntries)]
+  return items.find((item) => [...sharedEntries(item), ...allStatuses(item).flatMap(skillEntries)]
     .some((/** @type {any} */ entry) => entry.path === path)) || items.find((item) => item.name === name);
 }
 
-/** @param {any} item @param {string} [toolId] */
-export function skillSummary(item, toolId = "") {
+/** @param {any} item @param {string[]} [places] Only these agents or members. */
+export function skillSummary(item, places = []) {
   const shared = sharedEntries(item);
   const targets = new Set(shared.map(entryTarget));
   for (const entry of shared) targets.add(entry.path);
@@ -377,10 +382,11 @@ export function skillSummary(item, toolId = "") {
     const hash = s.contentHash || s.content_hash;
     if (hash) hashes.add(hash);
   }
-  if (!toolId) shared.forEach(add);
-  for (const status of item.tool_statuses || item.toolStatuses || []) {
-    const id = status.toolId || status.tool_id;
-    if (toolId && id !== toolId) continue;
+  if (!places.length) shared.forEach(add);
+  for (const status of allStatuses(item)) {
+    const place = status.toolId || status.tool_id;
+    if (places.length && !places.includes(place)) continue;
+    const id = place.split(":")[0];
     if (hasDuplicateSources(status)) issue = true;
     for (const s of skillEntries(status)) {
       const mode = entryMode(s);

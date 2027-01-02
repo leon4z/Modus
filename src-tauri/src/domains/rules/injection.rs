@@ -124,6 +124,13 @@ fn render_managed_block(sections: &[String]) -> String {
     )
 }
 
+/// The section with the global rule, whoever it goes to.
+pub(super) fn global_rule_block(config: &app_config::AppConfig) -> Option<String> {
+    let rules = community_default_rules(&config.default_rules);
+    let rule = rules.first().filter(|rule| !rule.content.trim().is_empty())?;
+    Some(render_managed_block(&[rule_section(rule)]))
+}
+
 /// Insert or replace a marker-delimited block in existing content.
 /// Pure function - no file I/O.
 pub fn inject_block(existing: &str, block: &str) -> String {
@@ -209,12 +216,8 @@ const REPLACED_RULE_LIMIT: usize = 200;
 /// Remember the global rule about to be replaced, so files still holding it are not mistaken for
 /// files someone edited outside Modus.
 pub(super) fn remember_replaced_rule(config: &mut app_config::AppConfig) {
-    let rules = community_default_rules(&config.default_rules);
     // A rule that contains a marker itself cannot be read back as one block.
-    let hash = rules
-        .first()
-        .filter(|rule| !rule.content.trim().is_empty())
-        .map(|rule| render_managed_block(&[rule_section(rule)]))
+    let hash = global_rule_block(config)
         .filter(|block| matches!(extract_managed_block(block), ManagedBlockParse::Present(_)))
         .and_then(|block| managed_block_hash(&block));
     if let Some(hash) = hash {

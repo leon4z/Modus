@@ -3,9 +3,11 @@
 pub mod declared;
 mod folders;
 mod mac_apps;
+pub mod members;
 
 pub use folders::{AgentFolder, Folders};
 pub use mac_apps::MacAppInventory;
+pub use members::Member;
 
 use crate::platform::tool_capabilities::{
     capability_declared_source_path, capability_matches_eligible_global_rule_target,
@@ -90,6 +92,14 @@ pub trait ToolAdapter: Send + Sync {
     }
     /// Read everything from these folders from now on.
     fn follow_folders(&mut self, _folders: Folders) {}
+    /// The helpers inside this agent that keep files of their own. Empty for most agents.
+    fn members(&self) -> Vec<Member> {
+        vec![]
+    }
+    /// The same agent, reading only what belongs to one member.
+    fn for_member(&self, _member: &Member) -> Option<Box<dyn ToolAdapter>> {
+        None
+    }
     /// Declared private paths for availability checks. Must not discover or read sources.
     fn private_source_paths(&self) -> Vec<PathBuf> {
         std::iter::once(self.config_dir()).chain(self.skills_dir())

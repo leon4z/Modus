@@ -18,8 +18,8 @@
   import { openItem } from "../domain/editableItem.js";
   import ContentSearch from "$lib/shared/components/ContentSearch.svelte";
 
-  /** @type {{ kind: "rules" | "skills" | "mcp" | "hooks" | "config", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void, onRemovePlugin?: (() => void) | null, ownPlugin?: boolean }} */
-  let { kind, item, agent, project, onClose, onManage, onSaved, onRemovePlugin = null, ownPlugin = false } = $props();
+  /** `owner` is who the file belongs to: the agent, or one of its members. @type {{ owner: string, kind: "rules" | "skills" | "mcp" | "hooks" | "config", item: any, agent: any, project: string | null, onClose: () => void, onManage: () => void, onSaved: () => void, onRemovePlugin?: (() => void) | null, ownPlugin?: boolean }} */
+  let { owner, kind, item, agent, project, onClose, onManage, onSaved, onRemovePlugin = null, ownPlugin = false } = $props();
 
   const ICONS = { rules: ScrollText, skills: Blocks, mcp: PlugZap, hooks: Webhook, config: Settings2 };
   let Icon = $derived(ICONS[kind]);
@@ -72,7 +72,7 @@
   /** @param {string} path */
   async function read(path) {
     if (kind === "skills") return folder ? readSkillFile(folder, path) : (await readRuleContent(item.path)).content;
-    opened ??= await openItem({ kind, item, agent, project, confirm: (preview, before) => confirmImpact($t, confirmDialog, preview, before) });
+    opened ??= await openItem({ kind, item, agent: { ...agent, id: owner }, project, confirm: (preview, before) => confirmImpact($t, confirmDialog, preview, before) });
     return opened.content;
   }
 

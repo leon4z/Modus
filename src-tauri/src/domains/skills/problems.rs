@@ -139,6 +139,7 @@ mod tests {
             path: None,
             shared_sources: shared,
             tool_statuses: tools,
+            member_statuses: vec![],
             package: None,
             problems: vec![],
         }
