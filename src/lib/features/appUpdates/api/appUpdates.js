@@ -13,14 +13,27 @@ export async function checkAppUpdate(reason) {
   return invoke("check_app_update", { reason });
 }
 
-/** @param {string} candidateId @param {() => void} onInstalling */
-export async function installAppUpdate(candidateId, onInstalling) {
-  const unlisten = await listen("modus-update-installing", onInstalling);
+/**
+ * @param {string} candidateId
+ * @param {number} attempt
+ * @param {() => void} onInstalling
+ * @param {(progress: { received: number, total: number | null }) => void} onProgress
+ */
+export async function installAppUpdate(candidateId, attempt, onInstalling, onProgress) {
+  const stopListening = await Promise.all([
+    listen("modus-update-installing", onInstalling),
+    listen("modus-update-progress", (event) => onProgress(/** @type {any} */ (event.payload))),
+  ]);
   try {
-    return await invoke("install_app_update", { candidateId });
+    return await invoke("install_app_update", { candidateId, attempt });
   } finally {
-    unlisten();
+    stopListening.forEach((stop) => stop());
   }
+}
+
+/** @param {number} attempt the one given to installAppUpdate */
+export async function cancelAppUpdate(attempt) {
+  return invoke("cancel_app_update", { attempt });
 }
 
 export async function skipAppUpdate() {

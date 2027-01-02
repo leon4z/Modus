@@ -80,7 +80,7 @@ This is on by default. Turn off **Help Improve Modus** in Settings → **About**
 
 ## Updates
 
-The **About** tab shows the version and checks for updates. **What's New** opens the release notes. When an update is detected, Modus can show an available update state and guide the user through install or restart actions.
+The **About** tab shows the version and checks for updates. **What's New** opens the release notes. When an update is detected, Modus can show an available update state and guide the user through install or restart actions. The download shows its progress and can be cancelled. If the connection is too slow, it stops and asks you to try again.
 
 Modus checks by itself once a day. Turn off **Check for Updates Automatically** to check only when you select **Check for Updates**.
 

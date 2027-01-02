@@ -2,6 +2,7 @@
 import { derived, get, writable } from "svelte/store";
 import { confirmDiscard, hasUnsavedChanges } from "$lib/shared/unsavedChanges.js";
 import {
+  cancelAppUpdate,
   checkAppUpdate,
   getAppUpdateState,
   installAppUpdate,
@@ -18,11 +19,17 @@ const DEFAULT_STATE = {
   source: null,
   currentVersion: "0.1.0",
   availableUpdate: null,
+  /** @type {{ received: number, total: number | null } | null} */
+  progress: null,
+  // Tells a failed update from a failed check, which is not worth interrupting for.
+  installFailed: false,
   lastStartupCheckAt: null,
   lastSuccessfulCheckAt: null,
   lastFailureAt: null,
   lastFailureSummary: null,
 };
+
+let installAttempt = 0;
 
 const LOCAL_TRANSIENT_STATUSES = new Set(["downloading", "installing"]);
 const NON_ACTIONABLE_AVAILABLE_STATUSES = new Set(["downloading", "installing", "restart_needed", "skipped"]);
@@ -84,6 +91,8 @@ export async function runAppUpdateCheck(reason) {
   appUpdateState.set({ ...current, status: "checking", lastFailureSummary: null });
   try {
     const next = normalizeAppUpdateState(await checkAppUpdate(reason));
+    // Trying again after a failed update must not hide the message when the check fails as well.
+    if (next.status === "failed") next.installFailed = current.installFailed;
     const resolved = shouldRestoreRestartNeeded ? restoreRestartNeededState(current, next) : next;
     appUpdateState.set(resolved);
     return resolved;
@@ -122,25 +131,47 @@ export async function installAvailableAppUpdate() {
   if (!current.canCheck || !current.availableUpdate || current.status === "checking"
     || NON_ACTIONABLE_AVAILABLE_STATUSES.has(current.status)) return current;
   const candidateId = current.availableUpdate.candidateId || "";
-  appUpdateState.set({ ...current, status: "downloading", lastFailureSummary: null });
+  appUpdateState.set({ ...current, status: "downloading", progress: null, installFailed: false, lastFailureSummary: null });
+  // Differs after the page is loaded again too.
+  installAttempt = Math.max(Date.now(), installAttempt + 1);
   try {
-    const next = normalizeAppUpdateState(await installAppUpdate(candidateId, () => {
+    const next = normalizeAppUpdateState(await installAppUpdate(candidateId, installAttempt, () => {
       appUpdateState.update((state) => state.status === "downloading" ? { ...state, status: "installing" } : state);
+    }, (progress) => {
+      appUpdateState.update((state) => state.status === "downloading" ? { ...state, progress } : state);
     }));
-    // An install that returns an offer needs a fresh decision, even for the same version.
-    if (next.status === "available" && next.availableUpdate) next.status = "changed";
+    if (next.status === "cancelled") next.status = "available";
+    else if (next.status === "failed") next.installFailed = true;
+    // Any other install that returns an offer needs a fresh decision, even for the same version.
+    else if (next.status === "available" && next.availableUpdate) next.status = "changed";
     appUpdateState.set(next);
     return next;
   } catch (error) {
     const failed = {
       ...get(appUpdateState),
       status: "failed",
+      installFailed: true,
       lastFailureSummary: errorMessage(error),
     };
     appUpdateState.set(failed);
     return failed;
   }
 }
+
+/** The running install answers with the same offer. */
+export async function cancelAvailableAppUpdate() {
+  if (get(appUpdateState).status === "downloading") await cancelAppUpdate(installAttempt);
+}
+
+/** In MB, the way Finder counts. */
+export const appUpdateProgress = derived(appUpdateState, ({ status, progress }) => {
+  if (status !== "downloading" || !progress) return null;
+  const size = (/** @type {number} */ bytes) => (bytes / 1e6).toFixed(1);
+  return {
+    percent: progress.total ? Math.min(100, Math.floor((progress.received / progress.total) * 100)) : undefined,
+    text: progress.total ? `${size(progress.received)} / ${size(progress.total)} MB` : `${size(progress.received)} MB`,
+  };
+});
 
 /** One confirmation covers the restart too, unless a draft was started in the meantime. */
 export async function updateAndRestart() {
@@ -151,7 +182,7 @@ export async function updateAndRestart() {
 /** @param {any} state */
 export function appUpdateFailureKey(state) {
   const failure = state?.lastFailureSummary;
-  return ["source", "candidate", "destination", "download", "package", "install"].includes(failure)
+  return ["source", "candidate", "destination", "slow", "download", "package", "install"].includes(failure)
     ? "settings.update.failure_" + failure
     : "settings.update.status_failed";
 }

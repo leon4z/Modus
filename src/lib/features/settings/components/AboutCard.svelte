@@ -7,7 +7,9 @@
   import previewIcon from "../../../../../src-tauri/icons/preview-dock.png";
   import {
     appUpdateFailureKey,
+    appUpdateProgress,
     appUpdateState,
+    cancelAvailableAppUpdate,
     changeAutoUpdateCheck,
     restartIntoAppUpdate,
     runAppUpdateCheck,
@@ -84,7 +86,7 @@
     if (state.status === "checking") return $t("settings.update.status_checking");
     if (state.status === "current") return $t("settings.update.status_current");
     if (state.status === "skipped") return $t("settings.update.status_skipped");
-    if (state.status === "downloading") return $t("settings.update.status_downloading");
+    if (state.status === "downloading") return [$t("settings.update.status_downloading"), $appUpdateProgress?.text].filter(Boolean).join(" ");
     if (state.status === "installing") return $t("settings.update.status_installing");
     if (state.status === "restart_needed") {
       return $t(state.lastFailureSummary === "restart" ? "settings.update.restart_failed" : "settings.update.status_restart_needed");
@@ -187,6 +189,7 @@
           {$t($appUpdateState.status === "checking" ? "settings.update.checking" : "settings.action.check_update")}
         </button>
         {#if showInstallUpdateAction}<button type="button" class="settings-action-btn primary" onclick={updateAndRestart}>{$t("settings.update.install")}</button>{/if}
+        {#if updateEligible && $appUpdateState.status === "downloading"}<button type="button" class="settings-action-btn" onclick={cancelAvailableAppUpdate}>{$t("confirm.cancel")}</button>{/if}
         {#if showRestartUpdateAction}<button type="button" class="settings-action-btn primary" onclick={restartIntoAppUpdate}>{$t("settings.update.restart")}</button>{/if}
       </div>
     </div>

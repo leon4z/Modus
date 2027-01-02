@@ -2,6 +2,7 @@
 
 mod candidate;
 pub mod commands;
+mod download;
 
 use crate::platform::config::{self, AppAvailableUpdate, AppUpdateState};
 use crate::platform::env::{self, RuntimeUpdateChannel};
@@ -9,7 +10,7 @@ use crate::platform::logging::{self, LogCategory, LogEvent, LogLevel};
 use chrono::{DateTime, Duration, Utc};
 use semver::Version;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -21,12 +22,15 @@ const TEST_UPDATE_ENDPOINT: &str =
 /// Once a day after a check that worked. A failed one, such as offline, is tried again after an hour.
 const STARTUP_CHECK_INTERVAL_HOURS: i64 = 24;
 const STARTUP_CHECK_RETRY_HOURS: i64 = 1;
+/// For the small file that names the newest version.
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct PendingAppUpdate {
     offer: Mutex<Option<Update>>,
     busy: AtomicBool,
     installed_version: OnceLock<String>,
+    stop: download::Stop,
 }
 
 // Never hold a synchronous lock across network I/O.
@@ -95,10 +99,16 @@ pub async fn check_app_update_domain(
     run_update_check(app, &pending_update, normalize_check_reason(&reason)).await
 }
 
+/// Stops the download. Once the package is there, installing it goes on.
+pub fn cancel_app_update_domain(pending: &PendingAppUpdate, attempt: u64) {
+    pending.stop.ask(attempt);
+}
+
 pub async fn install_app_update_domain(
     app: AppHandle,
     pending_update: State<'_, PendingAppUpdate>,
     candidate_id: String,
+    attempt: u64,
 ) -> Result<AppUpdateViewState, String> {
     let _guard = pending_update.start()?;
     let app_version = app.package_info().version.to_string();
@@ -112,7 +122,11 @@ pub async fn install_app_update_domain(
         ));
     }
     // A cached offer may have changed since it was rendered. A new candidate needs a new click.
-    let checked = run_update_check(app.clone(), &pending_update, CheckReason::Manual).await?;
+    let check = run_update_check(app.clone(), &pending_update, CheckReason::Manual);
+    let Some(checked) = pending_update.stop.or(attempt, check).await else {
+        return Ok(cancelled(app_version));
+    };
+    let checked = checked?;
     if checked.status != "available"
         || !checked
             .available_update
@@ -131,8 +145,9 @@ pub async fn install_app_update_domain(
         return Err("Update changed. Check again before installing.".into());
     }
     write_update_log("app_update_install", "started", None);
-    match install_verified(&app, &update).await {
-        Ok(()) => {
+    match install_verified(&app, &update, &pending_update.stop, attempt).await {
+        Ok(Installed::No) => Ok(cancelled(app_version)),
+        Ok(Installed::Yes) => {
             let _ = pending_update.installed_version.set(update.version);
             write_update_log("app_update_install", "restart_needed", None);
             Ok(get_app_update_state_with_status(
@@ -162,15 +177,66 @@ fn verify_destination(app: &AppHandle, version: &str) -> Result<std::path::PathB
     Ok(executable)
 }
 
-async fn install_verified(app: &AppHandle, update: &Update) -> Result<(), String> {
+/// The offer stays, so the user can start again.
+fn cancelled(app_version: String) -> AppUpdateViewState {
+    write_update_log("app_update_install", "cancelled", None);
+    get_app_update_state_with_status("cancelled", app_version)
+}
+
+enum Installed {
+    Yes,
+    /// The user stopped the download.
+    No,
+}
+
+#[derive(Clone, Serialize)]
+struct DownloadProgress {
+    received: u64,
+    total: Option<u64>,
+}
+
+/// The updater returns bytes only after verifying their signature. `None` when the user stopped it.
+async fn download_verified(
+    app: &AppHandle,
+    update: &Update,
+    stop: &download::Stop,
+    attempt: u64,
+) -> Result<Option<Vec<u8>>, String> {
+    use tauri::Emitter;
+    let received = AtomicU64::new(0);
+    let mut shown = std::time::Instant::now();
+    let on_chunk = |size: usize, total: Option<u64>| {
+        let now = received.fetch_add(size as u64, Ordering::Relaxed) + size as u64;
+        if shown.elapsed().as_millis() >= 100 || total == Some(now) {
+            shown = std::time::Instant::now();
+            let _ = app.emit("modus-update-progress", DownloadProgress { received: now, total });
+        }
+    };
+    let download = download::while_moving(
+        update.download(on_chunk, || {}),
+        &received,
+        download::WINDOW,
+        download::LEAST_IN_WINDOW,
+    );
+    match stop.or(attempt, download).await {
+        None => Ok(None),
+        Some(None) => Err("slow".into()),
+        Some(Some(bytes)) => bytes.map(Some).map_err(|_| "download".into()),
+    }
+}
+
+async fn install_verified(
+    app: &AppHandle,
+    update: &Update,
+    stop: &download::Stop,
+    attempt: u64,
+) -> Result<Installed, String> {
     use tauri::Emitter;
     #[cfg(target_os = "macos")]
     let executable = verify_destination(app, &update.current_version)?;
-    // The updater returns bytes only after verifying their signature.
-    let bytes = update
-        .download(|_, _| {}, || {})
-        .await
-        .map_err(|_| "download")?;
+    let Some(bytes) = download_verified(app, update, stop, attempt).await? else {
+        return Ok(Installed::No);
+    };
     let _ = app.emit("modus-update-installing", ());
     #[cfg(target_os = "macos")]
     {
@@ -179,10 +245,11 @@ async fn install_verified(app: &AppHandle, update: &Update) -> Result<(), String
             version: &update.version,
             arch: std::env::consts::ARCH,
         }
-        .install(&bytes, &executable, &update.current_version)
+        .install(&bytes, &executable, &update.current_version)?;
     }
     #[cfg(not(target_os = "macos"))]
-    update.install(&bytes).map_err(|_| "install".into())
+    update.install(&bytes).map_err(|_| "install".to_string())?;
+    Ok(Installed::Yes)
 }
 
 pub fn skip_app_update_domain(
@@ -273,6 +340,7 @@ async fn run_update_check(
     let endpoint = tauri::Url::parse(&endpoint).map_err(|error| error.to_string())?;
     let update = app
         .updater_builder()
+        .timeout(CHECK_TIMEOUT)
         .version_comparator(|_, _| true)
         .endpoints(vec![endpoint])
         .map_err(|error| error.to_string())?

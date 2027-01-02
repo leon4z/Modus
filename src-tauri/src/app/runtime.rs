@@ -111,6 +111,7 @@ pub fn run() {
             commands::app_updates::get_app_update_state,
             commands::app_updates::check_app_update,
             commands::app_updates::install_app_update,
+            commands::app_updates::cancel_app_update,
             commands::app_updates::skip_app_update,
             commands::app_updates::set_auto_update_check_enabled,
             commands::app_updates::restart_app_for_update,

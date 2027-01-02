@@ -24,8 +24,14 @@ pub async fn install_app_update(
     app: AppHandle,
     pending_update: State<'_, PendingAppUpdate>,
     candidate_id: String,
+    attempt: u64,
 ) -> Result<AppUpdateViewState, String> {
-    install_app_update_domain(app, pending_update, candidate_id).await
+    install_app_update_domain(app, pending_update, candidate_id, attempt).await
+}
+
+#[tauri::command]
+pub fn cancel_app_update(pending_update: State<'_, PendingAppUpdate>, attempt: u64) {
+    cancel_app_update_domain(&pending_update, attempt)
 }
 
 #[tauri::command]

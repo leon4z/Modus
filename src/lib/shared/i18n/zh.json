@@ -497,6 +497,7 @@
   "settings.update.failure_source": "无法检查更新，请确认网络连接后重试。",
   "settings.update.failure_candidate": "更新信息与当前版本或设备不匹配，请稍后重新检查。",
   "settings.update.failure_destination": "无法确认当前应用。请从正确的 {appName}.app 打开后重试。",
+  "settings.update.failure_slow": "下载太慢，已停止。请检查网络连接后重试。",
   "settings.update.failure_download": "下载或签名验证失败，请重新检查更新。",
   "settings.update.failure_package": "更新包损坏或与 {appName} 不匹配，已停止安装。请重新检查。",
   "settings.update.failure_install": "无法替换应用，请检查安装目录的写入权限和可用空间后重试。",

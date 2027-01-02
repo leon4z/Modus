@@ -497,6 +497,7 @@
   "settings.update.failure_source": "Could not check for updates. Check your connection and try again.",
   "settings.update.failure_candidate": "This update does not match your edition or device. Check again later.",
   "settings.update.failure_destination": "Could not verify this installation. Open the correct {appName}.app and try again.",
+  "settings.update.failure_slow": "The download was too slow and has stopped. Check your connection and try again.",
   "settings.update.failure_download": "Download or signature verification failed. Check for updates again.",
   "settings.update.failure_package": "Installation stopped. The package is damaged or does not match {appName}. Check again.",
   "settings.update.failure_install": "Could not replace the app. Check write permissions and available storage, then try again.",

@@ -1,5 +1,7 @@
 // Purpose: `modus rule`. The global rule, who gets it, and the rule files of each agent.
 
+use std::cell::LazyCell;
+use std::rc::Rc;
 use super::context::{absolute, input, Agents, Context};
 use super::plan::{difference, Plan};
 use super::reply::{or_empty, table, Failure, Reply};
@@ -354,20 +356,29 @@ fn join(context: &Context, asked: &Agents) -> Result<Reply, Failure> {
             return Ok(plan);
         }
         plan.note("Files change only with `modus rule sync`.");
-        for id in ids {
-            let agent = [id.clone()];
-            plan.step("setting", "gets the global rule", &agent, "", move || {
-                one(rules::adopt_rule_management_targets_domain(&context.registry(), GLOBAL.into(), vec![id])?)
-            });
-        }
+        at_once(&mut plan, "gets the global rule", ids, |ids| {
+            rules::adopt_rule_management_targets_domain(&context.registry(), GLOBAL.into(), ids)
+        });
         Ok(plan)
     })
 }
 
-fn one(result: rules::ManagedRulesActionResult) -> Result<Option<String>, String> {
-    match result.failed.into_iter().next() {
-        Some(failure) => Err(failure.message),
-        None => Ok(None),
+/// One step for each agent, and a single change for all of them. Every change looks at all agents
+/// again, so doing them one by one takes many times as long.
+fn at_once<'a>(
+    plan: &mut Plan<'a>,
+    target: &str,
+    ids: Vec<String>,
+    change: impl Fn(Vec<String>) -> Result<rules::ManagedRulesActionResult, String> + 'a,
+) {
+    let all = ids.clone();
+    let failed = Rc::new(LazyCell::new(move || change(all).map(|result| result.failed)));
+    for id in ids {
+        let failed = failed.clone();
+        plan.step("setting", target, &[id.clone()], "", move || {
+            let failed = (**failed).as_ref().map_err(String::clone)?;
+            failed.iter().find(|failure| failure.tool_id == id).map_or(Ok(None), |failure| Err(failure.message.clone()))
+        });
     }
 }
 
@@ -376,6 +387,7 @@ fn leave(context: &Context, asked: &Agents, remove_text: bool) -> Result<Reply, 
     context.change(|| {
         let mut plan = Plan::new("Stop giving agents the global rule");
         let state = rules::get_managed_rules_state_domain(&context.registry());
+        let mut leaving = Vec::new();
         let others: Vec<_> = state.members.iter().filter(|member| member.chosen).map(|member| member.tool_id.as_str()).collect();
         if asked.all() && !others.is_empty() {
             plan.note(format!("These members still get the global rule, unless you name them: {}.", others.join(", ")));
@@ -393,10 +405,7 @@ fn leave(context: &Context, asked: &Agents, remove_text: bool) -> Result<Reply, 
                 if member.has_managed_block {
                     plan.note("The text already in the files stays. Use --remove-text to take it out as well.");
                 }
-                let id = tool.id.clone();
-                plan.step("setting", "no longer gets the global rule", &[tool.id.clone()], "", move || {
-                    one(rules::leave_rule_management_targets_domain(&context.registry(), GLOBAL.into(), vec![id], false, false, None)?)
-                });
+                leaving.push(tool.id.clone());
                 continue;
             }
             let target = state.targets.iter().find(|target| target.tool_id == tool.id && !target.rule_set_ids.is_empty());
@@ -414,11 +423,11 @@ fn leave(context: &Context, asked: &Agents, remove_text: bool) -> Result<Reply, 
             if target.has_managed_block {
                 plan.note("The text already in the files stays. Use --remove-text to take it out as well.");
             }
-            let id = tool.id.clone();
-            plan.step("setting", "no longer gets the global rule", &[tool.id.clone()], "", move || {
-                one(rules::leave_rule_management_targets_domain(&context.registry(), GLOBAL.into(), vec![id], false, false, None)?)
-            });
+            leaving.push(tool.id.clone());
         }
+        at_once(&mut plan, "no longer gets the global rule", leaving, |ids| {
+            rules::leave_rule_management_targets_domain(&context.registry(), GLOBAL.into(), ids, false, false, None)
+        });
         Ok(plan)
     })
 }

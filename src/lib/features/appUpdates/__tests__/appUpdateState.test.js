@@ -3,6 +3,7 @@ import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
+  cancelAppUpdate: vi.fn(),
   checkAppUpdate: vi.fn(),
   getAppUpdateState: vi.fn(),
   installAppUpdate: vi.fn(),
@@ -70,7 +71,7 @@ describe("app update state store", () => {
 
   it("binds confirmation to the rendered choice and waits for the actual install phase", async () => {
     appUpdateState.set(state({ status: "available", availableUpdate: { ...availableUpdate(), candidateId: "first" } }));
-    apiMocks.installAppUpdate.mockImplementationOnce(async (choice, installing) => {
+    apiMocks.installAppUpdate.mockImplementationOnce(async (choice, attempt, installing) => {
       expect(choice).toBe("first");
       expect(get(appUpdateState).status).toBe("downloading");
       installing();
